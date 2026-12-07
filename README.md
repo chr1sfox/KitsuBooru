@@ -14,6 +14,8 @@ Zero backend servers. Zero ads. Zero telemetry. Full local ownership of your pro
 [![Languages](https://img.shields.io/badge/Languages-EN%20%7C%20RU-536DFE?style=flat-square)](#localization)
 [![Release](https://img.shields.io/github/v/release/chr1sfox/KitsuBooru?include_prereleases&style=flat-square&color=FF6D00)](https://github.com/chr1sfox/KitsuBooru/releases)
 
+**English** · [Русский](README.ru.md)
+
 [Download APK](https://github.com/chr1sfox/KitsuBooru/releases) · [Supported Engines](#supported-booru-engines) · [Features](#features) · [Privacy & Security](#privacy--security) · [Build from Source](#build-from-source)
 
 </div>
