@@ -356,7 +356,7 @@ void main() {
     expect(find.text('Choose a palette to use Kitsu colors'), findsNothing);
   });
 
-  testWidgets('KitsuApp boots with Material 3, English l10n, and /import route',
+  testWidgets('KitsuApp boots with Material 3 and unified backup navigation',
       (tester) async {
     final app =
         (await tester.runAsync(() => FeedTestApp.create(withProfile: false)))!;
@@ -373,17 +373,23 @@ void main() {
     expect(find.byType(NavigationBar), findsNothing);
     app.container.read(appRouterProvider).pop();
     await tester.pumpAndSettle();
-    expect(find.text('Import Boorusama Backup'), findsOneWidget);
+    expect(
+        find.text(
+            'Add a profile manually, or restore a Kitsu or Boorusama backup.'),
+        findsOneWidget);
+    expect(find.text('Backup & Import'), findsOneWidget);
+    expect(find.text('Kitsu (.kitsu.zip) & Boorusama (.zip, .json)'),
+        findsOneWidget);
 
     final materialApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(materialApp.theme?.useMaterial3, isTrue);
     expect(materialApp.darkTheme?.useMaterial3, isTrue);
 
-    await tester.tap(find.text('Import Boorusama Backup'));
+    await tester.tap(find.byKey(const Key('welcome-import')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Boorusama Backup Import'), findsOneWidget);
-    expect(find.text('Select Backup Files (.zip / .json)'), findsOneWidget);
+    expect(find.text('Restore backup'), findsOneWidget);
+    expect(find.byKey(const Key('backup-select-file')), findsOneWidget);
   });
 
   testWidgets(
@@ -426,7 +432,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Navigate to /import.
-    await tester.tap(find.text('Import Boorusama Backup'));
+    container.read(appRouterProvider).go(AppRoutes.importBackup);
     await tester.pumpAndSettle();
 
     // Trigger file pick -> preview.
@@ -503,7 +509,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Import Boorusama Backup'));
+    container.read(appRouterProvider).go(AppRoutes.importBackup);
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Select Backup Files (.zip / .json)'));
@@ -529,9 +535,20 @@ void main() {
     await pumpTestApp(tester, app, language: 'ru');
 
     expect(find.text('Добро пожаловать в Kitsu'), findsOneWidget);
-    expect(find.text('Импортировать бэкап Boorusama'), findsOneWidget);
+    expect(
+        find.text(
+            'Добавьте профиль вручную или восстановите резервную копию Kitsu или Boorusama.'),
+        findsOneWidget);
+    expect(find.text('Бэкап и импорт'), findsOneWidget);
+    expect(find.text('Копии Kitsu (.kitsu.zip) и Boorusama (.zip, .json)'),
+        findsOneWidget);
 
-    await tester.tap(find.text('Импортировать бэкап Boorusama'));
+    await tester.tap(find.byKey(const Key('welcome-import')));
+    await tester.pumpAndSettle();
+    expect(find.text('Восстановить копию'), findsOneWidget);
+    expect(find.byKey(const Key('backup-select-file')), findsOneWidget);
+
+    app.container.read(appRouterProvider).go(AppRoutes.importBackup);
     await tester.pumpAndSettle();
 
     expect(find.text('Импорт из Boorusama'), findsOneWidget);

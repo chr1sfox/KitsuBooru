@@ -47,8 +47,13 @@ void main() {
       expect(headers.keys.map((k) => k.toLowerCase()).toSet(),
           {'user-agent', 'referer'});
       expect(headers['Referer'], 'https://site.example.test/');
-      expect(headers['User-Agent'], KitsuHttpClient.defaultUserAgent);
-      expect(headers['User-Agent'], 'Kitsu/0.1 (Android)');
+      expect(
+          headers['User-Agent'],
+          switch (apiType) {
+            BooruApiType.zerochan => KitsuHttpClient.zerochanUserAgent,
+            BooruApiType.e621 => KitsuHttpClient.e621UserAgent,
+            _ => KitsuHttpClient.defaultUserAgent,
+          });
       expect(headers['User-Agent'], isNot(contains('Mozilla/5.0')));
       expect(headers['User-Agent'], isNot(contains('Chrome/')));
       expect(headers.toString(), isNot(contains('SYNTHETIC_SECRET')));
@@ -65,5 +70,35 @@ void main() {
     expect(headers.toString(), isNot(contains('secret')));
     expect(headers.keys, containsAll(['User-Agent', 'Referer']));
     expect(headers.length, 2);
+  });
+
+  test('Zerochan CDN headers use a public non-mobile identity and www origin',
+      () {
+    for (final host in ['s1', 's3', 's4', 'static']) {
+      final headers = buildMediaRequestHeaders(
+        apiType: BooruApiType.zerochan,
+        baseUrl: 'https://zerochan.net',
+        mediaUrl: 'https://$host.zerochan.net/synthetic.jpg',
+      );
+      expect(headers, {
+        'User-Agent': 'Kitsu/1.0 - KitsuClient',
+        'Referer': 'https://www.zerochan.net/',
+      });
+    }
+  });
+
+  test('e621 and e926 CDN headers retain the site origin without account data',
+      () {
+    for (final host in ['e621.net', 'e926.net']) {
+      final headers = buildMediaRequestHeaders(
+        apiType: BooruApiType.e621,
+        baseUrl: 'https://$host/path?api_key=synthetic-secret',
+        mediaUrl: 'https://static1.$host/data/synthetic.jpg',
+      );
+      expect(headers, {
+        'User-Agent': 'Kitsu/1.0 (KitsuClient)',
+        'Referer': 'https://$host/',
+      });
+    }
   });
 }

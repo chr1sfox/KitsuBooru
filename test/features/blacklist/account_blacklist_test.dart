@@ -100,7 +100,7 @@ void main() {
         expect(request.cancelToken, same(token));
         if (type == BooruApiType.e621) {
           expect(
-              request.headers['User-Agent'], KitsuHttpClient.defaultUserAgent);
+              request.headers['User-Agent'], KitsuHttpClient.e621UserAgent);
         }
       });
 

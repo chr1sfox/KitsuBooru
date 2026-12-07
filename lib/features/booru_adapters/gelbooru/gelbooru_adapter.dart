@@ -675,6 +675,16 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
       }
     }
 
+    // Dio may already have decoded a JSON string; jsonDecode above can also
+    // produce one. Rule34 returns HTTP 200 with this authentication error.
+    if (decoded is String && _looksLikeAuthFailureText(decoded)) {
+      throw KitsuNetworkException(
+        code: NetworkErrorCode.unauthorized,
+        host: host.isEmpty ? null : host,
+        message: 'Gelbooru API authentication required or rejected',
+      );
+    }
+
     if (decoded is List) {
       return decoded;
     }
@@ -861,7 +871,8 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
   static bool _looksLikeAuthFailureText(String text) {
     final lower = text.toLowerCase();
     return lower.contains('missing authentication') ||
-        lower.contains('invalid api key') ||
+        lower.contains('api key') ||
+        lower.contains('user_id') ||
         lower.contains('unauthorized') ||
         lower.contains('access denied') ||
         lower.contains('api_key');

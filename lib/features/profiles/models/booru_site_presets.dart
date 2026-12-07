@@ -11,7 +11,7 @@ const booruSitePresets = <BooruSitePreset>[
   BooruSitePreset(
       'Danbooru', 'https://danbooru.donmai.us', BooruApiType.danbooru),
   BooruSitePreset(
-      'Safebooru', 'https://safebooru.donmai.us', BooruApiType.danbooru),
+      'Safebooru', 'https://safebooru.org', BooruApiType.gelbooruV2),
   BooruSitePreset('Gelbooru', 'https://gelbooru.com', BooruApiType.gelbooru),
   BooruSitePreset('Rule34', 'https://rule34.xxx', BooruApiType.gelbooruV2),
   BooruSitePreset('e621', 'https://e621.net', BooruApiType.e621),
@@ -20,7 +20,8 @@ const booruSitePresets = <BooruSitePreset>[
       BooruApiType.sankaku),
   BooruSitePreset('Sankaku App', 'https://sankaku.app', BooruApiType.sankaku),
   BooruSitePreset('Yande.re', 'https://yande.re', BooruApiType.moebooru),
-  BooruSitePreset('Zerochan', 'https://zerochan.net', BooruApiType.zerochan),
+  BooruSitePreset(
+      'Zerochan', 'https://www.zerochan.net', BooruApiType.zerochan),
   BooruSitePreset(
       'Rule34 Paheal', 'https://rule34.paheal.net', BooruApiType.shimmie2),
 ];

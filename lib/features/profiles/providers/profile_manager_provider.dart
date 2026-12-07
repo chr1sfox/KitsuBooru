@@ -107,31 +107,41 @@ class ProfileManager {
             ? null
             : normalizeUrl(apiUrl))));
     final profiles = ref.read(profilesDaoProvider);
-    final all = await profiles.getAllProfiles();
-    final id = await profiles.insertProfile(ProfilesCompanion.insert(
-        serverId: server.id,
-        name: name.trim(),
-        authType: Value(authType),
-        sortOrder: Value(all.isEmpty
-            ? 0
-            : all.map((p) => p.sortOrder).reduce((a, b) => a > b ? a : b) + 1),
-        alwaysIncludeTagsJson: Value(jsonEncode(alwaysIncludeTags))));
+    final serverId = server.id;
+    final store = ref.read(secureCredentialStoreProvider);
+    String? createdCredentialKey;
     try {
-      if (credentials != null && credentials.isNotEmpty) {
-        final store = ref.read(secureCredentialStoreProvider);
-        await ref.read(profileRepositoryProvider).saveCredentials(
-            profileId: id,
-            secureStorageKey: store.buildKey('local-$id'),
-            credentials: credentials);
-      }
-      if (setActive) await ref.read(settingsDaoProvider).setActiveProfileId(id);
+      // Publish the row, credential reference and activation together. Otherwise
+      // the first-profile fallback can create an adapter before Keystore saves.
+      return await ref.read(kitsuDatabaseProvider).transaction(() async {
+        final all = await profiles.getAllProfiles();
+        final id = await profiles.insertProfile(ProfilesCompanion.insert(
+            serverId: serverId,
+            name: name.trim(),
+            authType: Value(authType),
+            sortOrder: Value(all.isEmpty
+                ? 0
+                : all.map((p) => p.sortOrder).reduce((a, b) => a > b ? a : b) +
+                    1),
+            alwaysIncludeTagsJson: Value(jsonEncode(alwaysIncludeTags))));
+        if (credentials != null && credentials.isNotEmpty) {
+          final key = store.buildKey('local-$id');
+          await ref.read(profileRepositoryProvider).saveCredentials(
+              profileId: id, secureStorageKey: key, credentials: credentials);
+          createdCredentialKey = key;
+        }
+        if (setActive) {
+          await ref.read(settingsDaoProvider).setActiveProfileId(id);
+        }
+        return id;
+      });
     } catch (_) {
-      await ref
-          .read(profileRepositoryProvider)
-          .deleteProfileWithCredentials(id);
+      // SQLite rolls back the row; compensate any successful Keystore write.
+      if (createdCredentialKey != null) {
+        await store.deleteCredentials(createdCredentialKey!);
+      }
       rethrow;
     }
-    return id;
   }
 
   Future<void> updateProfile(

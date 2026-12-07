@@ -3,7 +3,7 @@
   "appTitle": "Kitsu",
   "homeSubtitle": "Local-only Android Booru client",
   "homeStageBannerTitle": "Welcome to Kitsu",
-  "homeStageBannerBody": "Add a site to start browsing, or bring your collection from Boorusama.",
+  "homeStageBannerBody": "Add a profile manually, or restore a Kitsu or Boorusama backup.",
   "openBackupImport": "Import Boorusama Backup",
   "backupImportTitle": "Boorusama Backup Import",
   "backupImportIntroTitle": "Import your Boorusama backup locally",

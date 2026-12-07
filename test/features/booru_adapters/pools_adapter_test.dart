@@ -146,7 +146,7 @@ void main() {
         });
         expect(sent.cancelToken, same(token));
         if (isE621) {
-          expect(sent.headers['User-Agent'], KitsuHttpClient.defaultUserAgent);
+          expect(sent.headers['User-Agent'], KitsuHttpClient.e621UserAgent);
         }
         expect(result.page, 3);
         expect(result.hasMore, isFalse);
@@ -240,7 +240,7 @@ void main() {
           expect(request.cancelToken, same(token));
           if (isE621) {
             expect(request.headers['User-Agent'],
-                KitsuHttpClient.defaultUserAgent);
+                KitsuHttpClient.e621UserAgent);
           }
         }
       });
@@ -275,7 +275,7 @@ void main() {
         expect(pool.preloadedPosts.map((p) => p.postId),
             isMoe ? ['30', '10', '20'] : isEmpty);
         if (isE621) {
-          expect(sent.headers['User-Agent'], KitsuHttpClient.defaultUserAgent);
+          expect(sent.headers['User-Agent'], KitsuHttpClient.e621UserAgent);
         }
       });
 

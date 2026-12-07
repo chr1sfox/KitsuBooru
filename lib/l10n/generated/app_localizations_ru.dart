@@ -16,7 +16,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get homeStageBannerTitle => 'Добро пожаловать в Kitsu';
 
   @override
-  String get homeStageBannerBody => 'Добавьте площадку для просмотра или перенесите коллекцию из Boorusama.';
+  String get homeStageBannerBody => 'Добавьте профиль вручную или восстановите резервную копию Kitsu или Boorusama.';
 
   @override
   String get openBackupImport => 'Импортировать бэкап Boorusama';

@@ -17,7 +17,7 @@ import '../../../core/network/network.dart';
 ///   map with `species`/`lore`/`meta`, `relationships`, `flags.deleted`).
 /// - Graceful handling of e621's 3-character minimum on
 ///   `/tags/autocomplete.json`.
-/// - Mandatory descriptive `User-Agent` (`Kitsu/0.1 (Android)`) and strict
+/// - Mandatory descriptive `User-Agent` with account contact when available and strict
 ///   domain-scoped HTTP Basic Auth via [buildAuthConfig] and
 ///   [DomainScopedAuthInterceptor].
 class E621Adapter
@@ -25,7 +25,13 @@ class E621Adapter
   E621Adapter({
     required this.siteContext,
     required this.dio,
-  }) : assert(
+    ProfileCredentials? credentials,
+  })  : _userAgent = buildUserAgent(
+          username: siteContext.authType == AuthType.anonymous
+              ? null
+              : credentials?.login,
+        ),
+        assert(
           siteContext.apiType == BooruApiType.e621,
           'E621Adapter only supports BooruApiType.e621',
         );
@@ -35,6 +41,7 @@ class E621Adapter
     return E621Adapter(
       siteContext: deps.siteContext,
       dio: deps.dio,
+      credentials: deps.credentials,
     );
   }
 
@@ -72,6 +79,14 @@ class E621Adapter
 
   final BooruSiteContext siteContext;
   final Dio dio;
+  final String _userAgent;
+
+  static String buildUserAgent({String? username}) {
+    final login = username?.trim();
+    return login == null || login.isEmpty
+        ? KitsuHttpClient.e621UserAgent
+        : 'Kitsu/1.0 (by $login on e621)';
+  }
 
   String get _normalizedBaseUrl => _stripTrailingSlash(siteContext.baseUrl);
   String get _apiBaseUrl =>
@@ -121,12 +136,12 @@ class E621Adapter
         .where((e) => e.key.toLowerCase() == 'user-agent')
         .map((e) => e.value?.toString().trim() ?? '')
         .firstWhere((v) => v.isNotEmpty, orElse: () => '');
-    if (existing.isNotEmpty) {
+    if (existing.isNotEmpty && existing != KitsuHttpClient.defaultUserAgent) {
       return null;
     }
     return Options(
-      headers: const <String, dynamic>{
-        'User-Agent': KitsuHttpClient.defaultUserAgent,
+      headers: <String, dynamic>{
+        'User-Agent': _userAgent,
       },
     );
   }

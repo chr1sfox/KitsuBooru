@@ -12,6 +12,10 @@ abstract final class KitsuHttpClient {
   /// Default User-Agent sent with all Kitsu HTTP requests.
   static const String defaultUserAgent = 'Kitsu/0.1 (Android)';
 
+  /// Public engine-specific identities, also safe for unauthenticated media.
+  static const String zerochanUserAgent = 'Kitsu/1.0 - KitsuClient';
+  static const String e621UserAgent = 'Kitsu/1.0 (KitsuClient)';
+
   static const Duration defaultConnectTimeout = Duration(seconds: 15);
   static const Duration defaultReceiveTimeout = Duration(seconds: 30);
   static const Duration defaultSendTimeout = Duration(seconds: 15);

@@ -49,13 +49,74 @@ ResponseBody _textResponse(String body, {int statusCode = 200}) {
 }
 
 void main() {
+  for (final message in [
+    'Missing authentication. Go to api.rule34.xxx for more information',
+    'An API key is required',
+    'user_id is required',
+  ]) {
+    for (final jsonString in [true, false]) {
+      test(
+          'HTTP 200 auth message maps to unauthorized (JSON: $jsonString, $message)',
+          () async {
+        final http = _RecordingAdapter((_) async =>
+            jsonString ? _jsonResponse(message) : _textResponse(message));
+        final dio = KitsuHttpClient.createDio(httpClientAdapter: http);
+        addTearDown(dio.close);
+        final adapter = GelbooruAdapter(
+          siteContext: const BooruSiteContext(
+            serverId: 1,
+            profileId: 1,
+            apiType: BooruApiType.gelbooruV2,
+            baseUrl: 'https://rule34.xxx',
+            authType: AuthType.anonymous,
+          ),
+          dio: dio,
+        );
+        await expectLater(
+            adapter.fetchPosts(const FeedPageRequest()),
+            throwsA(isA<KitsuNetworkException>()
+                .having((e) => e.code, 'code', NetworkErrorCode.unauthorized)
+                .having((e) => e.toString(), 'safe error',
+                    isNot(contains(message)))));
+        expect(await adapter.validateCredentials(), isFalse);
+      });
+    }
+  }
+
+  test('unrecognized JSON string remains an invalid response', () async {
+    final dio = KitsuHttpClient.createDio(
+      httpClientAdapter: _RecordingAdapter(
+          (_) async => _jsonResponse('unrelated server message')),
+    );
+    addTearDown(dio.close);
+    final adapter = GelbooruAdapter(
+      siteContext: const BooruSiteContext(
+        serverId: 1,
+        profileId: 1,
+        apiType: BooruApiType.gelbooruV2,
+        baseUrl: 'https://rule34.xxx',
+        authType: AuthType.anonymous,
+      ),
+      dio: dio,
+    );
+    await expectLater(
+        adapter.fetchPosts(const FeedPageRequest()),
+        throwsA(isA<KitsuNetworkException>()
+            .having((e) => e.code, 'code', NetworkErrorCode.invalidResponse)));
+  });
+
   test('cookie authentication excludes leftover API credentials', () async {
     const site = BooruSiteContext(
-      serverId: 1, profileId: 1, apiType: BooruApiType.gelbooru,
-      baseUrl: 'https://gelbooru.example.test', authType: AuthType.cookie,
+      serverId: 1,
+      profileId: 1,
+      apiType: BooruApiType.gelbooru,
+      baseUrl: 'https://gelbooru.example.test',
+      authType: AuthType.cookie,
     );
     const credentials = ProfileCredentials(
-      login: '123', apiKey: 'synthetic_key', cookie: 'session=synthetic',
+      login: '123',
+      apiKey: 'synthetic_key',
+      cookie: 'session=synthetic',
     );
     final http = _RecordingAdapter((_) async => _jsonResponse([]));
     final dio = KitsuHttpClient.createDio(
@@ -63,8 +124,10 @@ void main() {
       httpClientAdapter: http,
     );
     await dio.get<dynamic>('https://gelbooru.example.test/index.php');
-    expect(http.requests.single.uri.queryParameters, isNot(contains('api_key')));
-    expect(http.requests.single.uri.queryParameters, isNot(contains('user_id')));
+    expect(
+        http.requests.single.uri.queryParameters, isNot(contains('api_key')));
+    expect(
+        http.requests.single.uri.queryParameters, isNot(contains('user_id')));
     expect(http.requests.single.headers['Cookie'], 'session=synthetic');
   });
 

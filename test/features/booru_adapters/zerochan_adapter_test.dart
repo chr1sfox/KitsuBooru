@@ -52,6 +52,65 @@ void main() {
       authType: AuthType.anonymous,
     );
 
+    test('parses string IDs and dimensions in feed and numeric detail payload',
+        () async {
+      final http = _RecordingHttpClientAdapter((options) async {
+        expect(options.headers['User-Agent'], 'Kitsu/1.0 - KitsuClient');
+        final item = <String, dynamic>{
+          'id': options.uri.path == '/' ? '12345' : 12345,
+          'width': '1600',
+          'height': '900',
+          'md5': '0123456789abcdef0123456789abcdef',
+          'tag': 'Synthetic Series',
+          'tags': ['Synthetic Series', 'Synthetic Character'],
+          'thumbnail': 'https://s3.zerochan.net/240/00/00/12345.avif',
+        };
+        if (options.uri.path == '/') {
+          return _jsonResponse({
+            'items': [item]
+          });
+        }
+        item.remove('thumbnail');
+        item.remove('tag');
+        item['primary'] = 'Synthetic Series';
+        item['small'] = 'https://s1.zerochan.net/75/00/00/12345.jpg';
+        item['medium'] = 'https://s3.zerochan.net/240/00/00/12345.avif';
+        item['large'] = 'https://s1.zerochan.net/Synthetic.600.12345.jpg';
+        item['full'] = 'https://static.zerochan.net/Synthetic.full.12345.jpg';
+        return _jsonResponse(item);
+      });
+      final dio = KitsuHttpClient.createDio(httpClientAdapter: http);
+      addTearDown(dio.close);
+      final adapter = ZerochanAdapter(BooruAdapterDependencies(
+        siteContext: siteContext,
+        dio: dio,
+      ));
+      final feed = await adapter.fetchPosts(const FeedPageRequest(limit: 2));
+      final post = feed.posts.single;
+      expect(post.postId, '12345');
+      expect(post.numericId, 12345);
+      expect(post.width, 1600);
+      expect(post.height, 900);
+      expect(post.thumbnailUrl, endsWith('12345.avif'));
+      expect(post.tags, ['Synthetic Series', 'Synthetic Character']);
+      expect(post.sampleUrl, isNull);
+      expect(post.originalUrl, isNull);
+      final detail = (await adapter.fetchPostById(post.postId))!;
+      expect(detail.tags, post.tags);
+      expect(detail.thumbnailUrl, endsWith('12345.jpg'));
+      expect(detail.sampleUrl, contains('.600.'));
+      expect(detail.originalUrl, contains('.full.'));
+    });
+
+    test('builds a non-mobile identity while retaining explicit custom agents',
+        () {
+      expect(ZerochanAdapter.buildUserAgent(), 'Kitsu/1.0 - KitsuClient');
+      expect(ZerochanAdapter.buildUserAgent(username: '  synthetic-user  '),
+          'Kitsu/1.0 - synthetic-user');
+      expect(ZerochanAdapter.buildUserAgent(customUserAgent: '  Custom/1.0  '),
+          'Custom/1.0');
+    });
+
     test('declares honest capabilities for Zerochan read-only JSON API', () {
       final dio = KitsuHttpClient.createDio(
         httpClientAdapter: _RecordingHttpClientAdapter(
@@ -76,10 +135,11 @@ void main() {
       );
     });
 
-    test('fetches paginated feed with descriptive User-Agent, ?json, p, l, and s params',
+    test(
+        'fetches paginated feed with descriptive User-Agent, ?json, p, l, and s params',
         () async {
       final httpAdapter = _RecordingHttpClientAdapter((options) async {
-        expect(options.headers['User-Agent'], 'Kitsu/0.1 (Android) - demo_user');
+        expect(options.headers['User-Agent'], 'Kitsu/1.0 - demo_user');
         expect(options.uri.path, '/Hatsune%20Miku,VOCALOID');
         expect(options.uri.queryParameters.containsKey('json'), isTrue);
         expect(options.uri.queryParameters['p'], '2');
@@ -96,9 +156,11 @@ void main() {
               'height': 2480,
               'fav': 42,
               'source': 'https://example.org/work/1',
-              'thumbnail': 'https://s1.zerochan.net/Hatsune.Miku.240.3793685.jpg',
+              'thumbnail':
+                  'https://s1.zerochan.net/Hatsune.Miku.240.3793685.jpg',
               'large': 'https://s1.zerochan.net/Hatsune.Miku.600.3793685.jpg',
-              'full': 'https://static.zerochan.net/Hatsune.Miku.full.3793685.png',
+              'full':
+                  'https://static.zerochan.net/Hatsune.Miku.full.3793685.png',
             },
             <String, dynamic>{
               'id': 3793600,
@@ -148,9 +210,10 @@ void main() {
       expect(first.originalUrl, contains('full.3793685.png'));
     });
 
-    test('fetches single post via /<id>?json and returns null on 404', () async {
+    test('fetches single post via /<id>?json and returns null on 404',
+        () async {
       final httpAdapter = _RecordingHttpClientAdapter((options) async {
-        expect(options.headers['User-Agent'], contains('Kitsu/0.1'));
+        expect(options.headers['User-Agent'], 'Kitsu/1.0 - KitsuClient');
         if (options.uri.path == '/3793685') {
           expect(options.uri.queryParameters.containsKey('json'), isTrue);
           return _jsonResponse(<String, dynamic>{
@@ -165,7 +228,8 @@ void main() {
             'full': 'https://static.zerochan.net/Hatsune.Miku.full.3793685.jpg',
           });
         }
-        return _jsonResponse(<String, dynamic>{'error': 'not found'}, statusCode: 404);
+        return _jsonResponse(<String, dynamic>{'error': 'not found'},
+            statusCode: 404);
       });
 
       final dio = KitsuHttpClient.createDio(httpClientAdapter: httpAdapter);
@@ -186,7 +250,8 @@ void main() {
       expect(missing, isNull);
     });
 
-    test('autocompleteTags returns empty list with ZERO network requests', () async {
+    test('autocompleteTags returns empty list with ZERO network requests',
+        () async {
       final httpAdapter = _RecordingHttpClientAdapter(
         (_) async => throw StateError('No network call expected'),
       );

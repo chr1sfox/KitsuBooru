@@ -39,6 +39,70 @@ ResponseBody _jsonResponse(Object body, {int statusCode = 200}) {
 }
 
 void main() {
+  for (final inherited in [
+    null,
+    KitsuHttpClient.defaultUserAgent,
+    'Custom/2.0'
+  ]) {
+    test(
+        'e926 replaces inherited generic UA but preserves custom UA: $inherited',
+        () async {
+      final http = _RecordingAdapter((_) async => _jsonResponse({'posts': []}));
+      final dio = Dio(BaseOptions(headers: {
+        if (inherited != null) 'user-agent': inherited,
+      }));
+      dio.httpClientAdapter = http;
+      addTearDown(dio.close);
+      final adapter = E621Adapter(
+        siteContext: const BooruSiteContext(
+          serverId: 1,
+          profileId: 1,
+          apiType: BooruApiType.e621,
+          baseUrl: 'https://e926.net',
+          authType: AuthType.apiKey,
+        ),
+        dio: dio,
+        credentials: const ProfileCredentials(
+            login: 'synthetic-user', apiKey: 'synthetic-key'),
+      );
+      await adapter.fetchPosts(const FeedPageRequest());
+      final headers = http.requests.single.headers;
+      final userAgents =
+          headers.entries.where((e) => e.key.toLowerCase() == 'user-agent');
+      expect(userAgents, hasLength(1));
+      expect(
+          userAgents.single.value,
+          inherited == 'Custom/2.0'
+              ? inherited
+              : 'Kitsu/1.0 (by synthetic-user on e621)');
+    });
+  }
+
+  test('anonymous e621 identity excludes leftover account credentials',
+      () async {
+    final http = _RecordingAdapter((_) async => _jsonResponse({'posts': []}));
+    final dio = KitsuHttpClient.createDio(httpClientAdapter: http);
+    addTearDown(dio.close);
+    final adapter = E621Adapter.fromDependencies(BooruAdapterDependencies(
+      siteContext: const BooruSiteContext(
+        serverId: 1,
+        profileId: 1,
+        apiType: BooruApiType.e621,
+        baseUrl: 'https://e621.net',
+        authType: AuthType.anonymous,
+      ),
+      dio: dio,
+      credentials: const ProfileCredentials(
+          login: 'synthetic-user', apiKey: 'synthetic-key'),
+    ));
+    await adapter.fetchPosts(const FeedPageRequest());
+    expect(
+        http.requests.single.headers['User-Agent'], 'Kitsu/1.0 (KitsuClient)');
+    expect(http.requests.single.headers, isNot(contains('Authorization')));
+    expect(await adapter.fetchAccountBlacklist(), isEmpty);
+    expect(http.requests, hasLength(1));
+  });
+
   group('E621Adapter', () {
     const context = BooruSiteContext(
       serverId: 2,
@@ -54,7 +118,9 @@ void main() {
       apiKey: 'synthetic-e621-key-123',
     );
 
-    test('parses nested file/preview/sample/score/tags/relationships/flags and sends Basic Auth + User-Agent', () async {
+    test(
+        'parses nested file/preview/sample/score/tags/relationships/flags and sends Basic Auth + User-Agent',
+        () async {
       final mockHttp = _RecordingAdapter((options) async {
         return _jsonResponse(<String, dynamic>{
           'posts': <Map<String, dynamic>>[
@@ -69,7 +135,8 @@ void main() {
                 'url': 'https://static1.e621.net/data/ab/cd/4500100.webm',
               },
               'preview': <String, dynamic>{
-                'url': 'https://static1.e621.net/data/preview/ab/cd/4500100.jpg',
+                'url':
+                    'https://static1.e621.net/data/preview/ab/cd/4500100.jpg',
               },
               'sample': <String, dynamic>{
                 'has': true,
@@ -125,9 +192,10 @@ void main() {
       );
 
       final sent = mockHttp.requests.single;
-      final expectedBasic = base64Encode(utf8.encode('fox_tester:synthetic-e621-key-123'));
+      final expectedBasic =
+          base64Encode(utf8.encode('fox_tester:synthetic-e621-key-123'));
       expect(sent.headers['Authorization'], 'Basic $expectedBasic');
-      expect(sent.headers['User-Agent'], KitsuHttpClient.defaultUserAgent);
+      expect(sent.headers['User-Agent'], 'Kitsu/1.0 (by fox_tester on e621)');
       expect(sent.uri.queryParameters['page'], 'b4500200');
 
       expect(result.rawPostCount, 2);
@@ -153,7 +221,9 @@ void main() {
       expect(p.sourceUrl, 'https://e621.net/posts/4500100');
     });
 
-    test('autocompleteTags handles <3 char prefix gracefully without hitting network and parses >=3 char response', () async {
+    test(
+        'autocompleteTags handles <3 char prefix gracefully without hitting network and parses >=3 char response',
+        () async {
       final mockHttp = _RecordingAdapter((options) async {
         return _jsonResponse(<Map<String, dynamic>>[
           <String, dynamic>{
@@ -184,7 +254,9 @@ void main() {
       final full = await adapter.autocompleteTags('fox');
       expect(mockHttp.requests, hasLength(1));
       expect(mockHttp.requests.single.uri.path, '/tags/autocomplete.json');
-      expect(mockHttp.requests.single.uri.queryParameters['search[name_matches]'], 'fox');
+      expect(
+          mockHttp.requests.single.uri.queryParameters['search[name_matches]'],
+          'fox');
       expect(full, hasLength(2));
       expect(full[0].name, 'fox');
       expect(full[0].category, TagCategory.species);
@@ -192,7 +264,9 @@ void main() {
       expect(full[1].category, TagCategory.lore);
     });
 
-    test('fetchPostById unwraps {post: ...}, refreshPostMedia marks deleted, and validateCredentials checks auth', () async {
+    test(
+        'fetchPostById unwraps {post: ...}, refreshPostMedia marks deleted, and validateCredentials checks auth',
+        () async {
       final mockHttp = _RecordingAdapter((options) async {
         if (options.uri.path == '/posts/10.json') {
           return _jsonResponse(<String, dynamic>{
@@ -208,10 +282,12 @@ void main() {
           });
         }
         if (options.uri.path == '/posts/11.json') {
-          return _jsonResponse(<String, dynamic>{'success': false}, statusCode: 404);
+          return _jsonResponse(<String, dynamic>{'success': false},
+              statusCode: 404);
         }
         if (options.uri.path == '/favorites.json') {
-          return _jsonResponse(<String, dynamic>{'success': false}, statusCode: 401);
+          return _jsonResponse(<String, dynamic>{'success': false},
+              statusCode: 401);
         }
         return _jsonResponse(<String, dynamic>{'posts': <dynamic>[]});
       });

@@ -84,12 +84,18 @@ Dio createScopedDioForSite({
     credentials: credentials,
   );
 
-  final userAgent = siteContext.apiType == BooruApiType.zerochan
-      ? ZerochanAdapter.buildUserAgent(
-          username: credentials?.login,
-          customUserAgent: siteContext.extraConfig['userAgent'] as String?,
-        )
-      : KitsuHttpClient.defaultUserAgent;
+  final userAgent = switch (siteContext.apiType) {
+    BooruApiType.zerochan => ZerochanAdapter.buildUserAgent(
+        username: credentials?.login,
+        customUserAgent: siteContext.extraConfig['userAgent'] as String?,
+      ),
+    BooruApiType.e621 => E621Adapter.buildUserAgent(
+        username: siteContext.authType == AuthType.anonymous
+            ? null
+            : credentials?.login,
+      ),
+    _ => KitsuHttpClient.defaultUserAgent,
+  };
 
   return KitsuHttpClient.createDio(
     authConfig: authConfig,
@@ -127,7 +133,8 @@ Map<String, dynamic> _parseExtraConfigJson(String? rawJson) {
       return Map<String, dynamic>.unmodifiable(decoded);
     }
     if (decoded is Map) {
-      return Map<String, dynamic>.unmodifiable(Map<String, dynamic>.from(decoded));
+      return Map<String, dynamic>.unmodifiable(
+          Map<String, dynamic>.from(decoded));
     }
   } on FormatException {
     // Ignore malformed non-secret config JSON rather than crashing adapter setup.

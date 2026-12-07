@@ -116,7 +116,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeStageBannerBody.
   ///
   /// In en, this message translates to:
-  /// **'Add a site to start browsing, or bring your collection from Boorusama.'**
+  /// **'Add a profile manually, or restore a Kitsu or Boorusama backup.'**
   String get homeStageBannerBody;
 
   /// No description provided for @openBackupImport.

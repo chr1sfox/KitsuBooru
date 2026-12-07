@@ -37,13 +37,20 @@ Map<String, String> buildMediaRequestHeaders({
   };
   final refererHost = Uri.tryParse(referer ?? '')?.host.toLowerCase();
   final mediaHost = Uri.tryParse(mediaUrl ?? '')?.host.toLowerCase();
+  if (apiType == BooruApiType.zerochan && refererHost == 'zerochan.net') {
+    referer = defaults[BooruApiType.zerochan];
+  }
   if (apiType == BooruApiType.sankaku &&
       legacySankakuHosts.contains(refererHost) &&
       mediaHost != refererHost) {
     referer = defaults[BooruApiType.sankaku];
   }
   return <String, String>{
-    'User-Agent': KitsuHttpClient.defaultUserAgent,
+    'User-Agent': switch (apiType) {
+      BooruApiType.zerochan => KitsuHttpClient.zerochanUserAgent,
+      BooruApiType.e621 => KitsuHttpClient.e621UserAgent,
+      _ => KitsuHttpClient.defaultUserAgent,
+    },
     if (referer != null) 'Referer': referer,
   };
 }

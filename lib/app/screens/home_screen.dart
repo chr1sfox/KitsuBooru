@@ -133,9 +133,16 @@ class HomeScreen extends ConsumerWidget {
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
                       key: const Key('welcome-import'),
-                      onPressed: () => context.push(AppRoutes.importBackup),
+                      onPressed: () => context.push(AppRoutes.kitsuBackup),
                       icon: const Icon(Icons.file_upload_outlined),
-                      label: Text(l10n.openBackupImport),
+                      label: Text(l10n.settingsBackupAndImport),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      l10n.settingsBackupAndImportSubtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ],
                 ),

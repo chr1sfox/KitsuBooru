@@ -24,7 +24,8 @@ class ZerochanAdapter implements BooruAdapter {
       : _baseUrl = _stripTrailingSlashes(_deps.siteContext.effectiveApiBaseUrl),
         _userAgent = buildUserAgent(
           username: _deps.credentials?.login,
-          customUserAgent: _deps.siteContext.extraConfig['userAgent'] as String?,
+          customUserAgent:
+              _deps.siteContext.extraConfig['userAgent'] as String?,
         );
 
   final BooruAdapterDependencies _deps;
@@ -35,7 +36,7 @@ class ZerochanAdapter implements BooruAdapter {
   String get userAgent => _userAgent;
 
   /// Builds a Zerochan-compliant descriptive `User-Agent` header value
-  /// (`Kitsu/0.1 (Android) - <username>` when a non-secret username is set).
+  /// Omits `Android`: Zerochan treats it as a mobile HTML request.
   static String buildUserAgent({
     String? username,
     String? customUserAgent,
@@ -46,9 +47,9 @@ class ZerochanAdapter implements BooruAdapter {
     }
     final trimmedUser = username?.trim();
     if (trimmedUser != null && trimmedUser.isNotEmpty) {
-      return '${KitsuHttpClient.defaultUserAgent} - $trimmedUser';
+      return 'Kitsu/1.0 - $trimmedUser';
     }
-    return '${KitsuHttpClient.defaultUserAgent} - KitsuClient';
+    return KitsuHttpClient.zerochanUserAgent;
   }
 
   /// Zerochan's public JSON API is read-only/anonymous (optional cookie auth
@@ -104,7 +105,8 @@ class ZerochanAdapter implements BooruAdapter {
 
   @override
   Future<FeedPageResult> fetchPosts(FeedPageRequest request) async {
-    final effectiveLimit = request.limit.clamp(1, _capabilities.maxPostsPerPage);
+    final effectiveLimit =
+        request.limit.clamp(1, _capabilities.maxPostsPerPage);
     final pathSegment = _buildTagPath(request.tags);
     final sortParam =
         request.sortOrder == PostSortOrder.favorites ? 'fav' : 'id';
@@ -201,7 +203,8 @@ class ZerochanAdapter implements BooruAdapter {
     }
 
     final results = List<BooruPost?>.filled(uniqueIds.length, null);
-    final queue = Queue<int>.from(List<int>.generate(uniqueIds.length, (i) => i));
+    final queue =
+        Queue<int>.from(List<int>.generate(uniqueIds.length, (i) => i));
     final workerCount = uniqueIds.length < 2 ? uniqueIds.length : 2;
 
     Future<void> worker() async {
@@ -214,7 +217,8 @@ class ZerochanAdapter implements BooruAdapter {
       }
     }
 
-    await Future.wait(List<Future<void>>.generate(workerCount, (_) => worker()));
+    await Future.wait(
+        List<Future<void>>.generate(workerCount, (_) => worker()));
     return results.whereType<BooruPost>().toList(growable: false);
   }
 
@@ -352,14 +356,14 @@ class ZerochanAdapter implements BooruAdapter {
       return null;
     }
 
-    final thumbnailUrl = _normalizeUrl(map['thumbnail']) ??
-        _normalizeUrl(map['small']);
-    final sampleUrl = _normalizeUrl(map['large']) ??
-        _normalizeUrl(map['medium']);
+    final thumbnailUrl =
+        _normalizeUrl(map['thumbnail']) ?? _normalizeUrl(map['small']);
+    final sampleUrl =
+        _normalizeUrl(map['large']) ?? _normalizeUrl(map['medium']);
     final originalUrl = _normalizeUrl(map['full']);
 
-    final primaryTag = _readNonEmptyString(map['primary']) ??
-        _readNonEmptyString(map['tag']);
+    final primaryTag =
+        _readNonEmptyString(map['primary']) ?? _readNonEmptyString(map['tag']);
     final tags = <String>[];
     final seenTags = <String>{};
 
