@@ -743,11 +743,16 @@ class SankakuAdapter implements BooruAdapter {
           }
         } else if (tagEntry is Map) {
           final tagMap = Map<String, dynamic>.from(tagEntry);
-          final tagName = _readNonEmptyString(tagMap['name']) ??
-              _readNonEmptyString(tagMap['tagName']);
+          final displayName = _readNonEmptyString(tagMap['name']);
+          final canonicalName = _readNonEmptyString(tagMap['tagName']);
+          final tagName = displayName ?? canonicalName;
           if (tagName == null) continue;
           tags.add(tagName);
-          tagCategories[tagName] = _mapTagCategory(tagMap['type']);
+          final category = _mapTagCategory(tagMap['type']);
+          tagCategories[tagName] = category;
+          if (canonicalName != null && canonicalName != tagName) {
+            tagCategories[canonicalName] = category;
+          }
         }
       }
     }

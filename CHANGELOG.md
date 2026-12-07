@@ -5,7 +5,23 @@ All notable changes to **Kitsu** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0-rc.2] - 2026-12-07
+
+### Added
+- **Dedicated Backup Folder (`Downloads/Kitsu/Backups`):** Added 1-tap `Save to Kitsu/Backups` export via Android `MediaStore.Downloads` alongside custom SAF folder picker and Share sheet in `KitsuBackupScreen`.
+- **Cross-Engine Tag Categories & Persistence:**
+  - Implemented `TagCategoryResolver` on `E621Adapter` (`/tags.json?search[name]=...` with bounded LRU cache) for e621/e926's updated flat-tag post schema.
+  - Enabled `api_version=2&include_tags=1` in `MoebooruAdapter` (`yande.re`, `konachan`) for zero-extra-request tag categories.
+  - Added XML single-tag fallback (`name=<tag>`) for Gelbooru 0.2.0 servers (`safebooru.org`) in `GelbooruAdapter`.
+  - Indexed both `name` and canonical `tagName` on `SankakuAdapter` and added case/space-normalized category matching in `ViewerInfoSheet` so Sankaku & Boorusama-imported bookmarks group tags reliably.
+  - Persisted resolved tag categories into `bookmarks.metadataJson` (and sibling same-server authenticated profile fallback) plus persisted `BookmarkSortMode` across restarts.
+
+### Fixed
+- **e621 / e926 Updated API Schema:** Updated `E621Adapter` to parse top-level JSON arrays in `/posts.json`, unwrapped `/posts/<id>.json` objects, `files.{meta,original,preview,sample,video}`, `stats.score.total`, `has.*`, and flat `tags` arrays while maintaining legacy schema compatibility.
+- **Zerochan, Safebooru, Rule34 & First-Profile Auth:** Fixed first-profile creation Keystore race, switched Zerochan User-Agent + recovered valid `{"items":[...]}` from Zerochan's live HTTP 500 wrapper, updated Safebooru preset to `https://safebooru.org`, mapped Rule34 HTTP-200 `"Missing authentication"` to `unauthorized`, unified the Welcome screen Backup & Import CTA, and added feed auto-reload on profile adapter updates.
+- **App Lock Privacy & Biometric Lifecycle:** Prevented feed content from mounting or flashing behind Android's `BiometricPrompt` (gating initial mount until unlocked, hiding backgrounded views with `Offstage` + immediate background lock when timeout is `0s`, clearing `backgroundedAt` on unlock, and ignoring lifecycle pause/resume events fired by the system biometric dialog itself).
+
+## [1.0.0-rc.1] - 2026-12-07
 
 ### Added
 - **Stage 8.3 — Privacy Controls (`FLAG_SECURE` & Optional PIN / Biometric App Lock):**

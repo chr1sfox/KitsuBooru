@@ -36,6 +36,25 @@ class _KitsuBackupScreenState extends ConsumerState<KitsuBackupScreen> {
     }
   }
 
+  Future<void> _saveToBackupsFolder() async {
+    try {
+      final path = await ref
+          .read(kitsuBackupControllerProvider.notifier)
+          .saveToBackupsFolder(includeCredentials: _includeCredentials);
+      if (mounted && path != null) {
+        _message(tr(
+          'Backup saved to Downloads/Kitsu/Backups.',
+          'Резервная копия сохранена в Downloads/Kitsu/Backups.',
+        ));
+      }
+    } catch (_) {
+      if (mounted) {
+        _message(tr('Backup could not be saved.',
+            'Не удалось сохранить резервную копию.'));
+      }
+    }
+  }
+
   Future<void> _save() async {
     try {
       final path = await ref
@@ -97,16 +116,25 @@ class _KitsuBackupScreenState extends ConsumerState<KitsuBackupScreen> {
                       ),
                       const SizedBox(height: 8),
                       FilledButton.icon(
-                        onPressed: state.isBusy ? null : _share,
-                        icon: const Icon(Icons.ios_share),
-                        label: Text(tr('Create & Share Backup',
-                            'Создать и отправить копию')),
+                        key: const Key('backup-save-dedicated-folder'),
+                        onPressed: state.isBusy ? null : _saveToBackupsFolder,
+                        icon: const Icon(Icons.folder_special_rounded),
+                        label: Text(tr('Save to Kitsu/Backups',
+                            'Сохранить в Kitsu/Backups')),
                       ),
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
                         onPressed: state.isBusy ? null : _save,
                         icon: const Icon(Icons.save_alt),
-                        label: Text(tr('Save to File', 'Сохранить в файл')),
+                        label: Text(
+                            tr('Choose folder…', 'Сохранить в другую папку…')),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: state.isBusy ? null : _share,
+                        icon: const Icon(Icons.ios_share),
+                        label: Text(tr('Create & Share Backup',
+                            'Создать и отправить копию')),
                       ),
                     ]),
               )),

@@ -203,4 +203,31 @@ void main() {
     expect(row.cacheSettingsJson, isNot(contains('1234')));
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  test('immediate timeout locks on background and unlock clears timestamp',
+      () async {
+    lock.pin = '1234';
+    final controller = container.read(appLockControllerProvider.notifier);
+    await controller.initializeLockState(appLockEnabled: true);
+    expect(await controller.unlockWithPin('1234'), isTrue);
+    expect(container.read(appLockControllerProvider).backgroundedAt, isNull);
+
+    final start = DateTime(2026, 1, 1);
+    controller.onAppBackgrounded(
+      start,
+      appLockEnabled: true,
+      timeoutSeconds: 0,
+    );
+    expect(container.read(appLockControllerProvider).isLocked, isTrue);
+
+    expect(
+      await controller.unlockWithBiometrics(
+        title: 'Unlock',
+        negativeText: 'Cancel',
+      ),
+      isTrue,
+    );
+    expect(container.read(appLockControllerProvider).isLocked, isFalse);
+    expect(container.read(appLockControllerProvider).backgroundedAt, isNull);
+  });
 }

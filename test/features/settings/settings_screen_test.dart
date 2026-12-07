@@ -386,7 +386,7 @@ void main() {
     expect(navigation, ['profiles', 'blacklists', 'backup', 'about']);
     expect(find.byKey(const ValueKey('backupImport')), findsNothing);
     expect(find.text('Backup & Import'), findsOneWidget);
-    expect(find.text('1.0.0-rc.1+1'), findsOneWidget);
+    expect(find.text('1.0.0-rc.2+2'), findsOneWidget);
   });
 
   testWidgets('gesture choices persist and preserve other preferences',
@@ -414,7 +414,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AboutDialog), findsOneWidget);
     expect(find.text('localized:applicationName'), findsOneWidget);
-    expect(find.text('1.0.0-rc.1+1'), findsWidgets);
+    expect(find.text('1.0.0-rc.2+2'), findsWidgets);
     await tester.tap(find.text('View licenses'));
     await tester.pumpAndSettle();
     expect(find.byType(LicensePage), findsOneWidget);

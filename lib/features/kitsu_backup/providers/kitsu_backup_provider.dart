@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/providers/core_providers.dart';
@@ -202,15 +202,68 @@ class KitsuBackupController extends Notifier<KitsuBackupState> {
 
   static const _invalidBackup = 'Could not read this backup file.';
 
-  Future<String?> saveToFile({bool includeCredentials = false}) async {
+  static const _mediaStoreChannel =
+      MethodChannel('com.kitsubooru.kitsu/media_store');
+  static const backupsRelativeFolder = 'Download/Kitsu/Backups';
+
+  /// Saves a `.kitsu.zip` backup directly into `Downloads/Kitsu/Backups` via
+  /// Android MediaStore (zero broad storage permissions required), falling back
+  /// to the system file picker on unsupported platforms.
+  Future<String?> saveToBackupsFolder({bool includeCredentials = false}) async {
     final output = await export(includeCredentials: includeCredentials);
+    final baseName = output.fileName.split(RegExp(r'[/\\]')).last;
+    if (Platform.isAndroid && !Platform.environment.containsKey('FLUTTER_TEST')) {
+      try {
+        final uri = await _mediaStoreChannel.invokeMethod<String>(
+          'saveFileToMediaStore',
+          <String, dynamic>{
+            'tempFilePath': output.fileName,
+            'relativeFolder': backupsRelativeFolder,
+            'fileName': baseName,
+            'mimeType': 'application/zip',
+          },
+        );
+        if (uri != null && uri.isNotEmpty) {
+          return uri;
+        }
+      } on MissingPluginException {
+        // Fall through to system file picker.
+      } finally {
+        try {
+          final temp = File(output.fileName);
+          if (await temp.exists()) await temp.delete();
+        } catch (_) {
+          // Best-effort temp cleanup.
+        }
+      }
+    }
     return FilePicker.saveFile(
       dialogTitle: 'Save Kitsu backup',
-      fileName: output.fileName.split(RegExp(r'[/\\]')).last,
+      fileName: baseName,
       type: FileType.custom,
       allowedExtensions: const ['zip'],
       bytes: output.bytes,
     );
+  }
+
+  Future<String?> saveToFile({bool includeCredentials = false}) async {
+    final output = await export(includeCredentials: includeCredentials);
+    try {
+      return await FilePicker.saveFile(
+        dialogTitle: 'Save Kitsu backup',
+        fileName: output.fileName.split(RegExp(r'[/\\]')).last,
+        type: FileType.custom,
+        allowedExtensions: const ['zip'],
+        bytes: output.bytes,
+      );
+    } finally {
+      try {
+        final temp = File(output.fileName);
+        if (await temp.exists()) await temp.delete();
+      } catch (_) {
+        // Best-effort temp cleanup.
+      }
+    }
   }
 
   static String _safeError(Object error) => error is FormatException

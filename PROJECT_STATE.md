@@ -3,10 +3,10 @@
 > **Purpose:** Single source of truth for the current implementation status so any AI agent can resume work accurately without chat history. Reconcile against actual source code and `git status` / `git log` at the start of every session.
 
 - **Last Updated:** 2026-12-07
-- **Current Roadmap Stage:** **Stage 8.1–8.3 completed** (Favorite Tags + Pools/Comics/Series + Privacy Controls `FLAG_SECURE` & PIN/Biometric App Lock; **761/761 tests passing**, `flutter analyze` 0 issues; App Icon Skins deferred per user preference).
+- **Current Release:** **`1.0.0-rc.2+2`** (Stage 8.1–8.3 + post-RC1 live API/privacy/backup fixes: e621/e926 updated posts API + tag category resolver, Zerochan HTTP 500 JSON recovery + User-Agent, Moebooru `include_tags=1`, Safebooru XML fallback, Sankaku `tagName` category matching, persisted bookmark tag categories & sort mode, App Lock privacy/biometric lifecycle hardening, and dedicated `Downloads/Kitsu/Backups` export).
 - **Application ID / Package:** `com.kitsubooru.kitsu` (`kitsu`, Android-only)
 - **Toolchain:** Flutter `3.24.3` (stable), Dart `3.5.3`
-- **Git Remote Status:** Local Git only (no remote push unless explicitly requested by user)
+- **Git Remote Status:** `https://github.com/chr1sfox/KitsuBooru` (`main` branch; never `git push` without explicit user confirmation)
 
 ---
 

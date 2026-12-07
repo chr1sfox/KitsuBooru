@@ -24,8 +24,11 @@ final appLockControllerProvider =
 
 class AppLockController extends Notifier<AppLockUiState> {
   int _generation = 0;
+  bool _biometricInProgress = false;
+
   @override
   AppLockUiState build() => const AppLockUiState();
+
   Future<void> initializeLockState({required bool appLockEnabled}) async {
     final generation = ++_generation;
     if (!appLockEnabled) {
@@ -43,9 +46,16 @@ class AppLockController extends Notifier<AppLockUiState> {
     }
   }
 
-  void onAppBackgrounded(DateTime now) {
+  void onAppBackgrounded(
+    DateTime now, {
+    bool appLockEnabled = false,
+    int timeoutSeconds = 30,
+  }) {
+    if (_biometricInProgress) return;
+    final lockImmediately =
+        appLockEnabled && timeoutSeconds == 0 && state.initialized;
     state = AppLockUiState(
-        isLocked: state.isLocked,
+        isLocked: state.isLocked || lockImmediately,
         initialized: state.initialized,
         backgroundedAt: now);
   }
@@ -54,14 +64,21 @@ class AppLockController extends Notifier<AppLockUiState> {
       {required DateTime now,
       required bool appLockEnabled,
       required int timeoutSeconds}) async {
+    if (_biometricInProgress) return;
     final backgroundedAt = state.backgroundedAt;
     state = AppLockUiState(
         isLocked: state.isLocked, initialized: state.initialized);
-    if (!appLockEnabled ||
-        !AppLockService.shouldLockAfterBackground(
-            backgroundedAt: backgroundedAt,
-            now: now,
-            timeoutSeconds: timeoutSeconds)) return;
+    if (!appLockEnabled) return;
+    if (state.isLocked) {
+      if (!state.initialized) {
+        await initializeLockState(appLockEnabled: true);
+      }
+      return;
+    }
+    if (!AppLockService.shouldLockAfterBackground(
+        backgroundedAt: backgroundedAt,
+        now: now,
+        timeoutSeconds: timeoutSeconds)) return;
     final generation = ++_generation;
     state = AppLockUiState(isLocked: true, initialized: state.initialized);
     final hasPin = await ref.read(appLockServiceProvider).hasPin();
@@ -87,16 +104,22 @@ class AppLockController extends Notifier<AppLockUiState> {
       {required String title,
       String? subtitle,
       required String negativeText}) async {
+    if (_biometricInProgress) return false;
     final generation = _generation;
-    final success = await ref
-        .read(privacyPlatformServiceProvider)
-        .authenticateBiometric(
-            title: title, subtitle: subtitle, negativeText: negativeText);
-    if (success && generation == _generation) {
-      unlockDirect();
-      return true;
+    _biometricInProgress = true;
+    try {
+      final success = await ref
+          .read(privacyPlatformServiceProvider)
+          .authenticateBiometric(
+              title: title, subtitle: subtitle, negativeText: negativeText);
+      if (success && generation == _generation) {
+        unlockDirect();
+        return true;
+      }
+      return false;
+    } finally {
+      _biometricInProgress = false;
     }
-    return false;
   }
 
   void lockNow() {
@@ -109,7 +132,6 @@ class AppLockController extends Notifier<AppLockUiState> {
 
   void unlockDirect() {
     _generation++;
-    state =
-        AppLockUiState(initialized: true, backgroundedAt: state.backgroundedAt);
+    state = const AppLockUiState(initialized: true);
   }
 }

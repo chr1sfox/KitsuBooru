@@ -238,15 +238,32 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
     final theme = Theme.of(context);
     final postLink = _externalLink(post.sourceUrl);
     final sourceLink = _externalLink(post.realSourceUrl);
+    final normalizedCategories = <String, TagCategory>{};
+    void indexCategories(Map<String, TagCategory> source) {
+      for (final entry in source.entries) {
+        if (entry.value == TagCategory.unknown) continue;
+        final exact = entry.key.trim();
+        if (exact.isEmpty) continue;
+        final lower = exact.toLowerCase();
+        final underscored = lower.replaceAll(' ', '_');
+        normalizedCategories[exact] = entry.value;
+        normalizedCategories[lower] = entry.value;
+        normalizedCategories[underscored] = entry.value;
+      }
+    }
+
+    indexCategories(post.tagCategories);
+    indexCategories(_tagCategories);
+
     final groups = <TagCategory, List<String>>{};
     for (final tag in post.tags.toSet()) {
       final lower = tag.toLowerCase();
+      final underscored = lower.replaceAll(' ', '_');
       groups
           .putIfAbsent(
-              _tagCategories[tag] ??
-                  _tagCategories[lower] ??
-                  post.tagCategories[tag] ??
-                  post.tagCategories[lower] ??
+              normalizedCategories[tag] ??
+                  normalizedCategories[lower] ??
+                  normalizedCategories[underscored] ??
                   TagCategory.unknown,
               () => [])
           .add(tag);

@@ -11,11 +11,32 @@ class PrivacyLockOverlay extends ConsumerStatefulWidget {
   ConsumerState<PrivacyLockOverlay> createState() => _PrivacyLockOverlayState();
 }
 
-class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay> {
+class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
+    with WidgetsBindingObserver {
   String pin = '';
   bool wrong = false;
   bool busy = false;
   bool prompted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !prompted && mounted) {
+      setState(() {});
+    }
+  }
+
   Future<void> biometric() async {
     if (busy) return;
     setState(() => busy = true);
@@ -47,6 +68,7 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final colors = Theme.of(context).colorScheme;
+    final lockState = ref.watch(appLockControllerProvider);
     final enabled = ref
             .watch(kitsuSettingsControllerProvider)
             .valueOrNull
@@ -54,8 +76,13 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay> {
         false;
     final showBiometric =
         enabled && ref.watch(biometricsAvailableProvider).valueOrNull == true;
+    final lifecycle =
+        WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
     if (showBiometric &&
         !prompted &&
+        lockState.initialized &&
+        lockState.isLocked &&
+        lifecycle == AppLifecycleState.resumed &&
         !Platform.environment.containsKey('FLUTTER_TEST')) {
       prompted = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {

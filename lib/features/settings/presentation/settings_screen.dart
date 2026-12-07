@@ -987,14 +987,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 key: const ValueKey('about'),
                 contentPadding: _tilePadding,
                 title: Text(l[SettingsText.about]),
-                subtitle: const Text('1.0.0-rc.1+1'),
+                subtitle: const Text('1.0.0-rc.2+2'),
                 leading: _badge(Icons.info_outline),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: widget.onAbout ??
                     () => showAboutDialog(
                         context: context,
                         applicationName: l[SettingsText.applicationName],
-                        applicationVersion: '1.0.0-rc.1+1')),
+                        applicationVersion: '1.0.0-rc.2+2')),
           ]),
         ],
       );

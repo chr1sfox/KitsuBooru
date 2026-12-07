@@ -35,7 +35,7 @@ Kitsu (`com.kitsubooru.kitsu`) is designed as a modern, reliable daily-driver An
 | **Danbooru v2** | `danbooru.donmai.us`, `safebooru.donmai.us` | Anonymous, API Key, Basic, Cookie | Keyset (`page=b<id>`) | Full | Yes |
 | **Gelbooru 0.2.5** | `gelbooru.com` | Anonymous, API Key, Cookie | ID Cursor (`id:<minId>`) | Via Tag API | — |
 | **Gelbooru V2** | `rule34.xxx`, `safebooru.org` | Anonymous, API Key, Cookie | ID Cursor (`id:<minId>`) | Via Tag API | — |
-| **Moebooru** | `yande.re`, `konachan.com`, `konachan.net` | Anonymous, PassHash, Cookie | Page | — | Yes |
+| **Moebooru** | `yande.re`, `konachan.com`, `konachan.net` | Anonymous, PassHash, Cookie | Page | Full (`include_tags=1`) | Yes |
 | **e621 / e926** | `e621.net`, `e926.net` | Anonymous, API Key, Basic | Keyset (`page=b<id>`) | Full (`species`/`lore`) | Yes |
 | **Sankaku** | `sankaku.app`, `chan.sankakucomplex.com` | Anonymous, OAuth, Basic | Token Cursor (`Api-Version: 2`) | Full | — |
 | **Zerochan** | `zerochan.net` | Anonymous | Page | — | — |
@@ -62,7 +62,7 @@ Kitsu (`com.kitsubooru.kitsu`) is designed as a modern, reliable daily-driver An
 - **3-Level Local Blacklists + Site Account Layer:** `Global`, `Server`, and `Profile` local rules with text/JSON import & export, plus a separate toggleable synced **Site account blacklist** layer for authenticated Danbooru and e621 profiles.
 - **Background Downloads:** Concurrent streamed downloads kept alive in the background via native Android `DownloadForegroundService`, progress/completion notifications, Scoped Storage (`MediaStore`) or custom SAF folder picker, customizable filename templates, Wi-Fi-only policy, and optional JSON/TXT metadata sidecars.
 - **Unified Backup & Migration:**
-  - **Kitsu Native Backup (`.kitsu.zip`):** Export & restore servers, profiles, bookmarks, folders, blacklists, settings, and favorite tags (credentials strictly opt-in and off by default).
+  - **Kitsu Native Backup (`.kitsu.zip`):** Export & restore servers, profiles, bookmarks, folders, blacklists, settings, and favorite tags — 1-tap save to `Downloads/Kitsu/Backups`, custom folder picker, or Share sheet (credentials strictly opt-in and off by default).
   - **Boorusama 4.6.3 Importer (`.zip` / `.json`):** Read-only parser with preview, transactional batched import, compensating rollback, and automatic favorite-tags merge.
 
 ### Theming, Cache & Privacy
@@ -109,7 +109,7 @@ Full **English (`en`)** and **Russian (`ru`)** localization powered by Flutter `
 flutter pub get
 flutter gen-l10n
 
-# Static analysis & automated test suite (761 tests)
+# Static analysis & automated test suite
 flutter analyze
 flutter test --timeout 30s
 

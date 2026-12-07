@@ -38,8 +38,8 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
 
   static const int maxPostsPerPageLimit = 100;
   static const int tagCategoryCacheLimit = 4096;
-  static const int _maxSingleXmlTagLookupsPerCall = 40;
-  static const int _singleXmlTagLookupConcurrency = 4;
+  static const int _maxSingleXmlTagLookupsPerCall = 48;
+  static const int _singleXmlTagLookupConcurrency = 8;
 
   final _tagCategoryCache = <String, TagCategory?>{};
   bool _singleTagXmlLookupOnly = false;
@@ -164,7 +164,11 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
               matched[lookup] = entry.value;
             }
           }
-          if (matched.isEmpty && parsedXml.isNotEmpty) {
+          final ignoredNamesParam = parsedXml.isNotEmpty &&
+              (matched.isEmpty ||
+                  (parsedXml.length >= 25 &&
+                      matched.length * 4 < parsedXml.length));
+          if (ignoredNamesParam) {
             // Classic Gelbooru 0.2.0 servers (e.g. safebooru.org) ignore
             // `names=` and return XML tags by ID unless queried via `name=`.
             _singleTagXmlLookupOnly = true;

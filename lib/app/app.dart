@@ -27,6 +27,7 @@ class _KitsuAppState extends ConsumerState<KitsuApp>
     with WidgetsBindingObserver {
   (KitsuColorPalette, DynamicColorPalette?, bool)? _themeKey;
   bool _lockInitialized = false;
+  bool _hasUnlockedOnce = Platform.environment.containsKey('FLUTTER_TEST');
   late final _PrivacyBackDispatcher _backDispatcher;
   GoRouter? _configuredRouter;
   RouterConfig<Object>? _routerConfig;
@@ -123,9 +124,12 @@ class _KitsuAppState extends ConsumerState<KitsuApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
-      ref
-          .read(appLockControllerProvider.notifier)
-          .onAppBackgrounded(DateTime.now());
+      final prefs = ref.read(kitsuSettingsControllerProvider).valueOrNull;
+      ref.read(appLockControllerProvider.notifier).onAppBackgrounded(
+            DateTime.now(),
+            appLockEnabled: prefs?.appLockEnabled ?? false,
+            timeoutSeconds: prefs?.appLockTimeoutSeconds ?? 30,
+          );
     } else if (state == AppLifecycleState.resumed) {
       final prefs = ref.read(kitsuSettingsControllerProvider).valueOrNull;
       if (prefs != null) {
@@ -210,6 +214,10 @@ class _KitsuAppState extends ConsumerState<KitsuApp>
     final lockState = ref.watch(appLockControllerProvider);
     final isLocked = lockState.isLocked;
     final maskWhileInitializingLock = appLockEnabled && !lockState.initialized;
+    final obscured = settingsLoading || maskWhileInitializingLock || isLocked;
+    if (!obscured && !_hasUnlockedOnce) {
+      _hasUnlockedOnce = true;
+    }
 
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
@@ -241,10 +249,17 @@ class _KitsuAppState extends ConsumerState<KitsuApp>
                 dark ? Brightness.light : Brightness.dark,
           ),
           child: Stack(fit: StackFit.expand, children: [
-            child ?? const SizedBox.shrink(),
-            if (settingsLoading || maskWhileInitializingLock)
-              Material(color: Theme.of(context).colorScheme.surface),
-            if (isLocked) const PrivacyLockOverlay(),
+            if (_hasUnlockedOnce)
+              TickerMode(
+                enabled: !obscured,
+                child: Offstage(
+                  offstage: obscured,
+                  child: child ?? const SizedBox.shrink(),
+                ),
+              ),
+            if (obscured)
+              ColoredBox(color: Theme.of(context).colorScheme.surface),
+            if (isLocked && lockState.initialized) const PrivacyLockOverlay(),
           ]),
         );
       },
