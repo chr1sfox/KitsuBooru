@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
@@ -21,7 +22,7 @@ import '../../../core/network/network.dart';
 ///   batch lookup, or API authentication — capabilities are declared honestly.
 class ZerochanAdapter implements BooruAdapter {
   ZerochanAdapter(this._deps)
-      : _baseUrl = _stripTrailingSlashes(_deps.siteContext.effectiveApiBaseUrl),
+      : _baseUrl = _normalizeBaseUrl(_deps.siteContext.effectiveApiBaseUrl),
         _userAgent = buildUserAgent(
           username: _deps.credentials?.login,
           customUserAgent:
@@ -120,13 +121,16 @@ class ZerochanAdapter implements BooruAdapter {
           'l': effectiveLimit,
           's': sortParam,
         },
-        options: _requestOptions(),
+        options: _listRequestOptions(),
         cancelToken: request.cancelToken,
       ),
       now: _deps.now(),
     );
 
-    final rawItems = _extractItemsList(response.data);
+    final rawItems = _extractItemsList(
+      response.data,
+      statusCode: response.statusCode,
+    );
     final posts = <BooruPost>[];
     int? rawMinPostId;
 
@@ -259,7 +263,7 @@ class ZerochanAdapter implements BooruAdapter {
   @override
   Future<bool> validateCredentials({CancelToken? cancelToken}) async {
     try {
-      await KitsuHttpClient.guard(
+      final response = await KitsuHttpClient.guard(
         () => _deps.dio.get<dynamic>(
           '$_baseUrl/',
           queryParameters: <String, dynamic>{
@@ -267,11 +271,12 @@ class ZerochanAdapter implements BooruAdapter {
             'p': 1,
             'l': 1,
           },
-          options: _requestOptions(),
+          options: _listRequestOptions(),
           cancelToken: cancelToken,
         ),
         now: _deps.now(),
       );
+      _extractItemsList(response.data, statusCode: response.statusCode);
       return true;
     } on KitsuNetworkException catch (e) {
       if (e.isAuthError) {
@@ -296,6 +301,22 @@ class ZerochanAdapter implements BooruAdapter {
     );
   }
 
+  /// Zerochan's live list endpoints (`/?json` and `/<tag>?json`) currently
+  /// return HTTP 500 with a malformed leading `{` and trailing HTML around an
+  /// otherwise valid `{"items":[...]}` JSON object. Receiving raw text lets us
+  /// recover the `items` payload safely while still surfacing real 500 errors
+  /// that contain no valid `items` payload.
+  Options _listRequestOptions() {
+    return Options(
+      headers: <String, dynamic>{
+        'User-Agent': _userAgent,
+      },
+      responseType: ResponseType.plain,
+      validateStatus: (status) =>
+          status != null && ((status >= 200 && status < 300) || status == 500),
+    );
+  }
+
   String _buildTagPath(List<String> rawTags) {
     final cleaned = <String>[];
     for (final raw in rawTags) {
@@ -306,29 +327,106 @@ class ZerochanAdapter implements BooruAdapter {
     return cleaned.join(',');
   }
 
-  List<dynamic> _extractItemsList(dynamic body) {
-    if (body is Map) {
-      final items = body['items'];
+  List<dynamic> _extractItemsList(dynamic body, {int? statusCode}) {
+    dynamic decoded = body;
+    if (body is String) {
+      final trimmed = body.trim();
+      if (trimmed.isEmpty) {
+        if (statusCode == 500) {
+          throw KitsuNetworkException(
+            code: NetworkErrorCode.serverUnavailable,
+            statusCode: 500,
+            host: _safeHost,
+            message: 'Zerochan returned HTTP 500 with empty body',
+          );
+        }
+        return const <dynamic>[];
+      }
+      try {
+        decoded = jsonDecode(trimmed);
+      } on FormatException {
+        decoded = _recoverEmbeddedItemsJson(trimmed);
+      }
+    }
+
+    if (decoded is Map) {
+      final items = decoded['items'];
       if (items is List) {
         return items;
       }
-      if (items == null) {
+      if (items == null && statusCode != 500) {
         return const <dynamic>[];
       }
       throw KitsuNetworkException(
-        code: NetworkErrorCode.invalidResponse,
+        code: statusCode == 500
+            ? NetworkErrorCode.serverUnavailable
+            : NetworkErrorCode.invalidResponse,
+        statusCode: statusCode,
         host: _safeHost,
         message: 'Unexpected Zerochan items payload',
       );
     }
-    if (body is List) {
-      return body;
+    if (decoded is List) {
+      return decoded;
     }
     throw KitsuNetworkException(
-      code: NetworkErrorCode.invalidResponse,
+      code: statusCode == 500
+          ? NetworkErrorCode.serverUnavailable
+          : NetworkErrorCode.invalidResponse,
+      statusCode: statusCode,
       host: _safeHost,
       message: 'Unexpected Zerochan response format',
     );
+  }
+
+  /// Recovers a balanced `{"items":[...]}` JSON object embedded inside
+  /// Zerochan's broken PHP response (`{\n{\n "items": [...] }\n<html>...`).
+  static Map<String, dynamic>? _recoverEmbeddedItemsJson(String raw) {
+    final itemsKeyIndex = raw.indexOf('"items"');
+    if (itemsKeyIndex < 0) return null;
+    final start = raw.lastIndexOf('{', itemsKeyIndex);
+    if (start < 0) return null;
+
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    for (var i = start; i < raw.length; i++) {
+      final ch = raw.codeUnitAt(i);
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch == 0x5C) {
+          // '\'
+          escaped = true;
+        } else if (ch == 0x22) {
+          // '"'
+          inString = false;
+        }
+        continue;
+      }
+      if (ch == 0x22) {
+        inString = true;
+      } else if (ch == 0x7B) {
+        // '{'
+        depth++;
+      } else if (ch == 0x7D) {
+        // '}'
+        depth--;
+        if (depth == 0) {
+          final slice = raw.substring(start, i + 1);
+          try {
+            final parsed = jsonDecode(slice);
+            if (parsed is Map) {
+              return Map<String, dynamic>.from(parsed);
+            }
+          } on FormatException {
+            return null;
+          }
+          return null;
+        }
+      }
+    }
+    return null;
   }
 
   Map<String, dynamic>? _extractSinglePostMap(dynamic body) {
@@ -459,6 +557,15 @@ class ZerochanAdapter implements BooruAdapter {
     if (value is num) return value.toDouble();
     if (value is String) return double.tryParse(value.trim());
     return null;
+  }
+
+  static String _normalizeBaseUrl(String url) {
+    final stripped = _stripTrailingSlashes(url);
+    final uri = Uri.tryParse(stripped);
+    if (uri != null && uri.host.toLowerCase() == 'zerochan.net') {
+      return _stripTrailingSlashes(uri.replace(host: 'www.zerochan.net').toString());
+    }
+    return stripped;
   }
 
   static String _stripTrailingSlashes(String url) {

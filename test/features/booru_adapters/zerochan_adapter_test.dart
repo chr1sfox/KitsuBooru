@@ -273,5 +273,83 @@ void main() {
       expect(authConfig.hasCredentials, isFalse);
       expect(authConfig.allowedHosts, isEmpty);
     });
+
+    test(
+        'recovers embedded items JSON from Zerochan HTTP 500 malformed wrapper and normalizes bare host',
+        () async {
+      const brokenPayload = '''
+{
+{
+  "items": [
+    {
+      "id": "4741464",
+      "width": "5760",
+      "height": "3240",
+      "md5": "d7cd30411239526566921faf20e07321",
+      "thumbnail": "https://s3.zerochan.net/240/19/12/4741464.avif",
+      "tag": "Synthetic {Hero}",
+      "tags": ["Original", "Short Hair"]
+    }
+  ]
+}
+<p>Trailing HTML error</p>
+}
+''';
+      final httpAdapter = _RecordingHttpClientAdapter((options) async {
+        expect(options.uri.host, 'www.zerochan.net');
+        return ResponseBody.fromString(
+          brokenPayload,
+          500,
+          headers: <String, List<String>>{
+            Headers.contentTypeHeader: <String>[
+              'application/json; charset=utf-8'
+            ],
+          },
+        );
+      });
+      const bareContext = BooruSiteContext(
+        serverId: 9,
+        profileId: 19,
+        apiType: BooruApiType.zerochan,
+        baseUrl: 'https://zerochan.net',
+        authType: AuthType.anonymous,
+      );
+      final dio = KitsuHttpClient.createDio(httpClientAdapter: httpAdapter);
+      final adapter = ZerochanAdapter(
+        BooruAdapterDependencies(siteContext: bareContext, dio: dio),
+      );
+
+      final page = await adapter.fetchPosts(const FeedPageRequest(limit: 2));
+      expect(page.posts.length, 1);
+      expect(page.posts.first.postId, '4741464');
+      expect(page.posts.first.tags, contains('Synthetic {Hero}'));
+      expect(await adapter.validateCredentials(), isTrue);
+    });
+
+    test('still throws serverUnavailable on real HTTP 500 without items',
+        () async {
+      final httpAdapter = _RecordingHttpClientAdapter(
+        (_) async => ResponseBody.fromString(
+          '<html><body>Internal Server Error</body></html>',
+          500,
+          headers: <String, List<String>>{
+            Headers.contentTypeHeader: <String>['text/html; charset=utf-8'],
+          },
+        ),
+      );
+      final dio = KitsuHttpClient.createDio(httpClientAdapter: httpAdapter);
+      final adapter = ZerochanAdapter(
+        BooruAdapterDependencies(siteContext: siteContext, dio: dio),
+      );
+
+      await expectLater(
+        adapter.fetchPosts(const FeedPageRequest(limit: 2)),
+        throwsA(
+          isA<KitsuNetworkException>()
+              .having((e) => e.code, 'code', NetworkErrorCode.serverUnavailable)
+              .having((e) => e.statusCode, 'statusCode', 500),
+        ),
+      );
+    });
   });
 }

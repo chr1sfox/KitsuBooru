@@ -89,7 +89,11 @@ final StateNotifierProviderFamily<FeedController, FeedState, int>
     final adapter = next.asData?.value;
     if (adapter != null) {
       controller.replaceAdapter(adapter);
-      unawaited(initialize());
+      if (initialized) {
+        controller.reloadIfFailedEmpty();
+      } else {
+        unawaited(initialize());
+      }
     }
   });
   ref.listen(effectiveBlacklistProvider(profileId), (_, next) {

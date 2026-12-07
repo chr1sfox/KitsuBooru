@@ -243,6 +243,17 @@ class FeedController extends StateNotifier<FeedState> {
 
   Future<void> retryLoadMore() => loadMore();
 
+  /// Reloads the initial page after an adapter/credential update when the
+  /// previous load failed with no visible posts.
+  void reloadIfFailedEmpty() {
+    if (_disposed) return;
+    if (state.rawPosts.isEmpty &&
+        state.error != null &&
+        !state.isLoadingInitial) {
+      unawaited(loadInitial());
+    }
+  }
+
   Future<void> updatePostFilter(FeedPostFilter filter) async {
     _runtimePostFilter = filter;
     _reapplyFilters();

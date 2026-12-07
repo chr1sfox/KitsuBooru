@@ -587,7 +587,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       if (status != null && status >= 100 && status <= 599) {
         return '$base (HTTP $status)';
       }
-      return base;
+      return '$base (${error.code.name})';
     }
 
     Widget buildInlineFooter() {
