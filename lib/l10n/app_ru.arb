@@ -1,0 +1,742 @@
+{
+  "@@locale": "ru",
+  "appTitle": "Kitsu",
+  "homeSubtitle": "Локальный Android-клиент для Booru",
+  "homeStageBannerTitle": "Добро пожаловать в Kitsu",
+  "homeStageBannerBody": "Добавьте площадку для просмотра или перенесите коллекцию из Boorusama.",
+  "openBackupImport": "Импортировать бэкап Boorusama",
+  "backupImportTitle": "Импорт из Boorusama",
+  "backupImportIntroTitle": "Локальный импорт резервной копии Boorusama",
+  "backupImportIntroBody": "Выберите архив .zip или отдельные файлы .json из Boorusama (профили, закладки, чёрные списки, настройки). Исходные файлы открываются только для чтения и не изменяются.",
+  "backupImportSecurityNote": "Учётные данные (API-ключи, passHash, пароли, данные прокси) сохраняются исключительно в защищённом хранилище Android Keystore и никогда не попадают в открытый SQLite.",
+  "backupImportSelectFilesButton": "Выбрать файлы копии (.zip / .json)",
+  "backupImportChooseAnotherButton": "Выбрать другие файлы",
+  "backupImportConfirmButton": "Начать импорт",
+  "backupImportResetButton": "Импортировать другую копию",
+  "backupImportDoneButton": "Готово",
+  "backupImportParsingTitle": "Чтение файлов резервной копии…",
+  "backupImportParsingBody": "Разбор архива и проверка записей без изменения локального хранилища.",
+  "backupImportImportingTitle": "Импорт данных в Kitsu…",
+  "backupImportProgressCount": "Обработано {processed} из {total}",
+  "@backupImportProgressCount": {
+    "placeholders": {
+      "processed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportProgressSection": "Текущий раздел: {section}",
+  "@backupImportProgressSection": {
+    "placeholders": {
+      "section": {
+        "type": "String"
+      }
+    }
+  },
+  "backupImportPreviewTitle": "Предпросмотр импорта",
+  "backupImportPreviewEmpty": "В выбранной резервной копии не найдено данных для импорта.",
+  "backupImportSourceLabel": "Источник",
+  "backupImportVersionLabel": "Версия Boorusama",
+  "backupImportProfilesLabel": "Профили",
+  "backupImportCredentialsCountLabel": "Профили с учётными данными (защищённое хранилище)",
+  "backupImportBookmarksLabel": "Закладки",
+  "backupImportGlobalBlacklistLabel": "Глобальные правила чёрного списка",
+  "backupImportProfileBlacklistLabel": "Правила чёрного списка профилей",
+  "backupImportSettingsLabel": "Глобальные настройки",
+  "backupImportFavoriteTagsDeferredLabel": "Избранные теги (отложено на следующий этап)",
+  "backupImportDeferredSectionsLabel": "Разделы, отложенные после Этапа 1",
+  "backupImportYes": "Да",
+  "backupImportNo": "Нет",
+  "backupImportReportTitle": "Импорт завершён",
+  "backupImportReportSubtitle": "Все изменения безопасно сохранены в локальное хранилище.",
+  "backupImportServersCreatedLabel": "Серверы (создано / использовано)",
+  "backupImportServersCreatedValue": "создано: {created}, использовано: {reused}",
+  "@backupImportServersCreatedValue": {
+    "placeholders": {
+      "created": {
+        "type": "int"
+      },
+      "reused": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportProfilesResultLabel": "Импортировано профилей",
+  "backupImportProfilesResultValue": "создано: {created}, обновлено: {updated}, авто-заглушек: {stubs}",
+  "@backupImportProfilesResultValue": {
+    "placeholders": {
+      "created": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      },
+      "stubs": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportCredentialsStoredLabel": "Сохранено наборов учётных данных",
+  "backupImportBookmarksResultLabel": "Импортировано закладок",
+  "backupImportBookmarksResultValue": "импортировано: {imported}, дубликатов пропущено: {duplicates}",
+  "@backupImportBookmarksResultValue": {
+    "placeholders": {
+      "imported": {
+        "type": "int"
+      },
+      "duplicates": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportBlacklistsResultLabel": "Правила чёрных списков",
+  "backupImportBlacklistsResultValue": "импортировано: {imported}, дубликатов пропущено: {duplicates}",
+  "@backupImportBlacklistsResultValue": {
+    "placeholders": {
+      "imported": {
+        "type": "int"
+      },
+      "duplicates": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportDurationLabel": "Длительность",
+  "backupImportDurationMs": "{ms} мс",
+  "@backupImportDurationMs": {
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportWarningsTitle": "Предупреждения ({count})",
+  "@backupImportWarningsTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportSkippedTitle": "Пропущенные записи ({count})",
+  "@backupImportSkippedTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportSkippedItemSummary": "{reason} ({count})",
+  "@backupImportSkippedItemSummary": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportErrorSourceFile": "Файл: {fileName}",
+  "@backupImportErrorSourceFile": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "backupErrorFileNotFound": "Выбранный файл резервной копии не найден.",
+  "backupErrorFileRead": "Не удалось прочитать выбранный файл резервной копии.",
+  "backupErrorEmptyInput": "Не выбрано ни одного доступного для чтения файла.",
+  "backupErrorInvalidZip": "Выбранный архив .zip повреждён или имеет неверный формат.",
+  "backupErrorInvalidJson": "Не удалось разобрать выбранный файл .json.",
+  "backupErrorUnsupportedFormat": "Неподдерживаемый формат файла. Выберите архив .zip или файл .json из Boorusama.",
+  "backupErrorStorageFailure": "Ошибка при сохранении в локальное хранилище. Все изменения были полностью отменены.",
+  "backupErrorUnexpected": "Произошла непредвиденная ошибка во время импорта.",
+  "backupSectionManifest": "Манифест",
+  "backupSectionProfiles": "Профили",
+  "backupSectionBookmarks": "Закладки",
+  "backupSectionBlacklistedTags": "Чёрный список тегов",
+  "backupSectionSettings": "Настройки",
+  "backupSectionFavoriteTags": "Избранные теги",
+  "backupSectionSearchHistories": "История поиска",
+  "backupSectionDownloads": "Загрузки",
+  "backupSectionUnknown": "Неизвестный раздел",
+  "backupWarningTrailingBytes": "Восстановлен повреждённый хвост JSON (проигнорировано байт: {bytes}).",
+  "@backupWarningTrailingBytes": {
+    "placeholders": {
+      "bytes": {
+        "type": "int"
+      }
+    }
+  },
+  "backupWarningUnknownBooruEngine": "Обнаружен неизвестный движок Booru; импортирован как unknown.",
+  "backupWarningDeferredSection": "Раздел «{section}» отложен на будущий этап и пропущен.",
+  "@backupWarningDeferredSection": {
+    "placeholders": {
+      "section": {
+        "type": "String"
+      }
+    }
+  },
+  "backupWarningManifestMissingEntry": "Файл, указанный в manifest.json, отсутствует в архиве.",
+  "backupWarningManifestExportFailure": "В manifest.json зафиксирована ошибка экспорта Boorusama.",
+  "backupWarningPostIdFromSourceUrl": "ID постов извлечены из sourceUrl для {count} закл.",
+  "@backupWarningPostIdFromSourceUrl": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupWarningPostIdFallbackMd5": "Использован резервный MD5-идентификатор для {count} закл. без ID поста.",
+  "@backupWarningPostIdFallbackMd5": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupWarningProfileStubAutoCreated": "Автоматически создано профилей-заглушек для закладок: {count}.",
+  "@backupWarningProfileStubAutoCreated": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupWarningUnsupportedSectionFile": "Пропущен неподдерживаемый файл внутри резервной копии.",
+  "backupWarningInvalidRecordFieldFallback": "Для одного или нескольких некорректных полей применены значения по умолчанию.",
+  "backupSkipMissingPostIdentity": "Отсутствует идентификатор поста",
+  "backupSkipMalformedRecord": "Некорректная запись",
+  "backupSkipDuplicateRecord": "Дубликат записи",
+  "backupSkipEmptyExpression": "Пустое правило чёрного списка",
+  "backupSkipInvalidUrl": "Некорректный URL сервера",
+  "backupSkipUnsupportedFileType": "Неподдерживаемый тип файла",
+  "backupSkipDeferredForFutureStage": "Отложено на будущий этап",
+  "errorGenericTitle": "Произошла ошибка",
+  "errorUnknown": "Произошла непредвиденная ошибка.",
+  "actionRetry": "Повторить",
+  "actionBack": "Назад",
+  "actionCancel": "Отмена",
+  "feedTitle": "Лента",
+  "profilesTitle": "Выбрать профиль",
+  "noActiveProfile": "Импортируйте профиль для этой области.",
+  "feedEmpty": "Нет постов для показа. Измените запрос или проверьте чёрный список.",
+  "searchHint": "Поиск тегов...",
+  "searchAction": "Поиск",
+  "layoutMasonry": "Мозаика",
+  "layoutGrid": "Сетка",
+  "columnsLabel": "Столбцы",
+  "appearanceLabel": "Оформление",
+  "themeLight": "Светлая",
+  "themeDark": "Тёмная",
+  "themeAmoled": "AMOLED",
+  "themeSystem": "Системная",
+  "sortLabel": "Сортировка",
+  "sortNewest": "Сначала новые",
+  "sortOldest": "Сначала старые",
+  "sortScore": "Оценка",
+  "sortFavorites": "Избранное",
+  "sortRandom": "Случайно",
+  "feedRatingSection": "Рейтинг",
+  "feedVisibilitySection": "Видимость",
+  "ratingAll": "Все рейтинги",
+  "ratingGeneral": "Общий",
+  "ratingSensitive": "Деликатный",
+  "ratingQuestionable": "Сомнительный",
+  "ratingExplicit": "Откровенный",
+  "ratingUnknown": "Неизвестный",
+  "categoryGeneral": "Общие",
+  "categoryArtist": "Автор",
+  "categoryCharacter": "Персонаж",
+  "categoryCopyright": "Произведение",
+  "categoryMeta": "Мета",
+  "categorySpecies": "Вид",
+  "categoryLore": "Лор",
+  "categoryStudio": "Студия",
+  "categoryUnknown": "Без категории",
+  "blacklistTitle": "Чёрные списки",
+  "scopeGlobal": "Глобальный",
+  "scopeServer": "Текущий сервер",
+  "scopeProfile": "Текущий профиль",
+  "scopeEnabled": "Область включена",
+  "blacklistBypass": "Обойти чёрный список в этом сеансе",
+  "blacklistReveal": "Временно показать скрытые посты",
+  "blacklistSearch": "Поиск правил",
+  "blacklistEmpty": "Нет подходящих правил",
+  "ruleAdd": "Добавить правило",
+  "ruleEdit": "Изменить правило",
+  "ruleDelete": "Удалить правило",
+  "ruleExpression": "Выражение правила",
+  "ruleEnabled": "Правило включено",
+  "actionSave": "Сохранить",
+  "actionDelete": "Удалить",
+  "actionCopy": "Копировать",
+  "actionClose": "Закрыть",
+  "ruleInvalid": "Неверное или повторяющееся правило. Проверьте выражение и повторите.",
+  "ruleDeleteBody": "Удалить это правило из выбранной области?",
+  "rulesTransfer": "Импорт / экспорт правил",
+  "rulesImport": "Импорт правил",
+  "rulesExport": "Экспорт правил",
+  "rulesText": "Обычный текст",
+  "rulesJson": "JSON",
+  "rulesData": "Данные правил",
+  "rulesTransferHelp": "Текст: одно правило на строку. JSON сохраняет состояние правил. Импорт добавляет правила в выбранную область.",
+  "rulesTransferInvalid": "Некоторые правила неверны. Ничего не импортировано.",
+  "selectAll": "Выбрать все",
+  "selectionClear": "Снять выделение",
+  "bulkBookmark": "В закладки выбранное",
+  "bookmarkToggle": "Переключить закладку",
+  "postInfo": "Информация и теги",
+  "tagExclude": "Исключить тег",
+  "tagCopy": "Копировать тег",
+  "tagsCopyAll": "Копировать все теги",
+  "tagBlacklist": "В чёрный список",
+  "mediaVideo": "Видео",
+  "mediaGif": "GIF",
+  "mediaAnimated": "Анимация",
+  "previewUnavailable": "Превью недоступно",
+  "errorNetwork": "Не удалось загрузить посты. Проверьте соединение и повторите.",
+  "errorAuth": "Нужна авторизация. Проверьте учётные данные профиля.",
+  "errorRateLimit": "Достигнут лимит запросов. Подождите перед повтором.",
+  "errorStorage": "Не удалось обновить локальные данные. Повторите.",
+  "errorBlacklistLoad": "Не удалось загрузить чёрные списки. Повторите перед просмотром постов.",
+  "autocompleteError": "Подсказки тегов недоступны. Поиск по-прежнему работает.",
+  "feedContinue": "Загрузить ещё",
+  "engineDanbooru": "Danbooru",
+  "engineGelbooru": "Gelbooru",
+  "engineGelbooruV2": "Gelbooru V2",
+  "engineMoebooru": "Moebooru",
+  "engineE621": "e621",
+  "engineZerochan": "Zerochan",
+  "engineSankaku": "Sankaku",
+  "engineShimmie2": "Shimmie2",
+  "engineUnknown": "Неизвестный движок",
+  "blacklistHiddenSummary": "Скрыто: {count}",
+  "@blacklistHiddenSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "selectionCount": "Выбрано: {count}",
+  "@selectionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ruleMatchCount": "Совпадений в загруженных постах: {count}",
+  "@ruleMatchCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tagPostCount": "Постов: {count}",
+  "@tagPostCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "columnsCount": "Столбцов: {count}",
+  "@columnsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tagLimitWarning": "Тегов: {count}, лимит профиля: {max}. Запрос сохранён целиком.",
+  "@tagLimitWarning": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "postMetadata": "Пост {id} · {width} × {height} · {rating}",
+  "@postMetadata": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "width": {
+        "type": "String"
+      },
+      "height": {
+        "type": "String"
+      },
+      "rating": {
+        "type": "String"
+      }
+    }
+  },
+  "rulesImported": "Импортировано правил: {count}; пропущено повторов: {duplicates}.",
+  "@rulesImported": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "duplicates": {
+        "type": "int"
+      }
+    }
+  },
+  "viewerSample": "Образец",
+  "viewerLoadOriginal": "Загрузить оригинал",
+  "viewerDownloadOriginal": "Скачать оригинал",
+  "viewerOpenSource": "Открыть страницу поста",
+  "viewerShare": "Поделиться",
+  "viewerCopyLink": "Копировать ссылку",
+  "viewerFullscreen": "Полноэкранный режим",
+  "viewerPlay": "Воспроизвести",
+  "viewerPause": "Пауза",
+  "viewerMute": "Выключить звук",
+  "viewerUnmute": "Включить звук",
+  "viewerSeek": "Позиция видео",
+  "viewerParentPost": "Родительский пост",
+  "viewerChildPosts": "Дочерние посты",
+  "viewerMediaError": "Не удалось загрузить медиа.",
+  "viewerActionError": "Не удалось выполнить действие.",
+  "viewerFileSize": "Размер файла",
+  "bookmarksTitle": "Закладки",
+  "bookmarksAll": "Все",
+  "bookmarksAddFolder": "Создать папку",
+  "bookmarksRenameFolder": "Переименовать папку",
+  "bookmarksDeleteFolder": "Удалить папку",
+  "bookmarksCancel": "Отмена",
+  "bookmarksSave": "Сохранить",
+  "bookmarksSearch": "Поиск по тегам",
+  "bookmarksFilters": "Фильтры",
+  "bookmarksProfile": "Профиль",
+  "bookmarksServer": "Сервер",
+  "bookmarksSort": "Сортировка",
+  "bookmarksApplyBlacklist": "Применять чёрные списки",
+  "bookmarksNewest": "Сначала новые",
+  "bookmarksOldest": "Сначала старые",
+  "bookmarksPostIdDescending": "ID поста по убыванию",
+  "bookmarksPostIdAscending": "ID поста по возрастанию",
+  "bookmarksMove": "Переместить в папку",
+  "bookmarksDownload": "Скачать выбранные",
+  "bookmarksDelete": "Удалить",
+  "bookmarksClear": "Снять выделение",
+  "bookmarksSelectAll": "Выбрать все",
+  "bookmarksRetry": "Повторить",
+  "bookmarksAuthRequired": "Требуется авторизация",
+  "bookmarksRateLimited": "Лимит запросов. Повторите позже.",
+  "bookmarksUnavailable": "Пост недоступен",
+  "bookmarksNetworkError": "Не удалось загрузить медиа",
+  "bookmarksEmpty": "Нет закладок",
+  "bookmarksLoadMore": "Загрузить ещё",
+  "bookmarksConfirmDelete": "Удалить выбранные элементы? При удалении папки закладки сохраняются.",
+  "downloadsTitle": "Загрузки",
+  "downloadsActive": "Активные",
+  "downloadsQueued": "В очереди",
+  "downloadsCompleted": "Завершённые",
+  "downloadsFailed": "Ошибки",
+  "downloadsCancel": "Отменить",
+  "downloadsRetry": "Повторить",
+  "downloadsClearCompleted": "Очистить завершённые",
+  "downloadsSettings": "Настройки загрузок",
+  "downloadsSubfolder": "Подпапка назначения",
+  "downloadsPerProfile": "Отдельная папка для каждого профиля",
+  "downloadsFilenameTemplate": "Шаблон имени файла",
+  "downloadsSkipExisting": "Пропускать существующие файлы",
+  "downloadsWifiOnly": "Только Wi-Fi",
+  "downloadsSidecar": "Файл метаданных",
+  "downloadsSave": "Сохранить",
+  "downloadsCancelSettings": "Закрыть",
+  "downloadsEmpty": "Нет загрузок",
+  "downloadsProfile": "Профиль",
+  "downloadsPaused": "Приостановлено",
+  "downloadsSkippedExists": "Уже существует",
+  "downloadsCancelled": "Отменено",
+  "downloadsNone": "Нет",
+  "downloadsJson": "JSON",
+  "downloadsTxt": "Текст",
+  "downloadsWifiRequired": "Требуется Wi-Fi. Подключитесь и повторите.",
+  "downloadsInsufficientSpace": "Недостаточно места",
+  "downloadsNetworkError": "Не удалось скачать. Проверьте подключение.",
+  "downloadsStorageError": "Не удалось сохранить файл",
+  "downloadsMissingUrl": "Ссылка на оригинал недоступна",
+  "bulkDownload": "Скачать выбранные",
+  "addSiteProfile": "Добавить площадку",
+  "manageSitesProfiles": "Добавить / управлять профилями",
+  "filterDisplay": "Фильтры и вид",
+  "hideBookmarked": "Скрывать закладки",
+  "hideViewed": "Скрывать просмотренное",
+  "profilesAdd": "Добавить профиль",
+  "profilesEdit": "Изменить профиль",
+  "profilesName": "Название профиля",
+  "profilesSite": "Площадка",
+  "profilesCustomSite": "Другая площадка",
+  "profilesUrl": "HTTPS-адрес площадки",
+  "profilesEngine": "Движок Booru",
+  "profilesAuth": "Авторизация",
+  "profilesLogin": "Логин",
+  "profilesSecret": "Учётные данные",
+  "profilesShow": "Показать учётные данные",
+  "profilesHide": "Скрыть учётные данные",
+  "profilesTags": "Всегда включать теги",
+  "profilesDuplicate": "Дублировать профиль",
+  "profilesTest": "Проверить подключение",
+  "profilesSuccess": "Подключение установлено",
+  "profilesFailure": "Не удалось подключиться. Проверьте площадку и учётные данные.",
+  "profilesError": "Не удалось сохранить профиль. Проверьте название, HTTPS-адрес и учётные данные.",
+  "authAnonymous": "Без авторизации",
+  "authApiKey": "API-ключ",
+  "authPassHash": "Хеш пароля",
+  "authBasic": "Логин и пароль",
+  "authOauth": "Токен OAuth",
+  "authCookie": "Cookie сессии",
+  "settingsTitle": "Настройки",
+  "settingsAppearance": "Оформление",
+  "settingsTheme": "Тема",
+  "settingsSystem": "Системная",
+  "settingsLight": "Светлая",
+  "settingsDark": "Тёмная",
+  "settingsAmoled": "AMOLED",
+  "settingsPalette": "Цветовая палитра",
+  "settingsFoxOrange": "Лисий оранжевый",
+  "settingsSunsetCoral": "Закатный коралловый",
+  "settingsAmberGold": "Золотой янтарь",
+  "settingsCrimsonFox": "Багряная лиса",
+  "settingsLanguage": "Язык",
+  "settingsRussian": "Русский",
+  "settingsEnglish": "Английский",
+  "settingsReduceAnimations": "Уменьшить анимацию",
+  "settingsFeed": "Лента",
+  "settingsLayout": "Вид ленты",
+  "settingsMasonry": "Мозаика",
+  "settingsGrid": "Сетка",
+  "settingsColumns": "Столбцы",
+  "settingsHideBookmarked": "Скрывать закладки",
+  "settingsHideViewed": "Скрывать просмотренное",
+  "settingsShowMediaBadges": "Показывать тип медиа",
+  "settingsViewer": "Просмотр",
+  "settingsDefaultQuality": "Качество по умолчанию",
+  "settingsSample": "Образец",
+  "settingsOriginal": "Оригинал",
+  "settingsSwipeDirection": "Направление пролистывания",
+  "settingsHorizontal": "Горизонтально",
+  "settingsVertical": "Вертикально",
+  "settingsAutoplayVideo": "Автовоспроизведение видео",
+  "settingsMuteVideoByDefault": "Видео без звука по умолчанию",
+  "settingsShowOverlayInitially": "Показывать элементы управления",
+  "settingsDownloads": "Загрузки",
+  "settingsSubfolder": "Папка загрузок",
+  "settingsSeparateFolderPerProfile": "Отдельная папка для каждого профиля",
+  "settingsFilenameTemplate": "Шаблон имени файла",
+  "settingsSkipExisting": "Пропускать существующие файлы",
+  "settingsWifiOnly": "Только Wi-Fi",
+  "settingsSidecarMetadata": "Файл метаданных",
+  "settingsNone": "Нет",
+  "settingsJson": "JSON",
+  "settingsTxt": "Текст",
+  "settingsDataAndStorage": "Данные и хранилище",
+  "settingsDiskCacheSize": "Кеш изображений на диске",
+  "settingsDiskCacheLimit": "Лимит кеша на диске",
+  "settingsClearImageCache": "Очистить кеш изображений",
+  "settingsRamCacheLimit": "Лимит кеша в ОЗУ (RAM)",
+  "settingsQuickLinks": "Быстрые ссылки",
+  "settingsManageSitesAndProfiles": "Площадки и профили",
+  "settingsBlacklists": "Чёрные списки",
+  "settingsBackupImport": "Импортировать бэкап Boorusama",
+  "settingsAbout": "О приложении",
+  "settingsApplicationName": "Kitsu",
+  "settingsSave": "Сохранить",
+  "settingsCancel": "Отмена",
+  "settingsRetry": "Повторить",
+  "settingsLoadError": "Не удалось загрузить настройки.",
+  "settingsSaveError": "Не удалось сохранить настройки.",
+  "settingsCacheError": "Не удалось открыть кеш изображений.",
+  "settingsCacheCleared": "Кеш изображений очищен.",
+  "settingsBytes": "{bytes} Б",
+  "@settingsBytes": {
+    "placeholders": {
+      "bytes": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsKilobytes": "{value} КБ",
+  "@settingsKilobytes": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsMegabytes": "{value} МБ",
+  "@settingsMegabytes": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsGigabytes": "{value} ГБ",
+  "@settingsGigabytes": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsDelete": "Удалить",
+  "settingsMaterialYouTitle": "Material You",
+  "settingsMaterialYouSubtitle": "Использовать цвета обоев Android",
+  "settingsMaterialYouUnavailable": "Используется палитра Kitsu (нужен Android 12+)",
+  "settingsMaterialYouActiveHint": "Активны динамические цвета обоев",
+  "profileSiteAndAuth": "Сайт и вход",
+  "profileSearchAndContent": "Поиск и фильтры",
+  "profileDisplay": "Вид",
+  "profileSiteUrl": "Адрес сайта",
+  "profileApiUrlOptional": "API URL (необязательно)",
+  "profileClearSavedCredentials": "Очистить сохранённые данные",
+  "profileKeepSecretHint": "Сохранено — оставьте пустым, чтобы не менять",
+  "profilePassword": "Пароль",
+  "profileSankakuTokenHint": "Sankaku обменивает логин и пароль на OAuth-токен в защищённом хранилище.",
+  "profileTesting": "Проверка...",
+  "profileTestsSavedProfile": "Проверяет сохранённый профиль",
+  "profileAddTags": "Добавить теги",
+  "profileFeedLayout": "Вид ленты",
+  "profileColumns": "Колонки сетки",
+  "profileInherit": "Наследовать",
+  "profileImportBoorusama": "Импорт бэкапа Boorusama",
+  "profileActive": "Активный",
+  "profileUsername": "Имя пользователя",
+  "profileUserId": "ID пользователя",
+  "profileAutoDetectEngine": "Определить движок",
+  "profileAutoDetectFound": "Обнаружен движок: {engine}",
+  "@profileAutoDetectFound": {
+    "placeholders": {
+      "engine": { "type": "String" }
+    }
+  },
+  "profileAutoDetectNotFound": "Поддерживаемый движок не найден",
+  "profileAutoDetectFailed": "Не удалось определить движок",
+  "bookmarksSitesAndFolders": "Площадки и папки",
+  "bookmarksAllSites": "Все сайты",
+  "bookmarksFolders": "Папки",
+  "blacklistGlobalSubtitle": "Действует на всех сайтах и профилях",
+  "blacklistServerSubtitle": "Действует для площадки: {server}",
+  "@blacklistServerSubtitle": {
+    "placeholders": {
+      "server": { "type": "String" }
+    }
+  },
+  "blacklistProfileSubtitle": "Действует для профиля: {profile}",
+  "@blacklistProfileSubtitle": {
+    "placeholders": {
+      "profile": { "type": "String" }
+    }
+  },
+  "tagSearch": "Искать тег",
+  "searchRecentTags": "Недавние теги",
+  "searchClearRecent": "Очистить",
+  "downloadsBackgroundTitle": "Загрузка файлов",
+  "downloadsBackgroundBody": "Осталось файлов: {count}",
+  "@downloadsBackgroundBody": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "accountBlacklistTitle": "ЧС аккаунта площадки",
+  "accountBlacklistSubtitle": "Правила из настроек аккаунта {site} (отдельно от ЧС Kitsu)",
+  "@accountBlacklistSubtitle": {
+    "placeholders": {
+      "site": { "type": "String" }
+    }
+  },
+  "accountBlacklistCount": "Правил из аккаунта: {count}",
+  "@accountBlacklistCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "accountBlacklistEmpty": "В аккаунте нет правил ЧС",
+  "accountBlacklistSyncError": "Не удалось обновить ЧС аккаунта",
+  "accountBlacklistSync": "Обновить",
+  "settingsGestures": "Жесты",
+  "settingsFeedLongPress": "Зажатие арта в ленте",
+  "settingsGestureSelect": "Мультивыбор",
+  "settingsGestureBookmark": "В закладки",
+  "settingsGestureDownload": "Скачать оригинал",
+  "settingsGestureInfo": "Информация и теги",
+  "settingsGestureNone": "Выкл",
+  "settingsBookmarkButton": "Кнопка закладки на артах",
+  "settingsBookmarkButtonAlways": "Всегда",
+  "settingsBookmarkButtonSavedOnly": "Только сохранённые",
+  "settingsBookmarkButtonHidden": "Скрыть",
+  "settingsViewerLongPress": "Зажатие в просмотрщике",
+  "feedSelectPosts": "Выбрать арты",
+  "bookmarkAddedToast": "Добавлено в закладки",
+  "bookmarkRemovedToast": "Удалено из закладок",
+  "settingsBackupAndImport": "Бэкап и импорт",
+  "settingsBackupAndImportSubtitle": "Копии Kitsu (.kitsu.zip) и Boorusama (.zip, .json)",
+  "backupSelectAnyFile": "Выбрать бэкап (.zip / .json)",
+  "backupSupportsBothHint": "Поддерживает резервные копии Kitsu (.kitsu.zip) и бэкапы Boorusama (.zip, .json).",
+  "viewerLoadingVideo": "Загрузка видео…",
+  "searchFavoriteTags": "Избранные теги",
+  "tagFavoriteAdd": "В избранные теги",
+  "tagFavoriteRemove": "Убрать из избранных тегов",
+  "backupImportFavoriteTagsLabel": "Избранные теги",
+  "poolsTitle": "Пулы и комиксы",
+  "poolsSearchHint": "Поиск пулов по названию…",
+  "poolsEmpty": "Пулы не найдены",
+  "poolsLoadError": "Не удалось загрузить пулы.",
+  "poolsOpenError": "Не удалось открыть страницы пула.",
+  "poolsNotSupported": "Пулы не поддерживаются на этой площадке.",
+  "poolsPostCount": "{count} стр.",
+  "@poolsPostCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "poolsCategorySeries": "Комикс / серия",
+  "poolsCategoryCollection": "Подборка",
+  "viewerPoolsSection": "Пулы и серии",
+  "poolsLoadingPages": "Загрузка страниц пула…",
+  "settingsPrivacy": "Приватность",
+  "privacyFlagSecureTitle": "Скрывать в недавних и запретить скриншоты",
+  "privacyFlagSecureSubtitle": "Скрывает превью приложения в недавних и блокирует скриншоты",
+  "privacyAppLockTitle": "Блокировка приложения (PIN)",
+  "privacyAppLockSubtitle": "Запрашивать PIN-код при открытии Kitsu",
+  "privacyChangePinTitle": "Изменить PIN-код",
+  "privacyBiometricTitle": "Разблокировка по биометрии",
+  "privacyBiometricSubtitle": "Использовать отпечаток пальца или лицо",
+  "privacyAutoLockTimeoutTitle": "Задержка автоблокировки",
+  "privacyTimeoutImmediate": "Сразу",
+  "privacyTimeout30s": "30 секунд",
+  "privacyTimeout1m": "1 минута",
+  "privacyTimeout5m": "5 минут",
+  "privacyLockTitle": "Kitsu заблокирован",
+  "privacyEnterPinPrompt": "Введите PIN-код для входа",
+  "privacyWrongPinError": "Неверный PIN-код. Попробуйте снова.",
+  "privacyUnlockWithBiometrics": "Войти по биометрии",
+  "privacyBiometricReason": "Подтвердите личность для входа в Kitsu",
+  "privacyPinSetupTitle": "Установить PIN-код",
+  "privacyPinChangeTitle": "Новый PIN-код",
+  "privacyPinConfirmTitle": "Подтвердите PIN-код",
+  "privacyPinVerifyTitle": "Введите текущий PIN-код",
+  "privacyPinFormatHint": "Введите от 4 до 6 цифр",
+  "privacyPinMismatchError": "PIN-коды не совпадают",
+  "privacyPinSaved": "PIN-код сохранён",
+  "privacyPinDisabled": "Блокировка приложения отключена"
+}

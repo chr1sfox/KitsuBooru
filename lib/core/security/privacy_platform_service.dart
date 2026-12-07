@@ -1,0 +1,57 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+abstract interface class PrivacyPlatformService {
+  Future<void> setFlagSecure(bool enabled);
+  Future<bool> canCheckBiometrics();
+  Future<bool> authenticateBiometric(
+      {required String title, String? subtitle, required String negativeText});
+}
+
+class MethodChannelPrivacyPlatformService implements PrivacyPlatformService {
+  const MethodChannelPrivacyPlatformService();
+  static const _channel = MethodChannel('com.kitsubooru.kitsu/privacy');
+  bool get _available =>
+      !Platform.environment.containsKey('FLUTTER_TEST') && Platform.isAndroid;
+
+  Future<bool> _invoke(String method, [Map<String, Object?>? arguments]) async {
+    if (!_available) return false;
+    try {
+      return await _channel.invokeMethod<bool>(method, arguments) ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> setFlagSecure(bool enabled) async {
+    await _invoke('setFlagSecure', {'enabled': enabled});
+  }
+
+  @override
+  Future<bool> canCheckBiometrics() => _invoke('canCheckBiometrics');
+  @override
+  Future<bool> authenticateBiometric(
+          {required String title,
+          String? subtitle,
+          required String negativeText}) =>
+      _invoke('authenticateBiometric',
+          {'title': title, 'subtitle': subtitle, 'negativeText': negativeText});
+}
+
+class NoOpPrivacyPlatformService implements PrivacyPlatformService {
+  const NoOpPrivacyPlatformService();
+  @override
+  Future<void> setFlagSecure(bool enabled) async {}
+  @override
+  Future<bool> canCheckBiometrics() async => false;
+  @override
+  Future<bool> authenticateBiometric(
+          {required String title,
+          String? subtitle,
+          required String negativeText}) async =>
+      false;
+}

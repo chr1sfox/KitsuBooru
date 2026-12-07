@@ -1,0 +1,607 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kitsu/core/booru/booru.dart';
+import 'package:kitsu/core/models/models.dart';
+import 'package:kitsu/core/network/network.dart';
+import 'package:kitsu/features/booru_adapters/gelbooru/gelbooru.dart';
+
+class _RecordingAdapter implements HttpClientAdapter {
+  _RecordingAdapter(this._handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) _handler;
+  final List<RequestOptions> requests = <RequestOptions>[];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    return _handler(options);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+ResponseBody _jsonResponse(Object body, {int statusCode = 200}) {
+  return ResponseBody.fromString(
+    jsonEncode(body),
+    statusCode,
+    headers: const <String, List<String>>{
+      Headers.contentTypeHeader: <String>[Headers.jsonContentType],
+    },
+  );
+}
+
+ResponseBody _textResponse(String body, {int statusCode = 200}) {
+  return ResponseBody.fromString(
+    body,
+    statusCode,
+    headers: const <String, List<String>>{
+      Headers.contentTypeHeader: <String>['text/plain; charset=utf-8'],
+    },
+  );
+}
+
+void main() {
+  test('cookie authentication excludes leftover API credentials', () async {
+    const site = BooruSiteContext(
+      serverId: 1, profileId: 1, apiType: BooruApiType.gelbooru,
+      baseUrl: 'https://gelbooru.example.test', authType: AuthType.cookie,
+    );
+    const credentials = ProfileCredentials(
+      login: '123', apiKey: 'synthetic_key', cookie: 'session=synthetic',
+    );
+    final http = _RecordingAdapter((_) async => _jsonResponse([]));
+    final dio = KitsuHttpClient.createDio(
+      authConfig: GelbooruAdapter.buildAuthConfig(site, credentials),
+      httpClientAdapter: http,
+    );
+    await dio.get<dynamic>('https://gelbooru.example.test/index.php');
+    expect(http.requests.single.uri.queryParameters, isNot(contains('api_key')));
+    expect(http.requests.single.uri.queryParameters, isNot(contains('user_id')));
+    expect(http.requests.single.headers['Cookie'], 'session=synthetic');
+  });
+
+  for (final apiType in [BooruApiType.gelbooru, BooruApiType.gelbooruV2]) {
+    group('$apiType tag categories', () {
+      final context = BooruSiteContext(
+        serverId: 1,
+        profileId: 1,
+        apiType: apiType,
+        baseUrl: apiType == BooruApiType.gelbooru
+            ? 'https://gelbooru.example.test'
+            : 'https://rule34.xxx',
+        authType: AuthType.anonymous,
+      );
+
+      test('parses every tag, unescapes once and deduplicates without a cap',
+          () async {
+        final names = List.generate(260, (i) => 'synthetic_tag_$i');
+        final http = _RecordingAdapter((_) async => _jsonResponse([
+              {
+                'id': 42,
+                'tags': ' \t${names.join('  \n')} &amp;tag '
+                    'artist&#039;s artist&#39;s &#x1F98A; &amp;lt; ${names.first}  '
+              }
+            ]));
+        final adapter = GelbooruAdapter(
+            siteContext: context, dio: Dio()..httpClientAdapter = http);
+        final post = (await adapter.fetchPostById('42'))!;
+        expect(post.tags, [...names, '&tag', "artist's", '🦊', '&lt;']);
+      });
+
+      test('maps DAPI types and caches hits and absent tags', () async {
+        final types = [0, 1, 3, 4, 5, 6];
+        final names = [
+          'general',
+          'artist',
+          'copyright',
+          'character',
+          'meta',
+          "old's"
+        ];
+        final http = _RecordingAdapter((options) async {
+          expect(options.method, 'GET');
+          expect(options.uri.scheme, 'https');
+          expect(
+              options.uri.host,
+              apiType == BooruApiType.gelbooru
+                  ? 'gelbooru.example.test'
+                  : 'api.rule34.xxx');
+          expect(options.queryParameters, {
+            'page': 'dapi',
+            's': 'tag',
+            'q': 'index',
+            'json': '1',
+            'limit': 100,
+            'names': [...names, 'absent'].join(' '),
+          });
+          final tags = [
+            for (var i = 0; i < names.length; ++i)
+              {
+                'name': i == 5 ? 'old&#039;s' : names[i],
+                'type': i.isEven ? types[i] : '${types[i]}'
+              },
+            {'name': 'unrequested', 'type': 1},
+          ];
+          return _jsonResponse(apiType == BooruApiType.gelbooru
+              ? {
+                  '@attributes': {'count': tags.length},
+                  'tag': tags
+                }
+              : tags);
+        });
+        final adapter = GelbooruAdapter(
+            siteContext: context, dio: Dio()..httpClientAdapter = http);
+        final expected = <String, TagCategory>{
+          'general': TagCategory.general,
+          'artist': TagCategory.artist,
+          'copyright': TagCategory.copyright,
+          'character': TagCategory.character,
+          'meta': TagCategory.meta,
+          "old's": TagCategory.unknown,
+        };
+        expect(await adapter.fetchTagCategories([...names, 'absent', 'artist']),
+            expected);
+        expect(await adapter.fetchTagCategories([...names.reversed, 'absent']),
+            expected);
+        expect(await adapter.fetchTagCategories([]), isEmpty);
+        expect(http.requests, hasLength(1));
+        expect(adapter.capabilities.supportsTagCategories, isTrue);
+      });
+
+      test('chunks at 100 and returns partial results after a failed chunk',
+          () async {
+        final names = List.generate(205, (i) => 'tag_$i');
+        var fail = true;
+        final http = _RecordingAdapter((options) async {
+          final chunk = (options.queryParameters['names'] as String).split(' ');
+          expect(chunk.length, lessThanOrEqualTo(100));
+          if (chunk.first == 'tag_100' && fail) {
+            return _jsonResponse({}, statusCode: 403);
+          }
+          return _jsonResponse({
+            'tag': [
+              for (final name in chunk) {'name': name, 'type': 0}
+            ]
+          });
+        });
+        final adapter = GelbooruAdapter(
+            siteContext: context, dio: Dio()..httpClientAdapter = http);
+        final partial = await adapter.fetchTagCategories(names);
+        expect(partial.length, 105);
+        expect(partial['tag_204'], TagCategory.general);
+        expect(http.requests, hasLength(3));
+        fail = false;
+        expect(await adapter.fetchTagCategories(names), hasLength(205));
+        expect(http.requests, hasLength(4));
+        await adapter.fetchTagCategories(names);
+        expect(http.requests, hasLength(4));
+      });
+
+      test('LRU cache stays bounded and retains recently viewed tags',
+          () async {
+        final http = _RecordingAdapter((options) async => _jsonResponse([
+              for (final name
+                  in (options.queryParameters['names'] as String).split(' '))
+                {'name': name, 'type': 0}
+            ]));
+        final adapter = GelbooruAdapter(
+            siteContext: context, dio: Dio()..httpClientAdapter = http);
+        final names = List.generate(
+            GelbooruAdapter.tagCategoryCacheLimit, (i) => 'tag_$i');
+        await adapter.fetchTagCategories(names);
+        await adapter.fetchTagCategories([names.first]);
+        await adapter.fetchTagCategories(['new_tag']);
+        final before = http.requests.length;
+        await adapter.fetchTagCategories([names.first, 'new_tag']);
+        expect(http.requests.length, before);
+        await adapter.fetchTagCategories([names[1]]);
+        expect(http.requests.length, before + 1);
+      });
+
+      test('auth, unavailable, malformed and network errors are optional',
+          () async {
+        for (final status in [401, 403, 404, 503, 200]) {
+          final http = _RecordingAdapter((_) async =>
+              _textResponse('synthetic unavailable', statusCode: status));
+          final adapter = GelbooruAdapter(
+              siteContext: context, dio: Dio()..httpClientAdapter = http);
+          expect(await adapter.fetchTagCategories(['tag']), isEmpty);
+          expect(await adapter.fetchTagCategories(['tag']), isEmpty);
+          expect(http.requests, hasLength(2)); // Failures remain retryable.
+        }
+        final http = _RecordingAdapter((options) async => throw DioException(
+            requestOptions: options, type: DioExceptionType.connectionError));
+        final adapter = GelbooruAdapter(
+            siteContext: context, dio: Dio()..httpClientAdapter = http);
+        expect(await adapter.fetchTagCategories(['tag']), isEmpty);
+        final cancelled = CancelToken()..cancel();
+        expect(
+            await adapter.fetchTagCategories(['tag'], cancelToken: cancelled),
+            isEmpty);
+        expect(http.requests, hasLength(1));
+      });
+    });
+  }
+
+  group('GelbooruAdapter — Gelbooru 0.2.5', () {
+    const gelbooruContext = BooruSiteContext(
+      serverId: 10,
+      profileId: 100,
+      apiType: BooruApiType.gelbooru,
+      baseUrl: 'https://gelbooru.com/',
+      authType: AuthType.apiKey,
+      secureStorageKey: 'kitsu.profile.gb.creds',
+    );
+
+    const creds = ProfileCredentials(
+      login: '987654',
+      apiKey: 'synthetic-gelbooru-key-abc',
+    );
+
+    test(
+        'parses 0.2.5 envelope, ratings, HTML entity tags, and attaches domain-scoped auth query params',
+        () async {
+      final mockHttp = _RecordingAdapter((options) async {
+        return _jsonResponse(<String, dynamic>{
+          '@attributes': <String, dynamic>{
+            'limit': 2,
+            'offset': 0,
+            'count': 500,
+          },
+          'post': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 90010,
+              'md5': 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4',
+              'tags': 'fox_girl &amp;tag_test animated_gif',
+              'file_url': 'https://img3.gelbooru.com/images/a1/b2/90010.gif',
+              'sample_url': '',
+              'preview_url':
+                  'https://img3.gelbooru.com/thumbnails/a1/b2/thumbnail_90010.jpg',
+              'width': 1920,
+              'height': 1080,
+              'rating': 'sensitive',
+              'score': 42,
+              'source': 'https://pixiv.example/artworks/123',
+              'parent_id': 90001,
+              'has_children': 'true',
+              'created_at': 'Mon Nov 10 14:23:11 +0000 2025',
+            },
+            <String, dynamic>{
+              'id': 90005,
+              'directory': '00/01',
+              'image': 'fallback_image.png',
+              'tags': 'scenery',
+              'file_url': '',
+              'sample_url':
+                  'https://img3.gelbooru.com/samples/00/01/sample_90005.jpg',
+              'preview_url':
+                  'https://img3.gelbooru.com/thumbnails/00/01/thumbnail_90005.jpg',
+              'width': 800,
+              'height': 600,
+              'rating': 'g',
+              'score': 5,
+              'parent_id': 0,
+              'has_children': false,
+              'change': 1731248591,
+            },
+          ],
+        });
+      });
+
+      final dio = KitsuHttpClient.createDio(
+        authConfig: GelbooruAdapter.buildAuthConfig(gelbooruContext, creds),
+        httpClientAdapter: mockHttp,
+      );
+      final adapter = GelbooruAdapter.fromDependencies(
+        BooruAdapterDependencies(
+          siteContext: gelbooruContext,
+          dio: dio,
+          credentials: creds,
+        ),
+      );
+
+      final result = await adapter.fetchPosts(
+        const FeedPageRequest(
+          tags: <String>['fox_girl'],
+          limit: 2,
+        ),
+      );
+
+      final sent = mockHttp.requests.single;
+      expect(sent.uri.host, 'gelbooru.com');
+      expect(sent.uri.queryParameters['page'], 'dapi');
+      expect(sent.uri.queryParameters['s'], 'post');
+      expect(sent.uri.queryParameters['q'], 'index');
+      expect(sent.uri.queryParameters['json'], '1');
+      expect(sent.uri.queryParameters['pid'], '0');
+      expect(sent.uri.queryParameters['api_key'], 'synthetic-gelbooru-key-abc');
+      expect(sent.uri.queryParameters['user_id'], '987654');
+
+      expect(result.rawPostCount, 2);
+      expect(result.rawMinPostId, 90005);
+      expect(result.nextCursor, '90005');
+      expect(result.hasMore, isTrue);
+      expect(result.posts, hasLength(2));
+
+      final first = result.posts[0];
+      expect(first.postId, '90010');
+      expect(first.rating, PostRating.sensitive);
+      expect(first.mediaFormat, 'gif');
+      expect(first.isAnimated, isTrue);
+      expect(first.isVideo, isFalse);
+      expect(first.sampleUrl, isNull); // empty string normalized to null
+      expect(first.parentId, '90001');
+      expect(first.hasChildren, isTrue);
+      expect(first.tags, <String>['fox_girl', '&tag_test', 'animated_gif']);
+      expect(first.createdAt, DateTime.utc(2025, 11, 10, 14, 23, 11));
+      expect(
+        first.sourceUrl,
+        'https://gelbooru.com/index.php?page=post&s=view&id=90010',
+      );
+
+      final second = result.posts[1];
+      expect(second.rating, PostRating.general);
+      expect(
+        second.originalUrl,
+        'https://gelbooru.com/images/00/01/fallback_image.png',
+      );
+      expect(second.parentId, isNull);
+    });
+
+    test('handles empty Gelbooru 0.2.5 envelope (no post key)', () async {
+      final mockHttp = _RecordingAdapter((options) async {
+        return _jsonResponse(<String, dynamic>{
+          '@attributes': <String, dynamic>{
+            'limit': 40,
+            'offset': 0,
+            'count': 0,
+          },
+        });
+      });
+
+      final dio = KitsuHttpClient.createDio(httpClientAdapter: mockHttp);
+      final adapter = GelbooruAdapter(siteContext: gelbooruContext, dio: dio);
+
+      final result = await adapter.fetchPosts(const FeedPageRequest(limit: 40));
+      expect(result.posts, isEmpty);
+      expect(result.rawPostCount, 0);
+      expect(result.hasMore, isFalse);
+      expect(result.nextCursor, isNull);
+    });
+
+    test('parses Gelbooru 0.2.5 autocomplete2 suggestions', () async {
+      final mockHttp = _RecordingAdapter((options) async {
+        return _jsonResponse(<Map<String, dynamic>>[
+          <String, dynamic>{
+            'type': 'tag',
+            'label': 'blue_hair',
+            'value': 'blue_hair',
+            'post_count': '154320',
+            'category': 0,
+          },
+          <String, dynamic>{
+            'type': 'tag',
+            'label': 'blue_archive',
+            'value': 'blue_archive',
+            'post_count': 42000,
+            'category': 'copyright',
+          },
+        ]);
+      });
+
+      final dio = KitsuHttpClient.createDio(httpClientAdapter: mockHttp);
+      final adapter = GelbooruAdapter(siteContext: gelbooruContext, dio: dio);
+
+      final suggestions = await adapter.autocompleteTags('blue', limit: 10);
+      expect(mockHttp.requests.single.uri.queryParameters['page'],
+          'autocomplete2');
+      expect(mockHttp.requests.single.uri.queryParameters['term'], 'blue');
+      expect(suggestions, hasLength(2));
+      expect(suggestions[0].name, 'blue_hair');
+      expect(suggestions[0].postCount, 154320);
+      expect(suggestions[0].category, TagCategory.general);
+      expect(suggestions[1].name, 'blue_archive');
+      expect(suggestions[1].category, TagCategory.copyright);
+    });
+
+    test('fetchPostById, fetchPostsByIds, and validateCredentials work cleanly',
+        () async {
+      final mockHttp = _RecordingAdapter((options) async {
+        final idParam = options.queryParameters['id']?.toString();
+        if (idParam == '42') {
+          return _jsonResponse(<String, dynamic>{
+            '@attributes': <String, dynamic>{
+              'limit': 1,
+              'offset': 0,
+              'count': 1
+            },
+            'post': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'id': 42,
+                'tags': 'solo',
+                'file_url': 'https://img.example.test/42.jpg',
+                'rating': 'general',
+              },
+            ],
+          });
+        }
+        return _jsonResponse(<String, dynamic>{
+          '@attributes': <String, dynamic>{'limit': 1, 'offset': 0, 'count': 0},
+        });
+      });
+
+      final dio = KitsuHttpClient.createDio(httpClientAdapter: mockHttp);
+      final adapter = GelbooruAdapter(siteContext: gelbooruContext, dio: dio);
+
+      final single = await adapter.fetchPostById('42');
+      expect(single?.postId, '42');
+      expect(await adapter.fetchPostById('not-a-number'), isNull);
+
+      final batch = await adapter.fetchPostsByIds(<String>['42', '999', '42']);
+      expect(batch.map((p) => p.postId), <String>['42']);
+
+      expect(await adapter.validateCredentials(), isTrue);
+    });
+
+    test(
+        'ignores corrupt id: 0 items when computing rawMinPostId so pagination never halts early',
+        () async {
+      final mockHttp = _RecordingAdapter((options) async {
+        return _jsonResponse(<String, dynamic>{
+          '@attributes': <String, dynamic>{
+            'limit': 2,
+            'offset': 0,
+            'count': 100,
+          },
+          'post': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 5000,
+              'tags': 'scenery',
+              'file_url': 'https://img3.gelbooru.com/images/00/5000.jpg',
+              'rating': 'general',
+            },
+            <String, dynamic>{
+              'id': 0,
+              'tags': 'corrupt',
+              'file_url': '',
+              'rating': 'general',
+            },
+          ],
+        });
+      });
+
+      final dio = KitsuHttpClient.createDio(httpClientAdapter: mockHttp);
+      final adapter = GelbooruAdapter(siteContext: gelbooruContext, dio: dio);
+
+      final result = await adapter.fetchPosts(const FeedPageRequest(limit: 2));
+      expect(result.rawPostCount, 2);
+      expect(result.rawMinPostId, 5000);
+      expect(result.nextCursor, '5000');
+      expect(result.hasMore, isTrue);
+      expect(result.posts, hasLength(1));
+    });
+
+    test(
+        'validateCredentials returns false on auth rejection text without leaking secrets',
+        () async {
+      final mockHttp = _RecordingAdapter((options) async {
+        return _textResponse(
+          'Missing authentication. Go to api.gelbooru.test for more information',
+        );
+      });
+
+      final dio = KitsuHttpClient.createDio(
+        authConfig: GelbooruAdapter.buildAuthConfig(gelbooruContext, creds),
+        httpClientAdapter: mockHttp,
+      );
+      final adapter = GelbooruAdapter(siteContext: gelbooruContext, dio: dio);
+
+      expect(await adapter.validateCredentials(), isFalse);
+    });
+  });
+
+  group('GelbooruAdapter — Gelbooru V2 / Rule34', () {
+    const r34Context = BooruSiteContext(
+      serverId: 11,
+      profileId: 101,
+      apiType: BooruApiType.gelbooruV2,
+      baseUrl: 'https://rule34.xxx',
+      authType: AuthType.apiKey,
+      secureStorageKey: 'kitsu.profile.r34.creds',
+    );
+
+    const r34Creds = ProfileCredentials(
+      login: '555111',
+      apiKey: 'synthetic-r34-secret-xyz',
+    );
+
+    test(
+      'routes DAPI to api.rule34.xxx with scoped auth, parses top-level array & empty string, and NEVER leaks auth to ac.rule34.xxx autocomplete',
+      () async {
+        final mockHttp = _RecordingAdapter((options) async {
+          if (options.uri.host == 'ac.rule34.xxx') {
+            return _jsonResponse(<Map<String, dynamic>>[
+              <String, dynamic>{
+                'label': 'fox_ears (12345)',
+                'value': 'fox_ears',
+                'type': 'tag',
+              },
+            ]);
+          }
+          if (options.uri.queryParameters['tags'] == 'empty_query') {
+            return _textResponse('');
+          }
+          return _jsonResponse(<Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 77002,
+              'hash': 'deadbeefdeadbeefdeadbeefdeadbeef',
+              'tags': 'fox_ears video',
+              'file_url': 'https://api-cdn.rule34.xxx/images/1/77002.mp4',
+              'sample_url':
+                  'https://api-cdn.rule34.xxx/samples/1/sample_77002.jpg',
+              'preview_url':
+                  'https://api-cdn.rule34.xxx/thumbnails/1/thumb_77002.jpg',
+              'width': 1280,
+              'height': 720,
+              'rating': 's',
+              'score': 15,
+              'parent_id': 0,
+              'has_children': false,
+              'change': 1731248591,
+            },
+          ]);
+        });
+
+        final dio = KitsuHttpClient.createDio(
+          authConfig: GelbooruAdapter.buildAuthConfig(r34Context, r34Creds),
+          httpClientAdapter: mockHttp,
+        );
+        final adapter = GelbooruAdapter(siteContext: r34Context, dio: dio);
+
+        // 1. Feed request hits api.rule34.xxx WITH scoped api_key/user_id
+        final page = await adapter.fetchPosts(
+          const FeedPageRequest(tags: <String>['fox_ears'], limit: 1),
+        );
+        final feedReq = mockHttp.requests[0];
+        expect(feedReq.uri.host, 'api.rule34.xxx');
+        expect(
+            feedReq.uri.queryParameters['api_key'], 'synthetic-r34-secret-xyz');
+        expect(feedReq.uri.queryParameters['user_id'], '555111');
+        expect(page.posts, hasLength(1));
+        expect(page.posts.single.rating,
+            PostRating.general); // 's' -> general on V2
+        expect(page.posts.single.isVideo, isTrue);
+        expect(page.posts.single.isAnimated, isTrue);
+        expect(
+          page.posts.single.sourceUrl,
+          'https://rule34.xxx/index.php?page=post&s=view&id=77002',
+        );
+
+        // 2. Empty string response from Rule34 returns clean empty page
+        final emptyPage = await adapter.fetchPosts(
+          const FeedPageRequest(tags: <String>['empty_query'], limit: 20),
+        );
+        expect(emptyPage.posts, isEmpty);
+        expect(emptyPage.hasMore, isFalse);
+
+        // 3. Autocomplete hits ac.rule34.xxx WITHOUT leaking credentials!
+        final suggestions = await adapter.autocompleteTags('fox');
+        final acReq = mockHttp.requests[2];
+        expect(acReq.uri.host, 'ac.rule34.xxx');
+        expect(acReq.uri.queryParameters.containsKey('api_key'), isFalse);
+        expect(acReq.uri.queryParameters.containsKey('user_id'), isFalse);
+        expect(suggestions, hasLength(1));
+        expect(suggestions.single.name, 'fox_ears');
+        expect(suggestions.single.postCount, 12345);
+      },
+    );
+  });
+}

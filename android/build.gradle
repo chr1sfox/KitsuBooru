@@ -1,0 +1,25 @@
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.buildDir = "../build"
+subprojects {
+    project.buildDir = "${rootProject.buildDir}/${project.name}"
+}
+subprojects {
+    project.evaluationDependsOn(":app")
+    // Flutter 3.24 does not expose its extension to Android plugin projects.
+    // Newer plugins read this value; use the app's SDK instead of Flutter's 34.
+    if (project.name != "app" && project.extensions.findByName("flutter") == null) {
+        project.extensions.add("flutter", [
+            compileSdkVersion: project(":app").android.compileSdk
+        ])
+    }
+}
+
+tasks.register("clean", Delete) {
+    delete rootProject.buildDir
+}

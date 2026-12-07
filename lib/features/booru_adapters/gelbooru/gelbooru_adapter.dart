@@ -1,0 +1,1063 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+
+import '../../../core/booru/booru.dart';
+import '../../../core/models/models.dart';
+import '../../../core/network/network.dart';
+import 'gelbooru_cursor_paginator.dart';
+
+/// Verified API adapter for **Gelbooru 0.2.5** ([BooruApiType.gelbooru], e.g.
+/// `gelbooru.com`) and **Gelbooru V2 / 0.2** ([BooruApiType.gelbooruV2], e.g.
+/// `rule34.xxx`).
+///
+/// Implements the mandatory Gelbooru ID-cursor pagination fix
+/// (`id:<rawMinPostId` with constant `pid=0`) via [GelbooruCursorPaginator],
+/// while falling back to 0-based `pid` pagination for non-newest sort orders.
+///
+/// Credentials (`api_key`, `user_id`, or `cookie`) are NEVER attached manually
+/// in adapter requests — callers must configure [Dio] using [buildAuthConfig]
+/// and [DomainScopedAuthInterceptor].
+class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
+  GelbooruAdapter({
+    required this.siteContext,
+    required this.dio,
+  }) : assert(
+          siteContext.apiType == BooruApiType.gelbooru ||
+              siteContext.apiType == BooruApiType.gelbooruV2,
+          'GelbooruAdapter only supports gelbooru and gelbooruV2 API types',
+        );
+
+  /// Registry-compatible factory constructor matching [BooruAdapterFactory].
+  factory GelbooruAdapter.fromDependencies(BooruAdapterDependencies deps) {
+    return GelbooruAdapter(
+      siteContext: deps.siteContext,
+      dio: deps.dio,
+    );
+  }
+
+  static const int maxPostsPerPageLimit = 100;
+  static const int tagCategoryCacheLimit = 4096;
+  final _tagCategoryCache = <String, TagCategory?>{};
+
+  static const BooruCapabilities _gelbooru025Capabilities = BooruCapabilities(
+    supportedAuthTypes: <AuthType>{
+      AuthType.anonymous,
+      AuthType.apiKey,
+      AuthType.cookie,
+    },
+    paginationMode: BooruPaginationMode.idCursor,
+    supportsIdCursorPagination: true,
+    supportedSorts: <PostSortOrder>{
+      PostSortOrder.newest,
+      PostSortOrder.oldest,
+      PostSortOrder.score,
+      PostSortOrder.random,
+    },
+    supportsTagAutocomplete: true,
+    supportsTagCategories: true,
+    supportsTagAliases: false,
+    supportsMetatags: true,
+    supportsServerFavorites: false,
+    supportsBatchPostLookup: false,
+    hasExpiringMediaUrls: false,
+    maxTagsPerQueryAnonymous: null,
+    maxTagsPerQueryAuthenticated: null,
+    maxPostsPerPage: maxPostsPerPageLimit,
+    supportsAnonymousBrowsing: true,
+  );
+
+  static const BooruCapabilities _gelbooruV2Capabilities = BooruCapabilities(
+    supportedAuthTypes: <AuthType>{
+      AuthType.anonymous,
+      AuthType.apiKey,
+      AuthType.cookie,
+    },
+    paginationMode: BooruPaginationMode.idCursor,
+    supportsIdCursorPagination: true,
+    supportedSorts: <PostSortOrder>{
+      PostSortOrder.newest,
+      PostSortOrder.oldest,
+      PostSortOrder.score,
+      PostSortOrder.random,
+    },
+    supportsTagAutocomplete: true,
+    supportsTagCategories: true,
+    supportsTagAliases: false,
+    supportsMetatags: true,
+    supportsServerFavorites: false,
+    supportsBatchPostLookup: false,
+    hasExpiringMediaUrls: false,
+    maxTagsPerQueryAnonymous: null,
+    maxTagsPerQueryAuthenticated: null,
+    maxPostsPerPage: maxPostsPerPageLimit,
+    supportsAnonymousBrowsing: true,
+  );
+
+  final BooruSiteContext siteContext;
+  final Dio dio;
+
+  /// DAPI tag lookup shared by Gelbooru and Rule34. Successful misses are
+  /// cached too; failed requests remain retryable. The cache is adapter-scoped
+  /// so categories and credentials never cross sites or profiles.
+  @override
+  Future<Map<String, TagCategory>> fetchTagCategories(
+    List<String> tagNames, {
+    CancelToken? cancelToken,
+  }) async {
+    final result = <String, TagCategory>{};
+    final missing = <String>[];
+    for (final name in tagNames.where((name) => name.isNotEmpty).toSet()) {
+      if (_tagCategoryCache.containsKey(name)) {
+        final category = _tagCategoryCache.remove(name);
+        _tagCategoryCache[name] = category; // Touch the LRU entry.
+        if (category != null) result[name] = category;
+      } else {
+        missing.add(name);
+      }
+    }
+    for (var start = 0; start < missing.length; start += 100) {
+      if (cancelToken?.isCancelled ?? false) break;
+      final chunk =
+          missing.sublist(start, (start + 100).clamp(0, missing.length));
+      try {
+        final response = await KitsuHttpClient.guard(() => dio.get<dynamic>(
+              '$_apiBaseUrl/index.php',
+              queryParameters: <String, dynamic>{
+                'page': 'dapi',
+                's': 'tag',
+                'q': 'index',
+                'json': '1',
+                'limit': 100,
+                'names': chunk.join(' '),
+              },
+              cancelToken: cancelToken,
+            ));
+        final decoded = _decodeJsonIfString(response.data);
+        if (decoded is Map && decoded['success'] == false) continue;
+        final dynamic field = decoded is Map ? decoded['tag'] : decoded;
+        final List<dynamic> items;
+        if (field is List) {
+          items = field;
+        } else if (field is Map) {
+          items = [field];
+        } else if (decoded == null ||
+            (decoded is Map && decoded.containsKey('@attributes'))) {
+          items = [];
+        } else {
+          continue;
+        }
+        final categories = <String, TagCategory>{};
+        for (final item in items) {
+          if (item is! Map || item['name'] is! String) continue;
+          final name = _decodeHtmlEntities(item['name'] as String);
+          final type = _parseInt(item['type']);
+          if (type != null && chunk.contains(name)) {
+            categories[name] = _categoryFromCode(type);
+          }
+        }
+        result.addAll(categories);
+        for (final name in chunk) {
+          _tagCategoryCache.remove(name);
+          _tagCategoryCache[name] = categories[name];
+          while (_tagCategoryCache.length > tagCategoryCacheLimit) {
+            _tagCategoryCache.remove(_tagCategoryCache.keys.first);
+          }
+        }
+      } catch (_) {
+        // Optional enrichment must not prevent viewing tags. Never log the
+        // response or exception: auth query parameters may contain credentials.
+      }
+    }
+    return result;
+  }
+
+  bool get _isGelbooruV2 => siteContext.apiType == BooruApiType.gelbooruV2;
+
+  String get _normalizedBaseUrl => _stripTrailingSlash(siteContext.baseUrl);
+
+  String get _apiBaseUrl => resolveApiBaseUrl(siteContext);
+
+  @override
+  BooruApiType get apiType => siteContext.apiType;
+
+  @override
+  BooruCapabilities get capabilities =>
+      _isGelbooruV2 ? _gelbooruV2Capabilities : _gelbooru025Capabilities;
+
+  /// Resolves the canonical DAPI base URL for [siteContext].
+  ///
+  /// For Rule34 (`rule34.xxx`) without an explicit [BooruSiteContext.apiUrl],
+  /// routes DAPI requests to `https://api.rule34.xxx` as required by Rule34.
+  static String resolveApiBaseUrl(BooruSiteContext siteContext) {
+    final explicitApi = siteContext.apiUrl?.trim();
+    if (explicitApi != null && explicitApi.isNotEmpty) {
+      return _stripTrailingSlash(explicitApi);
+    }
+    final baseUri = siteContext.baseUri;
+    final host = baseUri?.host.trim().toLowerCase();
+    if (siteContext.apiType == BooruApiType.gelbooruV2 &&
+        host == 'rule34.xxx') {
+      return 'https://api.rule34.xxx';
+    }
+    return _stripTrailingSlash(siteContext.baseUrl);
+  }
+
+  /// Builds a domain-scoped [ScopedAuthConfig] for Gelbooru / Gelbooru V2.
+  ///
+  /// Attaches `api_key` and `user_id` strictly via
+  /// [ScopedAuthConfig.authQueryParams] (never on foreign hosts or autocomplete
+  /// subdomains like `ac.rule34.xxx`).
+  static ScopedAuthConfig buildAuthConfig(
+    BooruSiteContext siteContext,
+    ProfileCredentials? credentials,
+  ) {
+    if (siteContext.authType == AuthType.anonymous ||
+        credentials == null ||
+        credentials.isEmpty) {
+      return const ScopedAuthConfig.anonymous();
+    }
+
+    final allowedHosts = <String>{...siteContext.allowedAuthHosts};
+    final apiHost =
+        Uri.tryParse(resolveApiBaseUrl(siteContext))?.host.trim().toLowerCase();
+    if (apiHost != null && apiHost.isNotEmpty) {
+      allowedHosts.add(apiHost);
+    }
+
+    final authQueryParams = <String, String>{};
+    final apiKey = credentials.apiKey?.trim();
+    final userId = credentials.login?.trim();
+    if (siteContext.authType == AuthType.apiKey &&
+        apiKey != null &&
+        apiKey.isNotEmpty &&
+        userId != null &&
+        userId.isNotEmpty) {
+      authQueryParams['api_key'] = apiKey;
+      authQueryParams['user_id'] = userId;
+    }
+
+    final cookieHeader = siteContext.authType == AuthType.cookie &&
+            credentials.cookie != null &&
+            credentials.cookie!.isNotEmpty
+        ? credentials.cookie
+        : null;
+
+    if (authQueryParams.isEmpty && cookieHeader == null) {
+      return const ScopedAuthConfig.anonymous();
+    }
+
+    return ScopedAuthConfig(
+      allowedHosts: allowedHosts,
+      authQueryParams: authQueryParams,
+      cookieHeader: cookieHeader,
+    );
+  }
+
+  /// Creates a [GelbooruCursorPaginator] pre-configured for this adapter.
+  GelbooruCursorPaginator createPaginator({
+    List<String> tags = const <String>[],
+    int limit = 40,
+    PostSortOrder sortOrder = PostSortOrder.newest,
+    PostRating? ratingFilter,
+    int maxConsecutiveEmptyFilteredPages = 10,
+  }) {
+    return GelbooruCursorPaginator(
+      baseTags: tags,
+      limit: limit.clamp(1, maxPostsPerPageLimit),
+      sortOrder: sortOrder,
+      ratingFilter: ratingFilter,
+      maxConsecutiveEmptyFilteredPages: maxConsecutiveEmptyFilteredPages,
+    );
+  }
+
+  @override
+  Future<FeedPageResult> fetchPosts(FeedPageRequest request) {
+    return KitsuHttpClient.guard(() async {
+      final effectiveLimit = request.limit.clamp(1, maxPostsPerPageLimit);
+      final augmentedTags = _augmentTags(
+        request.tags,
+        sortOrder: request.sortOrder,
+        ratingFilter: request.ratingFilter,
+      );
+
+      final plan = GelbooruCursorPaginator.planRequest(
+        request.copyWith(
+          tags: augmentedTags,
+          limit: effectiveLimit,
+        ),
+      );
+
+      if (plan.skipNetworkFetch) {
+        return const FeedPageResult(
+          posts: <BooruPost>[],
+          nextCursor: null,
+          nextPage: null,
+          hasMore: false,
+          rawMinPostId: null,
+          rawPostCount: 0,
+        );
+      }
+
+      final queryParams = <String, dynamic>{
+        'page': 'dapi',
+        's': 'post',
+        'q': 'index',
+        'json': '1',
+        'limit': effectiveLimit,
+        'pid': plan.pid,
+      };
+      if (plan.tags.isNotEmpty) {
+        queryParams['tags'] = plan.tags.join(' ');
+      }
+
+      final response = await dio.get<dynamic>(
+        '$_apiBaseUrl/index.php',
+        queryParameters: queryParams,
+        cancelToken: request.cancelToken,
+      );
+
+      final rawItems = _extractRawPostList(response.data);
+      final rawPostCount = rawItems.length;
+
+      int? rawMinPostId;
+      final parsedPosts = <BooruPost>[];
+
+      for (final item in rawItems) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        final id = _parseInt(map['id']);
+        if (id != null && id > 0) {
+          if (rawMinPostId == null || id < rawMinPostId) {
+            rawMinPostId = id;
+          }
+        }
+        final post = _parsePost(map);
+        if (post != null) {
+          parsedPosts.add(post);
+        }
+      }
+
+      if (plan.usesCursorMode) {
+        final nonAdvancing = plan.appliedCursor != null &&
+            rawMinPostId != null &&
+            rawMinPostId >= plan.appliedCursor!;
+
+        final hasMore = !nonAdvancing &&
+            rawPostCount >= effectiveLimit &&
+            rawMinPostId != null &&
+            !plan.constraints.preventsFurtherPagination &&
+            plan.constraints.canCursorAdvanceTo(rawMinPostId);
+
+        return FeedPageResult(
+          posts: parsedPosts,
+          nextCursor: hasMore ? rawMinPostId.toString() : null,
+          nextPage: null,
+          hasMore: hasMore,
+          rawMinPostId: rawMinPostId,
+          rawPostCount: rawPostCount,
+        );
+      }
+
+      final hasMore = rawPostCount >= effectiveLimit;
+      return FeedPageResult(
+        posts: parsedPosts,
+        nextCursor: null,
+        nextPage: hasMore ? request.page + 1 : null,
+        hasMore: hasMore,
+        rawMinPostId: rawMinPostId,
+        rawPostCount: rawPostCount,
+      );
+    });
+  }
+
+  @override
+  Future<BooruPost?> fetchPostById(
+    String postId, {
+    CancelToken? cancelToken,
+  }) {
+    return KitsuHttpClient.guard(() async {
+      final trimmedId = postId.trim();
+      final numericId = int.tryParse(trimmedId);
+      if (numericId == null || numericId <= 0) {
+        return null;
+      }
+
+      final response = await dio.get<dynamic>(
+        '$_apiBaseUrl/index.php',
+        queryParameters: <String, dynamic>{
+          'page': 'dapi',
+          's': 'post',
+          'q': 'index',
+          'json': '1',
+          'id': numericId,
+        },
+        cancelToken: cancelToken,
+      );
+
+      final rawItems = _extractRawPostList(response.data);
+      for (final item in rawItems) {
+        if (item is! Map) continue;
+        final post = _parsePost(Map<String, dynamic>.from(item));
+        if (post != null) {
+          return post;
+        }
+      }
+      return null;
+    });
+  }
+
+  @override
+  Future<List<BooruPost>> fetchPostsByIds(
+    List<String> postIds, {
+    CancelToken? cancelToken,
+  }) async {
+    if (postIds.isEmpty) {
+      return const <BooruPost>[];
+    }
+
+    final seen = <String>{};
+    final results = <BooruPost>[];
+    for (final rawId in postIds) {
+      final trimmed = rawId.trim();
+      if (trimmed.isEmpty || !seen.add(trimmed)) continue;
+      final post = await fetchPostById(trimmed, cancelToken: cancelToken);
+      if (post != null) {
+        results.add(post);
+      }
+    }
+    return results;
+  }
+
+  @override
+  Future<List<BooruTagSuggestion>> autocompleteTags(
+    String prefix, {
+    int limit = 20,
+    CancelToken? cancelToken,
+  }) {
+    return KitsuHttpClient.guard(() async {
+      final trimmed = prefix.trim();
+      if (trimmed.isEmpty) {
+        return const <BooruTagSuggestion>[];
+      }
+      final clampedLimit = limit.clamp(1, 50);
+
+      final Response<dynamic> response;
+      if (_isGelbooruV2) {
+        final autocompleteUrl = _resolveV2AutocompleteUrl();
+        response = await dio.get<dynamic>(
+          autocompleteUrl,
+          queryParameters: <String, dynamic>{'q': trimmed},
+          cancelToken: cancelToken,
+        );
+      } else {
+        response = await dio.get<dynamic>(
+          '$_apiBaseUrl/index.php',
+          queryParameters: <String, dynamic>{
+            'page': 'autocomplete2',
+            'term': trimmed,
+            'type': 'tag_query',
+            'limit': clampedLimit,
+          },
+          cancelToken: cancelToken,
+        );
+      }
+
+      final decoded = _decodeJsonIfString(response.data);
+      if (decoded == null) {
+        return const <BooruTagSuggestion>[];
+      }
+      if (decoded is! List) {
+        throw KitsuNetworkException(
+          code: NetworkErrorCode.invalidResponse,
+          host: SafeLogSanitizer.safeHost(Uri.tryParse(_apiBaseUrl)),
+          message: 'Unexpected Gelbooru autocomplete payload',
+        );
+      }
+
+      final suggestions = <BooruTagSuggestion>[];
+      for (final item in decoded) {
+        if (suggestions.length >= clampedLimit) break;
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        final rawValue =
+            _nonEmptyString(map['value']) ?? _nonEmptyString(map['name']);
+        if (rawValue == null) continue;
+
+        final label = _nonEmptyString(map['label']);
+        final postCount = _parseInt(map['post_count']) ??
+            _parseInt(map['count']) ??
+            _extractTrailingCountFromLabel(label);
+
+        final category = _parseAutocompleteCategory(
+          map['category'] ?? map['type'],
+        );
+
+        suggestions.add(
+          BooruTagSuggestion(
+            name: _decodeHtmlEntities(rawValue),
+            postCount: postCount,
+            category: category,
+            antecedentName: _nonEmptyString(map['antecedent']),
+          ),
+        );
+      }
+      return suggestions;
+    });
+  }
+
+  @override
+  Future<RefreshedPostMedia> refreshPostMedia(
+    String postId, {
+    CancelToken? cancelToken,
+  }) async {
+    final post = await fetchPostById(postId, cancelToken: cancelToken);
+    if (post == null) {
+      return RefreshedPostMedia(
+        postId: postId,
+        isDeleted: true,
+      );
+    }
+    return RefreshedPostMedia(
+      postId: post.postId,
+      thumbnailUrl: post.thumbnailUrl,
+      sampleUrl: post.sampleUrl,
+      originalUrl: post.originalUrl,
+    );
+  }
+
+  @override
+  Future<bool> validateCredentials({CancelToken? cancelToken}) async {
+    try {
+      final response = await KitsuHttpClient.guard(
+        () => dio.get<dynamic>(
+          '$_apiBaseUrl/index.php',
+          queryParameters: <String, dynamic>{
+            'page': 'dapi',
+            's': 'post',
+            'q': 'index',
+            'json': '1',
+            'limit': 1,
+          },
+          cancelToken: cancelToken,
+        ),
+      );
+      _extractRawPostList(response.data);
+      return true;
+    } on KitsuNetworkException catch (e) {
+      if (e.isAuthError) {
+        return false;
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  String buildPostPageUrl(String postId) {
+    final encoded = Uri.encodeQueryComponent(postId.trim());
+    return '$_normalizedBaseUrl/index.php?page=post&s=view&id=$encoded';
+  }
+
+  String _resolveV2AutocompleteUrl() {
+    final configured = siteContext.extraConfig['autocompleteUrl'];
+    if (configured is String && configured.trim().isNotEmpty) {
+      return configured.trim();
+    }
+    final host = siteContext.baseUri?.host.trim().toLowerCase();
+    if (host == 'rule34.xxx') {
+      return 'https://ac.rule34.xxx/autocomplete.php';
+    }
+    return '$_normalizedBaseUrl/autocomplete.php';
+  }
+
+  List<String> _augmentTags(
+    List<String> rawTags, {
+    required PostSortOrder sortOrder,
+    required PostRating? ratingFilter,
+  }) {
+    final tags =
+        rawTags.map((t) => t.trim()).where((t) => t.isNotEmpty).toList();
+
+    final hasRatingTag = tags.any(
+      (t) =>
+          t.toLowerCase().startsWith('rating:') ||
+          t.toLowerCase().startsWith('-rating:'),
+    );
+    if (ratingFilter != null && !hasRatingTag) {
+      final ratingToken = _ratingToMetatag(ratingFilter);
+      if (ratingToken != null) {
+        tags.add(ratingToken);
+      }
+    }
+
+    final hasSortTag = tags.any((t) {
+      final lower = t.toLowerCase();
+      return lower.startsWith('sort:') ||
+          lower.startsWith('order:') ||
+          lower.startsWith('-sort:') ||
+          lower.startsWith('-order:');
+    });
+    if (!hasSortTag && sortOrder != PostSortOrder.newest) {
+      switch (sortOrder) {
+        case PostSortOrder.oldest:
+          tags.add('sort:id:asc');
+          break;
+        case PostSortOrder.score:
+          tags.add('sort:score:desc');
+          break;
+        case PostSortOrder.random:
+          tags.add('sort:random');
+          break;
+        case PostSortOrder.newest:
+        case PostSortOrder.favorites:
+          break;
+      }
+    }
+
+    return tags;
+  }
+
+  String? _ratingToMetatag(PostRating rating) {
+    if (_isGelbooruV2) {
+      switch (rating) {
+        case PostRating.general:
+        case PostRating.sensitive:
+          return 'rating:safe';
+        case PostRating.questionable:
+          return 'rating:questionable';
+        case PostRating.explicit:
+          return 'rating:explicit';
+        case PostRating.unknown:
+          return null;
+      }
+    }
+    switch (rating) {
+      case PostRating.general:
+        return 'rating:general';
+      case PostRating.sensitive:
+        return 'rating:sensitive';
+      case PostRating.questionable:
+        return 'rating:questionable';
+      case PostRating.explicit:
+        return 'rating:explicit';
+      case PostRating.unknown:
+        return null;
+    }
+  }
+
+  List<dynamic> _extractRawPostList(dynamic data) {
+    final host = SafeLogSanitizer.safeHost(Uri.tryParse(_apiBaseUrl));
+    if (data == null) {
+      return const <dynamic>[];
+    }
+
+    dynamic decoded = data;
+    if (data is String) {
+      final trimmed = data.trim();
+      if (trimmed.isEmpty) {
+        return const <dynamic>[];
+      }
+      try {
+        decoded = jsonDecode(trimmed);
+      } on FormatException {
+        if (_looksLikeAuthFailureText(trimmed)) {
+          throw KitsuNetworkException(
+            code: NetworkErrorCode.unauthorized,
+            host: host.isEmpty ? null : host,
+            message: 'Gelbooru API authentication required or rejected',
+          );
+        }
+        throw KitsuNetworkException(
+          code: NetworkErrorCode.invalidResponse,
+          host: host.isEmpty ? null : host,
+          message: 'Gelbooru API returned non-JSON payload',
+        );
+      }
+    }
+
+    if (decoded is List) {
+      return decoded;
+    }
+
+    if (decoded is Map) {
+      final map = Map<String, dynamic>.from(decoded);
+      if (map['success'] == false) {
+        final msg = map['message']?.toString() ?? '';
+        throw KitsuNetworkException(
+          code: _looksLikeAuthFailureText(msg)
+              ? NetworkErrorCode.unauthorized
+              : NetworkErrorCode.invalidResponse,
+          host: host.isEmpty ? null : host,
+          message: _looksLikeAuthFailureText(msg)
+              ? 'Gelbooru API authentication rejected'
+              : 'Gelbooru API returned an error response',
+        );
+      }
+
+      if (!map.containsKey('post')) {
+        // Gelbooru 0.2.5 omits the `post` key when a query matches 0 posts:
+        // `{"@attributes": {"limit": 100, "offset": 0, "count": 0}}`.
+        if (map.containsKey('@attributes')) {
+          return const <dynamic>[];
+        }
+        final msg = map['message']?.toString() ?? '';
+        if (_looksLikeAuthFailureText(msg)) {
+          throw KitsuNetworkException(
+            code: NetworkErrorCode.unauthorized,
+            host: host.isEmpty ? null : host,
+            message: 'Gelbooru API authentication required or rejected',
+          );
+        }
+        throw KitsuNetworkException(
+          code: NetworkErrorCode.invalidResponse,
+          host: host.isEmpty ? null : host,
+          message: 'Unexpected Gelbooru post envelope',
+        );
+      }
+
+      final postField = map['post'];
+      if (postField == null) {
+        return const <dynamic>[];
+      }
+      if (postField is List) {
+        return postField;
+      }
+      if (postField is Map) {
+        return <dynamic>[postField];
+      }
+    }
+
+    throw KitsuNetworkException(
+      code: NetworkErrorCode.invalidResponse,
+      host: host.isEmpty ? null : host,
+      message: 'Unexpected Gelbooru post payload type',
+    );
+  }
+
+  BooruPost? _parsePost(Map<String, dynamic> map) {
+    final numericId = _parseInt(map['id']);
+    if (numericId == null || numericId <= 0) {
+      return null;
+    }
+    final postId = numericId.toString();
+
+    final status = map['status']?.toString().trim().toLowerCase();
+    if (status == 'deleted') {
+      return null;
+    }
+
+    final rawFileUrl = _normalizeUrl(_nonEmptyString(map['file_url']));
+    final directory = _nonEmptyString(map['directory']);
+    final image = _nonEmptyString(map['image']);
+    final fallbackOriginal =
+        (rawFileUrl == null && directory != null && image != null)
+            ? '$_normalizedBaseUrl/images/$directory/$image'
+            : null;
+    final originalUrl = rawFileUrl ?? fallbackOriginal;
+
+    final sampleUrl = _normalizeUrl(_nonEmptyString(map['sample_url']));
+    final previewUrl = _normalizeUrl(_nonEmptyString(map['preview_url']));
+
+    final rawTagsString = map['tags']?.toString() ?? '';
+    final tags = rawTagsString
+        .split(RegExp(r'\s+'))
+        .map((t) => _decodeHtmlEntities(t.trim()))
+        .where((t) => t.isNotEmpty)
+        .toSet()
+        .toList();
+
+    final mediaFormat = _extractExtension(originalUrl ?? image);
+    final isVideo = _isVideoFormat(mediaFormat);
+    final isAnimated = isVideo ||
+        mediaFormat == 'gif' ||
+        mediaFormat == 'apng' ||
+        tags.contains('animated') ||
+        tags.contains('animated_gif');
+
+    final parentIdNum = _parseInt(map['parent_id']);
+    final parentId =
+        parentIdNum != null && parentIdNum > 0 ? parentIdNum.toString() : null;
+
+    final hasChildren = _parseBool(map['has_children']);
+    final createdAt = _parseGelbooruTimestamp(map['created_at']) ??
+        _parseEpochSeconds(map['change']);
+
+    return BooruPost(
+      postId: postId,
+      numericId: numericId,
+      md5: _nonEmptyString(map['md5']) ?? _nonEmptyString(map['hash']),
+      sourceUrl: buildPostPageUrl(postId),
+      realSourceUrl: _nonEmptyString(map['source']),
+      thumbnailUrl: previewUrl,
+      sampleUrl: sampleUrl,
+      originalUrl: originalUrl,
+      mediaFormat: mediaFormat,
+      width: _parseDouble(map['width']),
+      height: _parseDouble(map['height']),
+      rating: _parseRating(map['rating']?.toString()),
+      score: _parseInt(map['score']),
+      tags: tags,
+      createdAt: createdAt,
+      isAnimated: isAnimated,
+      isVideo: isVideo,
+      parentId: parentId,
+      hasChildren: hasChildren,
+    );
+  }
+
+  PostRating _parseRating(String? raw) {
+    if (raw == null) return PostRating.unknown;
+    final normalized = raw.trim().toLowerCase();
+    if (normalized.isEmpty) return PostRating.unknown;
+
+    final fullName = PostRating.fromName(normalized);
+    if (fullName != PostRating.unknown) {
+      return fullName;
+    }
+
+    switch (normalized) {
+      case 'g':
+        return PostRating.general;
+      case 's':
+        return _isGelbooruV2 ? PostRating.general : PostRating.sensitive;
+      case 'q':
+        return PostRating.questionable;
+      case 'e':
+        return PostRating.explicit;
+      default:
+        return PostRating.unknown;
+    }
+  }
+
+  String? _normalizeUrl(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('//')) {
+      return 'https:$trimmed';
+    }
+    if (trimmed.toLowerCase().startsWith('http://')) {
+      return 'https://${trimmed.substring(7)}';
+    }
+    if (trimmed.startsWith('/')) {
+      final base = siteContext.baseUri;
+      if (base != null) {
+        return base.resolve(trimmed).toString();
+      }
+    }
+    return trimmed;
+  }
+
+  static dynamic _decodeJsonIfString(dynamic data) {
+    if (data == null) return null;
+    if (data is String) {
+      final trimmed = data.trim();
+      if (trimmed.isEmpty) return null;
+      return jsonDecode(trimmed);
+    }
+    return data;
+  }
+
+  static bool _looksLikeAuthFailureText(String text) {
+    final lower = text.toLowerCase();
+    return lower.contains('missing authentication') ||
+        lower.contains('invalid api key') ||
+        lower.contains('unauthorized') ||
+        lower.contains('access denied') ||
+        lower.contains('api_key');
+  }
+
+  static TagCategory _parseAutocompleteCategory(dynamic raw) {
+    if (raw == null) return TagCategory.unknown;
+    if (raw is int) {
+      return _categoryFromCode(raw);
+    }
+    final str = raw.toString().trim().toLowerCase();
+    final asInt = int.tryParse(str);
+    if (asInt != null) {
+      return _categoryFromCode(asInt);
+    }
+    switch (str) {
+      case 'general':
+      case 'tag':
+        return TagCategory.general;
+      case 'artist':
+        return TagCategory.artist;
+      case 'copyright':
+        return TagCategory.copyright;
+      case 'character':
+        return TagCategory.character;
+      case 'meta':
+      case 'metadata':
+        return TagCategory.meta;
+      default:
+        return TagCategory.unknown;
+    }
+  }
+
+  static TagCategory _categoryFromCode(int code) {
+    switch (code) {
+      case 0:
+        return TagCategory.general;
+      case 1:
+        return TagCategory.artist;
+      case 3:
+        return TagCategory.copyright;
+      case 4:
+        return TagCategory.character;
+      case 5:
+        return TagCategory.meta;
+      default:
+        return TagCategory.unknown;
+    }
+  }
+
+  static final RegExp _trailingCountPattern = RegExp(r'\((\d+)\)\s*$');
+
+  static int? _extractTrailingCountFromLabel(String? label) {
+    if (label == null) return null;
+    final match = _trailingCountPattern.firstMatch(label);
+    if (match == null) return null;
+    return int.tryParse(match.group(1)!);
+  }
+
+  static final RegExp _gelbooruDatePattern = RegExp(
+    r'^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+([+-]\d{4})\s+(\d{4})$',
+  );
+
+  static const Map<String, int> _months = <String, int>{
+    'jan': 1,
+    'feb': 2,
+    'mar': 3,
+    'apr': 4,
+    'may': 5,
+    'jun': 6,
+    'jul': 7,
+    'aug': 8,
+    'sep': 9,
+    'oct': 10,
+    'nov': 11,
+    'dec': 12,
+  };
+
+  static DateTime? _parseGelbooruTimestamp(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is int) return _parseEpochSeconds(raw);
+    final str = raw.toString().trim();
+    if (str.isEmpty) return null;
+
+    final iso = DateTime.tryParse(str);
+    if (iso != null) return iso.toUtc();
+
+    final match = _gelbooruDatePattern.firstMatch(str);
+    if (match == null) return null;
+
+    final month = _months[match.group(1)!.toLowerCase()];
+    final day = int.tryParse(match.group(2)!);
+    final hour = int.tryParse(match.group(3)!);
+    final minute = int.tryParse(match.group(4)!);
+    final second = int.tryParse(match.group(5)!);
+    final tz = match.group(6)!;
+    final year = int.tryParse(match.group(7)!);
+
+    if (month == null ||
+        day == null ||
+        hour == null ||
+        minute == null ||
+        second == null ||
+        year == null) {
+      return null;
+    }
+
+    final sign = tz.startsWith('-') ? -1 : 1;
+    final tzHours = int.tryParse(tz.substring(1, 3)) ?? 0;
+    final tzMinutes = int.tryParse(tz.substring(3, 5)) ?? 0;
+    final offset = Duration(hours: tzHours, minutes: tzMinutes) * sign;
+
+    final utc = DateTime.utc(year, month, day, hour, minute, second);
+    return utc.subtract(offset);
+  }
+
+  static DateTime? _parseEpochSeconds(dynamic raw) {
+    final seconds = _parseInt(raw);
+    if (seconds == null || seconds <= 0) return null;
+    return DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
+  }
+
+  static String _decodeHtmlEntities(String input) {
+    if (!input.contains('&')) return input;
+    // Decode once, preserving literal entity-like text such as &amp;lt;.
+    return input.replaceAllMapped(
+        RegExp(r'&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#[xX][0-9a-fA-F]+);'),
+        (match) {
+      final entity = match.group(0)!;
+      const named = {
+        '&amp;': '&',
+        '&lt;': '<',
+        '&gt;': '>',
+        '&quot;': '"',
+        '&apos;': "'",
+        '&nbsp;': '\u00a0',
+      };
+      if (named.containsKey(entity)) return named[entity]!;
+      final hex = entity[2].toLowerCase() == 'x';
+      final code = int.tryParse(
+          entity.substring(hex ? 3 : 2, entity.length - 1),
+          radix: hex ? 16 : 10);
+      if (code == null ||
+          code <= 0 ||
+          code > 0x10ffff ||
+          (code >= 0xd800 && code <= 0xdfff)) return entity;
+      return String.fromCharCode(code);
+    });
+  }
+
+  static String? _nonEmptyString(dynamic raw) {
+    if (raw == null) return null;
+    final str = raw.toString().trim();
+    return str.isEmpty ? null : str;
+  }
+
+  static int? _parseInt(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    return int.tryParse(raw.toString().trim());
+  }
+
+  static double? _parseDouble(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is double) return raw;
+    if (raw is num) return raw.toDouble();
+    return double.tryParse(raw.toString().trim());
+  }
+
+  static bool _parseBool(dynamic raw) {
+    if (raw is bool) return raw;
+    if (raw is num) return raw != 0;
+    final str = raw?.toString().trim().toLowerCase();
+    return str == 'true' || str == '1';
+  }
+
+  static String? _extractExtension(String? urlOrFilename) {
+    if (urlOrFilename == null || urlOrFilename.isEmpty) return null;
+    final path = Uri.tryParse(urlOrFilename)?.path ?? urlOrFilename;
+    final dotIndex = path.lastIndexOf('.');
+    if (dotIndex < 0 || dotIndex == path.length - 1) return null;
+    final ext = path.substring(dotIndex + 1).trim().toLowerCase();
+    if (ext.isEmpty || ext.contains('/') || ext.length > 8) return null;
+    return ext;
+  }
+
+  static bool _isVideoFormat(String? ext) {
+    return ext == 'mp4' || ext == 'webm' || ext == 'mov' || ext == 'mkv';
+  }
+
+  static String _stripTrailingSlash(String url) {
+    var trimmed = url.trim();
+    while (trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    return trimmed;
+  }
+}

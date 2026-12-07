@@ -1,0 +1,741 @@
+{
+  "@@locale": "en",
+  "appTitle": "Kitsu",
+  "homeSubtitle": "Local-only Android Booru client",
+  "homeStageBannerTitle": "Welcome to Kitsu",
+  "homeStageBannerBody": "Add a site to start browsing, or bring your collection from Boorusama.",
+  "openBackupImport": "Import Boorusama Backup",
+  "backupImportTitle": "Boorusama Backup Import",
+  "backupImportIntroTitle": "Import your Boorusama backup locally",
+  "backupImportIntroBody": "Select a Boorusama .zip archive or standalone .json backup files (profiles, bookmarks, blacklists, settings). Original files are read-only and never modified.",
+  "backupImportSecurityNote": "Credentials (API keys, pass hashes, passwords, proxy credentials) are stored exclusively in Android Keystore-backed secure storage — never in plaintext SQLite.",
+  "backupImportSelectFilesButton": "Select Backup Files (.zip / .json)",
+  "backupImportChooseAnotherButton": "Choose Different Files",
+  "backupImportConfirmButton": "Start Import",
+  "backupImportResetButton": "Import Another Backup",
+  "backupImportDoneButton": "Done",
+  "backupImportParsingTitle": "Reading backup files…",
+  "backupImportParsingBody": "Parsing archive and validating records without modifying local storage.",
+  "backupImportImportingTitle": "Importing into Kitsu…",
+  "backupImportProgressCount": "{processed} of {total} items processed",
+  "@backupImportProgressCount": {
+    "placeholders": {
+      "processed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportProgressSection": "Current section: {section}",
+  "@backupImportProgressSection": {
+    "placeholders": {
+      "section": {
+        "type": "String"
+      }
+    }
+  },
+  "backupImportPreviewTitle": "Import Preview",
+  "backupImportPreviewEmpty": "No importable records were found in the selected backup.",
+  "backupImportSourceLabel": "Source",
+  "backupImportVersionLabel": "Boorusama version",
+  "backupImportProfilesLabel": "Profiles",
+  "backupImportCredentialsCountLabel": "Profiles with credentials (secure storage)",
+  "backupImportBookmarksLabel": "Bookmarks",
+  "backupImportGlobalBlacklistLabel": "Global blacklist rules",
+  "backupImportProfileBlacklistLabel": "Profile blacklist rules",
+  "backupImportSettingsLabel": "Global settings",
+  "backupImportFavoriteTagsDeferredLabel": "Favorite tags (deferred for future stage)",
+  "backupImportDeferredSectionsLabel": "Deferred sections skipped in Stage 1",
+  "backupImportYes": "Yes",
+  "backupImportNo": "No",
+  "backupImportReportTitle": "Import Complete",
+  "backupImportReportSubtitle": "All changes were committed safely to local storage.",
+  "backupImportServersCreatedLabel": "Servers created / reused",
+  "backupImportServersCreatedValue": "{created} created, {reused} reused",
+  "@backupImportServersCreatedValue": {
+    "placeholders": {
+      "created": {
+        "type": "int"
+      },
+      "reused": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportProfilesResultLabel": "Profiles imported",
+  "backupImportProfilesResultValue": "{created} created, {updated} updated, {stubs} auto-created",
+  "@backupImportProfilesResultValue": {
+    "placeholders": {
+      "created": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      },
+      "stubs": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportCredentialsStoredLabel": "Credential sets secured",
+  "backupImportBookmarksResultLabel": "Bookmarks imported",
+  "backupImportBookmarksResultValue": "{imported} imported, {duplicates} duplicates skipped",
+  "@backupImportBookmarksResultValue": {
+    "placeholders": {
+      "imported": {
+        "type": "int"
+      },
+      "duplicates": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportBlacklistsResultLabel": "Blacklist rules imported",
+  "backupImportBlacklistsResultValue": "{imported} imported, {duplicates} duplicates skipped",
+  "@backupImportBlacklistsResultValue": {
+    "placeholders": {
+      "imported": {
+        "type": "int"
+      },
+      "duplicates": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportDurationLabel": "Duration",
+  "backupImportDurationMs": "{ms} ms",
+  "@backupImportDurationMs": {
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportWarningsTitle": "Warnings ({count})",
+  "@backupImportWarningsTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportSkippedTitle": "Skipped Records ({count})",
+  "@backupImportSkippedTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportSkippedItemSummary": "{reason} ({count})",
+  "@backupImportSkippedItemSummary": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupImportErrorSourceFile": "File: {fileName}",
+  "@backupImportErrorSourceFile": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "backupErrorFileNotFound": "The selected backup file could not be found.",
+  "backupErrorFileRead": "Unable to read the selected backup file.",
+  "backupErrorEmptyInput": "No readable files were provided.",
+  "backupErrorInvalidZip": "The selected .zip archive is invalid or corrupted.",
+  "backupErrorInvalidJson": "The selected .json file could not be parsed.",
+  "backupErrorUnsupportedFormat": "Unsupported backup file format. Select a Boorusama .zip or .json file.",
+  "backupErrorStorageFailure": "Import failed while saving to local storage. All changes were rolled back cleanly.",
+  "backupErrorUnexpected": "An unexpected error occurred during backup import.",
+  "backupSectionManifest": "Manifest",
+  "backupSectionProfiles": "Profiles",
+  "backupSectionBookmarks": "Bookmarks",
+  "backupSectionBlacklistedTags": "Blacklisted tags",
+  "backupSectionSettings": "Settings",
+  "backupSectionFavoriteTags": "Favorite tags",
+  "backupSectionSearchHistories": "Search history",
+  "backupSectionDownloads": "Downloads",
+  "backupSectionUnknown": "Unknown section",
+  "backupWarningTrailingBytes": "Recovered trailing corrupted bytes in JSON ({bytes} bytes ignored).",
+  "@backupWarningTrailingBytes": {
+    "placeholders": {
+      "bytes": {
+        "type": "int"
+      }
+    }
+  },
+  "backupWarningUnknownBooruEngine": "Encountered an unrecognized Booru engine type; imported as unknown.",
+  "backupWarningDeferredSection": "Section \"{section}\" is deferred to a later stage and was skipped.",
+  "@backupWarningDeferredSection": {
+    "placeholders": {
+      "section": {
+        "type": "String"
+      }
+    }
+  },
+  "backupWarningManifestMissingEntry": "A file referenced by manifest.json was missing from the archive.",
+  "backupWarningManifestExportFailure": "Boorusama reported an export failure in manifest.json.",
+  "backupWarningPostIdFromSourceUrl": "Extracted post IDs from source URLs for {count} bookmark(s).",
+  "@backupWarningPostIdFromSourceUrl": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupWarningPostIdFallbackMd5": "Used MD5 fallback identity for {count} bookmark(s) missing a post ID.",
+  "@backupWarningPostIdFallbackMd5": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupWarningProfileStubAutoCreated": "Auto-created {count} placeholder profile(s) for unmatched bookmarks.",
+  "@backupWarningProfileStubAutoCreated": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupWarningUnsupportedSectionFile": "Skipped an unsupported file inside the backup.",
+  "backupWarningInvalidRecordFieldFallback": "Used fallback values for one or more invalid record fields.",
+  "backupSkipMissingPostIdentity": "Missing post identity",
+  "backupSkipMalformedRecord": "Malformed record",
+  "backupSkipDuplicateRecord": "Duplicate record",
+  "backupSkipEmptyExpression": "Empty blacklist expression",
+  "backupSkipInvalidUrl": "Invalid server URL",
+  "backupSkipUnsupportedFileType": "Unsupported file type",
+  "backupSkipDeferredForFutureStage": "Deferred for a future stage",
+  "errorGenericTitle": "Something went wrong",
+  "errorUnknown": "An unexpected error occurred.",
+  "actionRetry": "Retry",
+  "actionBack": "Back",
+  "actionCancel": "Cancel",
+  "feedTitle": "Feed",
+  "profilesTitle": "Switch profile",
+  "noActiveProfile": "Import a profile to use this scope.",
+  "feedEmpty": "No posts to show. Try another query or review your blacklist.",
+  "searchHint": "Search tags...",
+  "searchAction": "Search",
+  "layoutMasonry": "Masonry",
+  "layoutGrid": "Grid",
+  "columnsLabel": "Columns",
+  "appearanceLabel": "Appearance",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "themeAmoled": "AMOLED",
+  "themeSystem": "System",
+  "sortLabel": "Sort",
+  "sortNewest": "Newest",
+  "sortOldest": "Oldest",
+  "sortScore": "Score",
+  "sortFavorites": "Favorites",
+  "sortRandom": "Random",
+  "feedRatingSection": "Rating",
+  "feedVisibilitySection": "Visibility",
+  "ratingAll": "All ratings",
+  "ratingGeneral": "General",
+  "ratingSensitive": "Sensitive",
+  "ratingQuestionable": "Questionable",
+  "ratingExplicit": "Explicit",
+  "ratingUnknown": "Unknown",
+  "categoryGeneral": "General",
+  "categoryArtist": "Artist",
+  "categoryCharacter": "Character",
+  "categoryCopyright": "Copyright",
+  "categoryMeta": "Meta",
+  "categorySpecies": "Species",
+  "categoryLore": "Lore",
+  "categoryStudio": "Studio",
+  "categoryUnknown": "Uncategorized",
+  "blacklistTitle": "Blacklists",
+  "scopeGlobal": "Global",
+  "scopeServer": "Current server",
+  "scopeProfile": "Current profile",
+  "scopeEnabled": "Scope enabled",
+  "blacklistBypass": "Bypass blacklist for this session",
+  "blacklistReveal": "Reveal hidden posts temporarily",
+  "blacklistSearch": "Filter rules",
+  "blacklistEmpty": "No matching rules",
+  "ruleAdd": "Add rule",
+  "ruleEdit": "Edit rule",
+  "ruleDelete": "Delete rule",
+  "ruleExpression": "Rule expression",
+  "ruleEnabled": "Rule enabled",
+  "actionSave": "Save",
+  "actionDelete": "Delete",
+  "actionCopy": "Copy",
+  "actionClose": "Close",
+  "ruleInvalid": "Invalid or duplicate rule. Check the expression and try again.",
+  "ruleDeleteBody": "Delete this rule from the selected scope?",
+  "rulesTransfer": "Import / export rules",
+  "rulesImport": "Import rules",
+  "rulesExport": "Export rules",
+  "rulesText": "Plain text",
+  "rulesJson": "JSON",
+  "rulesData": "Rules data",
+  "rulesTransferHelp": "Text: one rule per line. JSON preserves enabled flags. Import adds rules to the selected scope.",
+  "rulesTransferInvalid": "Some rules are invalid. Nothing was imported.",
+  "selectAll": "Select all",
+  "selectionClear": "Clear selection",
+  "bulkBookmark": "Bookmark selected",
+  "bookmarkToggle": "Toggle bookmark",
+  "postInfo": "Post info & tags",
+  "tagExclude": "Exclude tag",
+  "tagCopy": "Copy tag",
+  "tagsCopyAll": "Copy all tags",
+  "tagBlacklist": "Add tag to blacklist",
+  "mediaVideo": "Video",
+  "mediaGif": "GIF",
+  "mediaAnimated": "Animated",
+  "previewUnavailable": "Preview unavailable",
+  "errorNetwork": "Unable to load posts. Check your connection and retry.",
+  "errorAuth": "Authentication required. Check this profile’s credentials.",
+  "errorRateLimit": "Server rate limit reached. Wait before retrying.",
+  "errorStorage": "Unable to update local data. Please retry.",
+  "errorBlacklistLoad": "Unable to load blacklist rules. Retry before viewing posts.",
+  "autocompleteError": "Tag suggestions are unavailable. You can still search.",
+  "feedContinue": "Load more",
+  "engineDanbooru": "Danbooru",
+  "engineGelbooru": "Gelbooru",
+  "engineGelbooruV2": "Gelbooru V2",
+  "engineMoebooru": "Moebooru",
+  "engineE621": "e621",
+  "engineZerochan": "Zerochan",
+  "engineSankaku": "Sankaku",
+  "engineShimmie2": "Shimmie2",
+  "engineUnknown": "Unknown engine",
+  "blacklistHiddenSummary": "Hidden: {count}",
+  "@blacklistHiddenSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "selectionCount": "{count} selected",
+  "@selectionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ruleMatchCount": "{count} loaded posts match",
+  "@ruleMatchCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tagPostCount": "{count} posts",
+  "@tagPostCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "columnsCount": "{count} columns",
+  "@columnsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tagLimitWarning": "{count} tags exceed this profile’s limit of {max}. The query is kept intact.",
+  "@tagLimitWarning": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "postMetadata": "Post {id} · {width} × {height} · {rating}",
+  "@postMetadata": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "width": {
+        "type": "String"
+      },
+      "height": {
+        "type": "String"
+      },
+      "rating": {
+        "type": "String"
+      }
+    }
+  },
+  "rulesImported": "Imported {count} rules; skipped {duplicates} duplicates.",
+  "@rulesImported": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "duplicates": {
+        "type": "int"
+      }
+    }
+  },
+  "viewerSample": "Sample",
+  "viewerLoadOriginal": "Load original",
+  "viewerDownloadOriginal": "Download original",
+  "viewerOpenSource": "Open source page",
+  "viewerShare": "Share",
+  "viewerCopyLink": "Copy link",
+  "viewerFullscreen": "Toggle fullscreen",
+  "viewerPlay": "Play",
+  "viewerPause": "Pause",
+  "viewerMute": "Mute",
+  "viewerUnmute": "Unmute",
+  "viewerSeek": "Video position",
+  "viewerParentPost": "Parent post",
+  "viewerChildPosts": "Child posts",
+  "viewerMediaError": "Unable to load media.",
+  "viewerActionError": "Unable to complete this action.",
+  "viewerFileSize": "File size",
+  "bookmarksTitle": "Bookmarks",
+  "bookmarksAll": "All",
+  "bookmarksAddFolder": "Create folder",
+  "bookmarksRenameFolder": "Rename folder",
+  "bookmarksDeleteFolder": "Delete folder",
+  "bookmarksCancel": "Cancel",
+  "bookmarksSave": "Save",
+  "bookmarksSearch": "Search tags",
+  "bookmarksFilters": "Filters",
+  "bookmarksProfile": "Profile",
+  "bookmarksServer": "Server",
+  "bookmarksSort": "Sort",
+  "bookmarksApplyBlacklist": "Apply blacklists",
+  "bookmarksNewest": "Newest added",
+  "bookmarksOldest": "Oldest added",
+  "bookmarksPostIdDescending": "Post ID descending",
+  "bookmarksPostIdAscending": "Post ID ascending",
+  "bookmarksMove": "Move to folder",
+  "bookmarksDownload": "Download selected",
+  "bookmarksDelete": "Delete",
+  "bookmarksClear": "Clear selection",
+  "bookmarksSelectAll": "Select all",
+  "bookmarksRetry": "Retry",
+  "bookmarksAuthRequired": "Authentication required",
+  "bookmarksRateLimited": "Rate limit reached. Retry later.",
+  "bookmarksUnavailable": "Post unavailable",
+  "bookmarksNetworkError": "Unable to load media",
+  "bookmarksEmpty": "No bookmarks",
+  "bookmarksLoadMore": "Load more",
+  "bookmarksConfirmDelete": "Delete the selected items? Deleting a folder keeps its bookmarks.",
+  "downloadsTitle": "Downloads",
+  "downloadsActive": "Active",
+  "downloadsQueued": "Queued",
+  "downloadsCompleted": "Completed",
+  "downloadsFailed": "Failed",
+  "downloadsCancel": "Cancel",
+  "downloadsRetry": "Retry",
+  "downloadsClearCompleted": "Clear completed",
+  "downloadsSettings": "Download settings",
+  "downloadsSubfolder": "Destination subfolder",
+  "downloadsPerProfile": "Separate folder per profile",
+  "downloadsFilenameTemplate": "Filename template",
+  "downloadsSkipExisting": "Skip existing files",
+  "downloadsWifiOnly": "Wi-Fi only",
+  "downloadsSidecar": "Metadata sidecar",
+  "downloadsSave": "Save",
+  "downloadsCancelSettings": "Close",
+  "downloadsEmpty": "No downloads",
+  "downloadsProfile": "Profile",
+  "downloadsPaused": "Paused",
+  "downloadsSkippedExists": "Already exists",
+  "downloadsCancelled": "Cancelled",
+  "downloadsNone": "None",
+  "downloadsJson": "JSON",
+  "downloadsTxt": "Text",
+  "downloadsWifiRequired": "Wi-Fi required. Connect and retry.",
+  "downloadsInsufficientSpace": "Not enough storage space",
+  "downloadsNetworkError": "Download failed. Check your connection.",
+  "downloadsStorageError": "Unable to save file",
+  "downloadsMissingUrl": "Original media URL unavailable",
+  "bulkDownload": "Download selected",
+  "addSiteProfile": "Add Site / Profile",
+  "manageSitesProfiles": "Add / Manage Profiles",
+  "filterDisplay": "Filter & Display",
+  "hideBookmarked": "Hide bookmarked",
+  "hideViewed": "Hide viewed",
+  "profilesAdd": "Add profile",
+  "profilesEdit": "Edit profile",
+  "profilesName": "Profile name",
+  "profilesSite": "Site",
+  "profilesCustomSite": "Custom site",
+  "profilesUrl": "HTTPS site URL",
+  "profilesEngine": "Booru engine",
+  "profilesAuth": "Authentication",
+  "profilesLogin": "Login",
+  "profilesSecret": "Credential",
+  "profilesShow": "Show credential",
+  "profilesHide": "Hide credential",
+  "profilesTags": "Always include tags",
+  "profilesDuplicate": "Duplicate profile",
+  "profilesTest": "Test connection",
+  "profilesSuccess": "Connection successful",
+  "profilesFailure": "Connection failed. Check site and credentials.",
+  "profilesError": "Unable to save profile. Check the name, HTTPS URL and credentials.",
+  "authAnonymous": "Anonymous",
+  "authApiKey": "API key",
+  "authPassHash": "Password hash",
+  "authBasic": "Login and password",
+  "authOauth": "OAuth token",
+  "authCookie": "Session cookie",
+  "settingsTitle": "Settings",
+  "settingsAppearance": "Appearance",
+  "settingsTheme": "Theme",
+  "settingsSystem": "System",
+  "settingsLight": "Light",
+  "settingsDark": "Dark",
+  "settingsAmoled": "AMOLED",
+  "settingsPalette": "Color palette",
+  "settingsFoxOrange": "Fox orange",
+  "settingsSunsetCoral": "Sunset coral",
+  "settingsAmberGold": "Amber gold",
+  "settingsCrimsonFox": "Crimson fox",
+  "settingsLanguage": "Language",
+  "settingsRussian": "Russian",
+  "settingsEnglish": "English",
+  "settingsReduceAnimations": "Reduce animations",
+  "settingsFeed": "Feed",
+  "settingsLayout": "Layout",
+  "settingsMasonry": "Masonry",
+  "settingsGrid": "Grid",
+  "settingsColumns": "Columns",
+  "settingsHideBookmarked": "Hide bookmarked",
+  "settingsHideViewed": "Hide viewed",
+  "settingsShowMediaBadges": "Show media badges",
+  "settingsViewer": "Viewer",
+  "settingsDefaultQuality": "Default quality",
+  "settingsSample": "Sample",
+  "settingsOriginal": "Original",
+  "settingsSwipeDirection": "Swipe direction",
+  "settingsHorizontal": "Horizontal",
+  "settingsVertical": "Vertical",
+  "settingsAutoplayVideo": "Autoplay video",
+  "settingsMuteVideoByDefault": "Mute video by default",
+  "settingsShowOverlayInitially": "Show controls initially",
+  "settingsDownloads": "Downloads",
+  "settingsSubfolder": "Download subfolder",
+  "settingsSeparateFolderPerProfile": "Separate folder per profile",
+  "settingsFilenameTemplate": "Filename template",
+  "settingsSkipExisting": "Skip existing files",
+  "settingsWifiOnly": "Wi-Fi only",
+  "settingsSidecarMetadata": "Metadata sidecar",
+  "settingsNone": "None",
+  "settingsJson": "JSON",
+  "settingsTxt": "Text",
+  "settingsDataAndStorage": "Data & storage",
+  "settingsDiskCacheSize": "Image cache on disk",
+  "settingsDiskCacheLimit": "Disk cache limit",
+  "settingsClearImageCache": "Clear image cache",
+  "settingsRamCacheLimit": "RAM cache limit",
+  "settingsQuickLinks": "Quick links",
+  "settingsManageSitesAndProfiles": "Sites & profiles",
+  "settingsBlacklists": "Blacklists",
+  "settingsBackupImport": "Import Boorusama Backup",
+  "settingsAbout": "About",
+  "settingsApplicationName": "Kitsu",
+  "settingsSave": "Save",
+  "settingsCancel": "Cancel",
+  "settingsRetry": "Retry",
+  "settingsLoadError": "Unable to load settings.",
+  "settingsSaveError": "Unable to save settings.",
+  "settingsCacheError": "Unable to access image cache.",
+  "settingsCacheCleared": "Image cache cleared.",
+  "settingsBytes": "{bytes} B",
+  "@settingsBytes": {
+    "placeholders": {
+      "bytes": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsKilobytes": "{value} KB",
+  "@settingsKilobytes": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsMegabytes": "{value} MB",
+  "@settingsMegabytes": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsGigabytes": "{value} GB",
+  "@settingsGigabytes": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsMaterialYouTitle": "Material You",
+  "settingsMaterialYouSubtitle": "Use Android wallpaper colors",
+  "settingsMaterialYouUnavailable": "Using Kitsu palette (Android 12+ required)",
+  "settingsMaterialYouActiveHint": "Wallpaper dynamic colors are active",
+  "profileSiteAndAuth": "Site & Auth",
+  "profileSearchAndContent": "Search & Filters",
+  "profileDisplay": "Display",
+  "profileSiteUrl": "Site URL",
+  "profileApiUrlOptional": "API URL (optional)",
+  "profileClearSavedCredentials": "Clear saved credentials",
+  "profileKeepSecretHint": "Saved — leave blank to keep",
+  "profilePassword": "Password",
+  "profileSankakuTokenHint": "Sankaku exchanges login/password for an OAuth token stored securely.",
+  "profileTesting": "Testing...",
+  "profileTestsSavedProfile": "Tests saved profile connection",
+  "profileAddTags": "Add raw tags",
+  "profileFeedLayout": "Feed layout",
+  "profileColumns": "Grid columns",
+  "profileInherit": "Inherit",
+  "profileImportBoorusama": "Import Boorusama backup",
+  "profileActive": "Active",
+  "profileUsername": "Username",
+  "profileUserId": "User ID",
+  "profileAutoDetectEngine": "Auto-detect engine",
+  "profileAutoDetectFound": "Detected {engine}",
+  "@profileAutoDetectFound": {
+    "placeholders": {
+      "engine": { "type": "String" }
+    }
+  },
+  "profileAutoDetectNotFound": "No supported engine detected",
+  "profileAutoDetectFailed": "Engine detection failed",
+  "bookmarksSitesAndFolders": "Sites & folders",
+  "bookmarksAllSites": "All sites",
+  "bookmarksFolders": "Folders",
+  "blacklistGlobalSubtitle": "Applies to all sites and profiles",
+  "blacklistServerSubtitle": "Applies to site: {server}",
+  "@blacklistServerSubtitle": {
+    "placeholders": {
+      "server": { "type": "String" }
+    }
+  },
+  "blacklistProfileSubtitle": "Applies to profile: {profile}",
+  "@blacklistProfileSubtitle": {
+    "placeholders": {
+      "profile": { "type": "String" }
+    }
+  },
+  "tagSearch": "Search tag",
+  "searchRecentTags": "Recent tags",
+  "searchClearRecent": "Clear",
+  "downloadsBackgroundTitle": "Downloading files",
+  "downloadsBackgroundBody": "Remaining: {count}",
+  "@downloadsBackgroundBody": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "accountBlacklistTitle": "Site account blacklist",
+  "accountBlacklistSubtitle": "Rules from your {site} account (separate from Kitsu)",
+  "@accountBlacklistSubtitle": {
+    "placeholders": {
+      "site": { "type": "String" }
+    }
+  },
+  "accountBlacklistCount": "{count} rules from account",
+  "@accountBlacklistCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "accountBlacklistEmpty": "No blacklist rules on this account",
+  "accountBlacklistSyncError": "Could not sync account blacklist",
+  "accountBlacklistSync": "Sync",
+  "settingsGestures": "Gestures",
+  "settingsFeedLongPress": "Feed card long press",
+  "settingsGestureSelect": "Multi-select",
+  "settingsGestureBookmark": "Toggle bookmark",
+  "settingsGestureDownload": "Download original",
+  "settingsGestureInfo": "Post info & tags",
+  "settingsGestureNone": "Off",
+  "settingsBookmarkButton": "Bookmark button on cards",
+  "settingsBookmarkButtonAlways": "Always",
+  "settingsBookmarkButtonSavedOnly": "Saved only",
+  "settingsBookmarkButtonHidden": "Hidden",
+  "settingsViewerLongPress": "Viewer long press",
+  "feedSelectPosts": "Select posts",
+  "bookmarkAddedToast": "Added to bookmarks",
+  "bookmarkRemovedToast": "Removed from bookmarks",
+  "settingsBackupAndImport": "Backup & Import",
+  "settingsBackupAndImportSubtitle": "Kitsu (.kitsu.zip) & Boorusama (.zip, .json)",
+  "backupSelectAnyFile": "Select backup (.zip / .json)",
+  "backupSupportsBothHint": "Supports Kitsu backups (.kitsu.zip) and Boorusama backups (.zip, .json).",
+  "viewerLoadingVideo": "Loading video...",
+  "searchFavoriteTags": "Favorite tags",
+  "tagFavoriteAdd": "Add to favorite tags",
+  "tagFavoriteRemove": "Remove from favorite tags",
+  "backupImportFavoriteTagsLabel": "Favorite tags",
+  "poolsTitle": "Pools & Comics",
+  "poolsSearchHint": "Search pools by title...",
+  "poolsEmpty": "No pools found",
+  "poolsLoadError": "Failed to load pools.",
+  "poolsOpenError": "Failed to open pool pages.",
+  "poolsNotSupported": "Pools are not supported on this site.",
+  "poolsPostCount": "{count} pages",
+  "@poolsPostCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "poolsCategorySeries": "Series",
+  "poolsCategoryCollection": "Collection",
+  "viewerPoolsSection": "Pools & Series",
+  "poolsLoadingPages": "Loading pool pages...",
+  "settingsPrivacy": "Privacy",
+  "privacyFlagSecureTitle": "Hide in Recents & block screenshots",
+  "privacyFlagSecureSubtitle": "Blurs app preview in task switcher and prevents screen capture",
+  "privacyAppLockTitle": "App lock (PIN)",
+  "privacyAppLockSubtitle": "Require a PIN code when opening Kitsu",
+  "privacyChangePinTitle": "Change PIN",
+  "privacyBiometricTitle": "Biometric unlock",
+  "privacyBiometricSubtitle": "Use fingerprint or face unlock",
+  "privacyAutoLockTimeoutTitle": "Auto-lock delay",
+  "privacyTimeoutImmediate": "Immediately",
+  "privacyTimeout30s": "30 seconds",
+  "privacyTimeout1m": "1 minute",
+  "privacyTimeout5m": "5 minutes",
+  "privacyLockTitle": "Kitsu is locked",
+  "privacyEnterPinPrompt": "Enter your PIN to continue",
+  "privacyWrongPinError": "Incorrect PIN. Try again.",
+  "privacyUnlockWithBiometrics": "Unlock with biometrics",
+  "privacyBiometricReason": "Confirm your identity to unlock Kitsu",
+  "privacyPinSetupTitle": "Set PIN",
+  "privacyPinChangeTitle": "New PIN",
+  "privacyPinConfirmTitle": "Confirm PIN",
+  "privacyPinVerifyTitle": "Enter current PIN",
+  "privacyPinFormatHint": "Enter 4 to 6 digits",
+  "privacyPinMismatchError": "PIN codes do not match",
+  "privacyPinSaved": "PIN saved",
+  "privacyPinDisabled": "App lock disabled"
+}

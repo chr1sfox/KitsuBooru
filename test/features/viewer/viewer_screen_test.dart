@@ -1,0 +1,1987 @@
+import 'dart:async';
+
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kitsu/core/booru/booru.dart';
+import 'package:kitsu/core/database/kitsu_database.dart';
+import 'package:kitsu/core/models/booru_api_type.dart';
+import 'package:kitsu/core/network/network.dart';
+import 'package:kitsu/features/booru_adapters/providers/booru_adapter_providers.dart';
+import 'package:kitsu/features/booru_adapters/sankaku/sankaku_media_refresh_service.dart';
+import 'package:kitsu/features/booru_adapters/sankaku/sankaku_url_utils.dart';
+import 'package:kitsu/features/feed/feed.dart';
+import 'package:kitsu/features/viewer/viewer.dart';
+import 'package:kitsu/features/viewer/presentation/viewer_info_sheet.dart';
+import 'package:kitsu/features/settings/settings.dart';
+import 'package:kitsu/l10n/generated/app_localizations.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:video_player/video_player.dart';
+
+import '../feed/feed_test_support.dart';
+import '../../media_cache_test_support.dart';
+
+const first = BooruPost(
+  postId: '101',
+  sourceUrl: 'https://booru.example.test/posts/101',
+  sampleUrl: 'https://cdn.example.test/sample-101.jpg',
+  originalUrl: 'https://cdn.example.test/original-101.png',
+  width: 1200,
+  height: 900,
+  rating: PostRating.general,
+  tags: ['fox_ears', 'synthetic_artist'],
+  tagCategories: {
+    'fox_ears': TagCategory.character,
+    'synthetic_artist': TagCategory.artist,
+  },
+  parentId: '100',
+  hasChildren: true,
+);
+const second = BooruPost(
+    postId: '102',
+    sampleUrl: 'https://cdn.example.test/sample-102.gif',
+    originalUrl: 'https://cdn.example.test/original-102.gif',
+    mediaFormat: 'gif',
+    isAnimated: true);
+const movie = BooruPost(
+    postId: '103',
+    sampleUrl: 'https://cdn.example.test/sample-103.mp4',
+    originalUrl: 'https://cdn.example.test/original-103.webm',
+    mediaFormat: 'webm',
+    isVideo: true);
+
+class RecordingActions implements ViewerExternalActions {
+  final opened = <String>[];
+  final shared = <(String, String?)>[];
+  bool fail = false;
+  @override
+  Future<void> openExternalUrl(String url) async {
+    if (fail) throw StateError('synthetic private platform error');
+    opened.add(url);
+  }
+
+  @override
+  Future<void> sharePost({required String text, String? url}) async {
+    if (fail) throw StateError('synthetic private platform error');
+    shared.add((text, url));
+  }
+}
+
+class FakeVideo extends ValueNotifier<VideoPlayerValue>
+    implements ViewerVideoController {
+  FakeVideo(this.url, this.owner)
+      : super(const VideoPlayerValue.uninitialized());
+  final Uri url;
+  final VideoFactory owner;
+  bool disposed = false;
+  Completer<void>? initializeGate;
+  Completer<void>? disposeGate;
+  int callsAfterDispose = 0;
+  void _check() {
+    if (disposed) ++callsAfterDispose;
+  }
+
+  @override
+  Future<void> initialize() async {
+    await initializeGate?.future;
+    if (disposed) return;
+    value = value.copyWith(
+        isInitialized: true,
+        duration: const Duration(seconds: 60),
+        size: const Size(640, 480));
+  }
+
+  @override
+  Future<void> play() async {
+    _check();
+    value = value.copyWith(isPlaying: true);
+  }
+
+  @override
+  Future<void> pause() async {
+    _check();
+    value = value.copyWith(isPlaying: false);
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    _check();
+    value = value.copyWith(volume: volume);
+  }
+
+  @override
+  Future<void> setLooping(bool looping) async {
+    _check();
+    value = value.copyWith(isLooping: looping);
+  }
+
+  @override
+  Future<void> seekTo(Duration position) async {
+    _check();
+    value = value.copyWith(position: position);
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (disposed) throw StateError('double dispose');
+    await disposeGate?.future;
+    disposed = true;
+    --owner.live;
+    owner.events.add('dispose:${url.path}');
+    super.dispose();
+  }
+
+  @override
+  Widget buildView() => const SizedBox.expand(key: Key('fake-video-surface'));
+}
+
+class VideoFactory {
+  final videos = <FakeVideo>[];
+  final events = <String>[];
+  int live = 0;
+  int peak = 0;
+  Completer<void>? initializeGate;
+  final headers = <Map<String, String>>[];
+  FakeVideo create(Uri url, Map<String, String> httpHeaders) {
+    headers.add(httpHeaders);
+    ++live;
+    if (live > peak) peak = live;
+    events.add('create:${url.path}');
+    final controller = FakeVideo(url, this)..initializeGate = initializeGate;
+    videos.add(controller);
+    return controller;
+  }
+}
+
+class RecordingRefresh extends Mock implements SankakuMediaRefreshService {
+  final calls = <(int, String, MediaVariant, int?)>[];
+  SankakuMediaResolutionStatus status = SankakuMediaResolutionStatus.refreshed;
+  Completer<SankakuMediaResolution>? gate;
+  CancelToken? lastCancel;
+  String? sourceUrl;
+
+  @override
+  Future<SankakuMediaResolution> resolveAfterMediaLoadError({
+    required int profileId,
+    required String postId,
+    int? httpStatusCode,
+    MediaVariant preferredVariant = MediaVariant.thumbnail,
+    Bookmark? bookmark,
+    CancelToken? cancelToken,
+  }) async {
+    calls.add((profileId, postId, preferredVariant, httpStatusCode));
+    lastCancel = cancelToken;
+    return gate != null
+        ? gate!.future
+        : SankakuMediaResolution(
+            profileId: profileId,
+            postId: postId,
+            status: status,
+            sourceUrl: sourceUrl,
+            sampleUrl: 'https://cdn.example.test/fresh-$postId.jpg',
+            originalUrl: 'https://cdn.example.test/fresh-$postId.png');
+  }
+}
+
+class _PostPageAdapter extends Mock implements BooruAdapter {
+  _PostPageAdapter(this.onFetch);
+  final Future<BooruPost?> Function(String) onFetch;
+  final requestedIds = <String>[];
+  CancelToken? lastCancel;
+
+  @override
+  Future<BooruPost?> fetchPostById(String postId, {CancelToken? cancelToken}) {
+    requestedIds.add(postId);
+    lastCancel = cancelToken;
+    return onFetch(postId);
+  }
+}
+
+class _SequentialSankakuAdapter implements BooruAdapter {
+  int refreshCalls = 0;
+
+  @override
+  Future<RefreshedPostMedia> refreshPostMedia(String postId,
+      {CancelToken? cancelToken}) async {
+    ++refreshCalls;
+    if (refreshCalls == 1) {
+      throw const KitsuNetworkException(
+        code: NetworkErrorCode.serverUnavailable,
+        message: 'synthetic transient error',
+        statusCode: 503,
+      );
+    }
+    return RefreshedPostMedia(
+      postId: postId,
+      sampleUrl: 'https://cdn.example.test/recovered-$postId.jpg',
+      originalUrl: 'https://cdn.example.test/recovered-$postId.png',
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _CategoryAdapter extends Mock
+    implements BooruAdapter, TagCategoryResolver {
+  final calls = <List<String>>[];
+  final gate = Completer<Map<String, TagCategory>>();
+  CancelToken? cancel;
+
+  @override
+  Future<Map<String, TagCategory>> fetchTagCategories(List<String> names,
+      {CancelToken? cancelToken}) {
+    calls.add(names);
+    cancel = cancelToken;
+    return gate.future;
+  }
+}
+
+class Harness {
+  Harness(
+      {this.settings = const ViewerSettings(),
+      this.language = 'en',
+      this.adapter,
+      SankakuMediaRefreshService? refreshService,
+      this.labels = const ViewerLabels(
+          sample: "Sample",
+          loadOriginal: "Load original",
+          downloadOriginal: "Download original",
+          openSource: "Open source page",
+          share: "Share",
+          copyLink: "Copy link",
+          fullscreen: "Toggle fullscreen",
+          play: "Play",
+          pause: "Pause",
+          mute: "Mute",
+          unmute: "Unmute",
+          seek: "Video position",
+          parentPost: "Parent post",
+          childPosts: "Child posts",
+          mediaError: "Unable to load media.",
+          actionError: "Unable to complete this action.",
+          fileSize: "File size")})
+      : _customRefreshService = refreshService;
+  final ViewerSettings settings;
+  final String language;
+  final BooruAdapter? adapter;
+  final ViewerLabels labels;
+  final actions = RecordingActions();
+  final videos = VideoFactory();
+  final refresh = RecordingRefresh();
+  final SankakuMediaRefreshService? _customRefreshService;
+  final images = <String, CachedNetworkImage>{};
+  final failures = <String, Object>{};
+  final systemUi = <String>[];
+  late ProviderContainer container;
+
+  Future<void> boot(WidgetTester tester, ViewerLaunchArgs args) async {
+    tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemChrome.setEnabledSystemUIMode') {
+        systemUi.add(call.arguments.toString());
+      }
+      return null;
+    });
+    container = ProviderContainer(overrides: [
+      if (adapter != null)
+        booruAdapterForProfileProvider
+            .overrideWith((ref, id) async => adapter!),
+      effectiveViewerSettingsProvider.overrideWith((ref, id) async => settings),
+      viewerExternalActionsProvider.overrideWithValue(actions),
+      viewerVideoControllerFactoryProvider.overrideWithValue(videos.create),
+      sankakuMediaRefreshServiceProvider
+          .overrideWithValue(_customRefreshService ?? refresh),
+      viewerImageBuilderProvider.overrideWithValue((context, image) {
+        images[image.imageUrl] = image;
+        final failure = failures[image.imageUrl];
+        if (failure != null) {
+          return image.errorWidget!(context, image.imageUrl, failure);
+        }
+        return ColoredBox(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest);
+      }),
+    ]);
+    container.read(viewerSettingsProvider.notifier).update(settings);
+    addTearDown(container.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        locale: Locale(language),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+            builder: (context) => Scaffold(
+                  body: TextButton(
+                      key: const Key('launch'),
+                      onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                              builder: (_) => FullscreenViewerScreen(
+                                  args: args, labels: labels))),
+                      child: const Text('Synthetic host')),
+                )),
+      ),
+    ));
+    await tester.tap(find.byKey(const Key('launch')));
+    await frames(tester);
+  }
+}
+
+ViewerLaunchArgs launch(
+        {List<BooruPost> posts = const [first, second],
+        int initialIndex = 0,
+        BooruApiType apiType = BooruApiType.danbooru,
+        String? baseUrl,
+        ViewerPostAction? bookmark,
+        ViewerPostAction? download,
+        ViewerTagAction? search,
+        ViewerTagAction? exclude,
+        ViewerTagAction? blacklist,
+        ViewerTagAction? related,
+        ViewerTagCategoriesLoader? loadTagCategories,
+        bool Function(BooruPost)? isBookmarked}) =>
+    ViewerLaunchArgs(
+        posts: posts,
+        initialIndex: initialIndex,
+        profileId: 7,
+        apiType: apiType,
+        baseUrl: baseUrl,
+        onToggleBookmark: bookmark,
+        onDownloadPost: download,
+        onSearchTag: search,
+        onExcludeTag: exclude,
+        onAddTagToBlacklist: blacklist,
+        onOpenRelatedPost: related,
+        loadTagCategories: loadTagCategories,
+        isBookmarked: isBookmarked);
+
+Future<void> frames(WidgetTester tester) async {
+  for (var i = 0; i < 10; ++i) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+Future<void> swipe(WidgetTester tester,
+    {bool vertical = false, bool back = false}) async {
+  final distance = vertical ? const Offset(0, -600) : const Offset(-700, 0);
+  await tester.drag(
+      find.byKey(const Key('viewer-pages')), back ? -distance : distance);
+  await frames(tester);
+}
+
+Future<void> doubleTap(WidgetTester tester) async {
+  final media = find.byKey(const Key('viewer-pages'));
+  await tester.tapAt(tester.getCenter(media));
+  await tester.pump(const Duration(milliseconds: 80));
+  await tester.tapAt(tester.getCenter(media));
+  await frames(tester);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(useNoIoMediaCache);
+
+  test('video candidates exclude still previews and respect quality', () {
+    for (final extension in ['mp4', 'webm', 'm4v', 'mov', 'mkv', 'avi']) {
+      final post = BooruPost(
+        postId: 'video',
+        originalUrl:
+            'https://cdn.example.test/original.${extension.toUpperCase()}?e=1',
+        sampleUrl: 'https://cdn.example.test/sample.jpg',
+        thumbnailUrl: 'https://cdn.example.test/thumb.webp',
+      );
+      for (final quality in ViewerQuality.values) {
+        final chain = ViewerMediaSource.chainForPost(post, quality);
+        expect(chain.map((source) => source.url), [post.originalUrl]);
+        expect(chain.single.isVideo, isTrue);
+        expect(chain.single.variant, MediaVariant.original);
+      }
+    }
+    expect(
+        ViewerMediaSource.chainForPost(movie, ViewerQuality.sample)
+            .map((source) => source.url),
+        [movie.sampleUrl, movie.originalUrl]);
+    expect(
+        ViewerMediaSource.chainForPost(movie, ViewerQuality.original)
+            .map((source) => source.url),
+        [movie.originalUrl, movie.sampleUrl]);
+  });
+
+  test('video poster prefers image sample then thumbnail over AVIF', () {
+    const avif = 'https://cdn.example.test/sample.avif?size=large';
+    const jpg = 'https://cdn.example.test/thumb.jpg';
+    expect(ViewerMediaSource.posterUrlForPost(movie), isNull);
+    expect(
+        ViewerMediaSource.posterUrlForPost(
+            movie.copyWith(sampleUrl: avif, thumbnailUrl: jpg)),
+        jpg);
+    expect(ViewerMediaSource.posterUrlForPost(movie.copyWith(sampleUrl: avif)),
+        avif);
+    expect(
+        ViewerMediaSource.posterUrlForPost(
+            movie.copyWith(sampleUrl: jpg, thumbnailUrl: avif)),
+        jpg);
+    expect(
+        ViewerMediaSource.posterUrlForPost(
+            movie.copyWith(sampleUrl: 'file:///sample.jpg', thumbnailUrl: jpg)),
+        jpg);
+  });
+
+  testWidgets(
+      'default sample quality immediately plays video behind JPG sample',
+      (tester) async {
+    final post = movie.copyWith(
+        sampleUrl: 'https://cdn.example.test/poster.jpg',
+        originalUrl: 'https://cdn.example.test/movie.mp4');
+    final h = Harness();
+    await h.boot(tester, launch(posts: [post]));
+    final player =
+        tester.widget<ViewerVideoPlayer>(find.byType(ViewerVideoPlayer));
+    expect(player.url, post.originalUrl);
+    expect(player.posterUrl, post.sampleUrl);
+    expect(h.videos.videos.single.url.toString(), post.originalUrl);
+    expect(h.videos.videos.single.value.isPlaying, isTrue);
+    expect(h.images, isEmpty);
+    expect(
+        ViewerMediaSource.chainForPost(post, ViewerQuality.sample)
+            .map((source) => source.url),
+        [post.originalUrl]);
+  });
+
+  testWidgets(
+      'default sample quality immediately selects animated GIF original',
+      (tester) async {
+    final post =
+        second.copyWith(sampleUrl: 'https://cdn.example.test/poster.jpg');
+    final h = Harness();
+    await h.boot(tester, launch(posts: [post]));
+    expect(ViewerMediaSource.forPost(post, ViewerQuality.sample).url,
+        post.originalUrl);
+    expect(h.images.keys, [post.originalUrl]);
+    expect(h.images[post.originalUrl]!.fadeInDuration,
+        const Duration(milliseconds: 120));
+    expect(h.images[post.originalUrl]!.fadeOutDuration, Duration.zero);
+    expect(find.byType(ViewerVideoPlayer), findsNothing);
+  });
+
+  for (final language in ['en', 'ru']) {
+    testWidgets(
+        'video loading pill covers poster and buffering frame ($language)',
+        (tester) async {
+      final h = Harness(language: language);
+      final gate = Completer<void>();
+      h.videos.initializeGate = gate;
+      final post =
+          movie.copyWith(sampleUrl: 'https://cdn.example.test/poster.jpg');
+      await h.boot(
+          tester, launch(posts: [post], baseUrl: 'https://booru.example.test'));
+      final loading = find.byKey(const Key('viewer-video-loading'));
+      expect(loading, findsOneWidget);
+      expect(
+          find.text(language == 'en' ? 'Loading video...' : 'Загрузка видео…'),
+          findsOneWidget);
+      final poster =
+          tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage));
+      expect(poster.imageUrl, post.sampleUrl);
+      expect(poster.fit, BoxFit.contain);
+      expect(poster.fadeInDuration, Duration.zero);
+      expect(poster.fadeOutDuration, Duration.zero);
+      expect(poster.httpHeaders!['Referer'], 'https://booru.example.test/');
+      final spinner = tester.widget<CircularProgressIndicator>(find.descendant(
+          of: loading, matching: find.byType(CircularProgressIndicator)));
+      expect(spinner.strokeWidth, 2.2);
+      expect(tester.getSize(find.byWidget(spinner)), const Size(18, 18));
+      gate.complete();
+      await frames(tester);
+      expect(loading, findsNothing);
+      final video = h.videos.videos.single;
+      video.value = video.value.copyWith(isBuffering: true);
+      await tester.pump();
+      expect(loading, findsOneWidget);
+      expect(find.byKey(const Key('fake-video-surface')), findsOneWidget);
+      video.value = video.value.copyWith(isBuffering: false);
+      await tester.pump();
+      expect(loading, findsNothing);
+    });
+  }
+
+  testWidgets(
+      'video failure keeps dim poster and Retry instead of still fallback',
+      (tester) async {
+    final h = Harness();
+    final post =
+        movie.copyWith(sampleUrl: 'https://cdn.example.test/poster.jpg');
+    await h.boot(tester, launch(posts: [post]));
+    h.videos.videos.single.value =
+        const VideoPlayerValue.erroneous('private error');
+    await frames(tester);
+    expect(find.byType(ViewerVideoPlayer), findsOneWidget);
+    expect(find.text('Unable to load media.'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.textContaining('private'), findsNothing);
+    expect(h.images, isEmpty);
+    final poster = find.byType(CachedNetworkImage);
+    expect(tester.widget<CachedNetworkImage>(poster).imageUrl, post.sampleUrl);
+    expect(
+        tester
+            .widget<Opacity>(
+                find.ancestor(of: poster, matching: find.byType(Opacity)).first)
+            .opacity,
+        0.3);
+    await tester.tap(find.text('Retry'));
+    await frames(tester);
+    expect(h.videos.videos, hasLength(2));
+    expect(h.videos.videos.first.disposed, isTrue);
+    expect(h.videos.videos.last.value.isPlaying, isTrue);
+    expect(find.text('Unable to load media.'), findsNothing);
+  });
+
+  for (final video in [false, true]) {
+    testWidgets(
+        'expired Sankaku ${video ? 'video' : 'image'} refreshes before media request',
+        (tester) async {
+      final h = Harness();
+      h.refresh.gate = Completer<SankakuMediaResolution>();
+      final post = BooruPost(
+        postId: 'expired',
+        sampleUrl: 'https://cdn.example.test/expired.jpg?e=1',
+        originalUrl:
+            'https://cdn.example.test/expired.${video ? 'mp4' : 'png'}?e=1',
+        thumbnailUrl: 'https://cdn.example.test/expired-thumb.jpg?e=1',
+        isVideo: video,
+      );
+      await h.boot(
+          tester, launch(posts: [post], apiType: BooruApiType.sankaku));
+      expect(h.refresh.calls, [
+        (
+          7,
+          'expired',
+          video ? MediaVariant.original : MediaVariant.sample,
+          null
+        )
+      ]);
+      expect(h.images, isEmpty);
+      expect(h.videos.videos, isEmpty);
+      expect(find.byType(CachedNetworkImage), findsNothing);
+      expect(find.byType(ViewerVideoPlayer), findsNothing);
+      expect(find.text('Unable to load media.'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      if (video) {
+        expect(find.byKey(const Key('viewer-video-loading')), findsOneWidget);
+      }
+      h.refresh.gate!.complete(SankakuMediaResolution(
+        profileId: 7,
+        postId: 'expired',
+        status: SankakuMediaResolutionStatus.refreshed,
+        sampleUrl: 'https://cdn.example.test/fresh.jpg',
+        originalUrl: 'https://cdn.example.test/fresh.${video ? 'mp4' : 'png'}',
+      ));
+      await frames(tester);
+      expect(h.refresh.calls, hasLength(1));
+      if (video) {
+        expect(h.videos.videos.single.url.toString(),
+            'https://cdn.example.test/fresh.mp4');
+      } else {
+        expect(h.images.keys, ['https://cdn.example.test/fresh.jpg']);
+      }
+      expect(h.images.keys.any((url) => url.contains('e=1')), isFalse);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('related previews show concise IDs and replace duplicate links',
+      (tester) async {
+    useNoIoMediaCache();
+    final opened = <String>[];
+    final args = launch(related: opened.add, search: (_) {});
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: ViewerInfoSheet(
+          post: first,
+          args: args,
+          labels: Harness().labels,
+          run: (action) async => await action(),
+          onOpenExternal: (_) async {},
+          loadRelatedPosts: (_) async => const [
+            BooruPost(
+                postId: '100',
+                thumbnailUrl: 'https://cdn.example.test/parent.jpg'),
+            BooruPost(
+                postId: '104',
+                thumbnailUrl: 'https://cdn.example.test/child.jpg'),
+          ],
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('viewer-parent')), findsNothing);
+    expect(find.byKey(const Key('viewer-children')), findsNothing);
+    for (final id in ['100', '104']) {
+      final caption = tester.widget<Text>(find.text('#$id'));
+      expect(caption.maxLines, 1);
+      expect(caption.overflow, TextOverflow.ellipsis);
+      final card = find.byKey(Key('viewer-related-$id'));
+      final scrim = tester.widget<DecoratedBox>(
+          find.descendant(of: card, matching: find.byType(DecoratedBox)));
+      expect(
+          (scrim.decoration as BoxDecoration).gradient, isA<LinearGradient>());
+      await tester.tap(card);
+      await tester.pump();
+    }
+    expect(opened, ['100', '104']);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  for (final fails in [false, true]) {
+    testWidgets(
+        'related links remain available when previews are ${fails ? 'failed' : 'empty'}',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ViewerInfoSheet(
+            post: first,
+            args: launch(related: (_) {}, search: (_) {}),
+            labels: Harness().labels,
+            run: (action) async => await action(),
+            onOpenExternal: (_) async {},
+            loadRelatedPosts: (_) async {
+              if (fails) throw StateError('Synthetic lookup failure');
+              return [];
+            },
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('viewer-parent')), findsOneWidget);
+      expect(find.byKey(const Key('viewer-children')), findsOneWidget);
+    });
+  }
+
+  testWidgets('viewer action dock floats within safe area with a glass capsule',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch());
+    final dock = find.byKey(const Key('viewer-bottom-overlay'));
+    final rect = tester.getRect(dock);
+    final screen = tester.getSize(find.byType(FullscreenViewerScreen));
+    expect(rect.width, lessThan(screen.width));
+    expect(rect.bottom, lessThan(screen.height));
+    final material = tester.widget<Material>(dock);
+    expect(material.color!.alpha, lessThan(255));
+    final shape = material.shape! as RoundedRectangleBorder;
+    expect(shape.borderRadius, BorderRadius.circular(28));
+    expect(shape.side.width, 1);
+    expect(find.ancestor(of: dock, matching: find.byType(BackdropFilter)),
+        findsOneWidget);
+    for (final key in [
+      'viewer-bookmark',
+      'viewer-download',
+      'viewer-open-source',
+      'viewer-share',
+      'viewer-info'
+    ]) {
+      final button = tester.widget<IconButton>(find.byKey(Key(key)));
+      expect(button.tooltip, isNotEmpty);
+    }
+  });
+
+  testWidgets('info links open exact URLs and source long press copies URL',
+      (tester) async {
+    final h = Harness();
+    const post = BooruPost(
+        postId: '42',
+        sourceUrl:
+            'https://booru.example.test/index.php?page=post&s=view&id=42',
+        realSourceUrl: 'https://artist.example.test/artworks/123?view=full');
+    await h.boot(tester, launch(posts: [post]));
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(find.text('booru.example.test'), findsOneWidget);
+    expect(find.text('artist.example.test'), findsOneWidget);
+    expect(find.text(post.sourceUrl!), findsNothing);
+    expect(find.text(post.realSourceUrl!), findsNothing);
+    await tester.tap(find.byKey(const Key('viewer-post-link')));
+    await tester.tap(find.byKey(const Key('viewer-source-link')));
+    await frames(tester);
+    expect(h.actions.opened, [post.sourceUrl, post.realSourceUrl]);
+    await tester.longPress(find.byKey(const Key('viewer-source-link')));
+    await frames(tester);
+    expect(copied, [post.realSourceUrl]);
+    expect(h.actions.opened, hasLength(2));
+    await tester.tap(find.text('Copy link'));
+    await frames(tester);
+    expect(copied.last, post.sourceUrl);
+  });
+
+  testWidgets('info links omit invalid or duplicate sources and upgrade HTTP',
+      (tester) async {
+    for (final source in [
+      'javascript:alert(1)',
+      'file:///synthetic',
+      '/relative',
+      'https://user@artist.example.test/work',
+      'http://booru.example.test/posts/42',
+    ]) {
+      final h = Harness();
+      await h.boot(
+          tester,
+          launch(posts: [
+            BooruPost(
+              postId: '42',
+              sourceUrl: 'http://booru.example.test/posts/42',
+              realSourceUrl: source,
+            )
+          ]));
+      await tester.tap(find.byKey(const Key('viewer-info')));
+      await frames(tester);
+      expect(find.byKey(const Key('viewer-source-link')), findsNothing);
+      await tester.tap(find.byKey(const Key('viewer-post-link')));
+      await frames(tester);
+      expect(h.actions.opened, ['https://booru.example.test/posts/42']);
+      Navigator.of(tester.element(find.byKey(const Key('viewer-post-link'))))
+          .pop();
+      await frames(tester);
+      await tester.tap(find.byKey(const Key('viewer-close')));
+      await frames(tester);
+    }
+  });
+
+  for (final apiType in [BooruApiType.gelbooru, BooruApiType.gelbooruV2]) {
+    testWidgets(
+        '$apiType lazily resolves and regroups all tags without blocking',
+        (tester) async {
+      final adapter = _CategoryAdapter();
+      final h = Harness(adapter: adapter);
+      const post = BooruPost(postId: '42', tags: [
+        'artist',
+        'character',
+        'copyright',
+        'general',
+        'meta',
+        'unresolved'
+      ], tagCategories: {
+        'general': TagCategory.general
+      });
+      await h.boot(tester, launch(posts: [post], apiType: apiType));
+      expect(adapter.calls, isEmpty);
+      await tester.tap(find.byKey(const Key('viewer-info')));
+      await frames(tester);
+      expect(find.text('Post info & tags'), findsOneWidget);
+      expect(adapter.calls.single,
+          ['artist', 'character', 'copyright', 'meta', 'unresolved']);
+      expect(find.text('Uncategorized'), findsOneWidget);
+      adapter.gate.complete({
+        'artist': TagCategory.artist,
+        'character': TagCategory.character,
+        'copyright': TagCategory.copyright,
+        'meta': TagCategory.meta,
+      });
+      await frames(tester);
+      for (final tag in post.tags) {
+        expect(find.byKey(Key('viewer-tag-$tag')), findsOneWidget);
+      }
+      for (final label in [
+        'Artist',
+        'Character',
+        'Copyright',
+        'General',
+        'Meta'
+      ]) {
+        expect(find.text(label), findsOneWidget);
+      }
+      final artistChip = tester.widget<ActionChip>(find.descendant(
+          of: find.byKey(const Key('viewer-tag-artist')),
+          matching: find.byType(ActionChip)));
+      final colors =
+          Theme.of(tester.element(find.byType(ViewerInfoSheet))).colorScheme;
+      expect(artistChip.backgroundColor, colors.primary.withOpacity(.14));
+      expect(adapter.calls, hasLength(1));
+    });
+  }
+
+  testWidgets(
+      'optional loader handles failure and cancellation without losing tags',
+      (tester) async {
+    final gate = Completer<Map<String, TagCategory>>();
+    CancelToken? cancel;
+    final h = Harness();
+    await h.boot(
+        tester,
+        launch(
+            posts: [
+              const BooruPost(
+                postId: '42',
+                tags: ['raw_tag'],
+              )
+            ],
+            loadTagCategories: (names, {cancelToken}) {
+              cancel = cancelToken;
+              return gate.future;
+            }));
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(find.byKey(const Key('viewer-tag-raw_tag')), findsOneWidget);
+    Navigator.of(tester.element(find.byKey(const Key('viewer-tag-raw_tag'))))
+        .pop();
+    await frames(tester);
+    expect(cancel!.isCancelled, isTrue);
+    gate.completeError(StateError('synthetic unavailable'));
+    await frames(tester);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(find.byKey(const Key('viewer-tag-raw_tag')), findsOneWidget);
+    expect(find.text('Uncategorized'), findsOneWidget);
+    expect(find.textContaining('synthetic unavailable'), findsNothing);
+  });
+
+  testWidgets('info sheet renders every unique tag and wraps long raw names',
+      (tester) async {
+    final tags = List.generate(160, (i) => 'synthetic_tag_$i');
+    final longTag = List.filled(30, 'long_raw_tag').join('_');
+    final h = Harness();
+    var calls = 0;
+    await h.boot(
+        tester,
+        launch(
+            posts: [
+              BooruPost(
+                postId: '42',
+                tags: [...tags, longTag, tags.first],
+                tagCategories: {
+                  for (final tag in [...tags, longTag]) tag: TagCategory.general
+                },
+              )
+            ],
+            loadTagCategories: (names, {cancelToken}) async {
+              calls++;
+              return {};
+            }));
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    await tester.ensureVisible(find.byKey(Key('viewer-tag-$longTag')));
+    await frames(tester);
+    for (final tag in [...tags, longTag]) {
+      expect(find.byKey(Key('viewer-tag-$tag')), findsOneWidget);
+    }
+    final text = tester.widget<Text>(find.text(longTag));
+    expect(text.maxLines, isNull);
+    expect(calls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'viewer images and video receive public headers for the configured site',
+      (tester) async {
+    final h = Harness();
+    await h.boot(
+        tester,
+        launch(
+            posts: [first, movie],
+            apiType: BooruApiType.gelbooruV2,
+            baseUrl: 'https://booru.example.test/private?api_key=SYNTHETIC'));
+    final image = h.images[first.sampleUrl]!;
+    expect(image.httpHeaders!['Referer'], 'https://booru.example.test/');
+    expect(image.httpHeaders!['User-Agent'], isNotEmpty);
+    expect(image.httpHeaders!.keys.map((k) => k.toLowerCase()),
+        isNot(contains(anyOf('authorization', 'cookie'))));
+    await swipe(tester);
+    expect(h.videos.headers.single, image.httpHeaders);
+    expect(h.videos.headers.single.toString(), isNot(contains('SYNTHETIC')));
+  });
+
+  test('external URL adapter rejects unsupported schemes before platform calls',
+      () async {
+    const actions = PlatformViewerExternalActions();
+    for (final url in [
+      'file:///synthetic',
+      'javascript:void(0)',
+      'https://synthetic-user@booru.example.test/post',
+      '/posts/101'
+    ]) {
+      await expectLater(actions.openExternalUrl(url), throwsFormatException);
+    }
+  });
+
+  testWidgets(
+      'rapid swipes skip a queued video while previous native disposal is pending',
+      (tester) async {
+    final h = Harness();
+    await h.boot(
+        tester, launch(posts: [movie, movie.copyWith(postId: '104'), first]));
+    final initial = h.videos.videos.single;
+    final gate = Completer<void>();
+    initial.disposeGate = gate;
+    await swipe(tester);
+    expect(find.text('2 / 3'), findsOneWidget);
+    expect(h.videos.videos.length, 1);
+    await swipe(tester);
+    expect(find.text('3 / 3'), findsOneWidget);
+    gate.complete();
+    await frames(tester);
+    expect(initial.disposed, isTrue);
+    expect(h.videos.live, 0);
+    expect(h.videos.videos.length, 1);
+    expect(h.videos.peak, 1);
+    await swipe(tester, back: true);
+    expect(h.videos.videos.length, 2);
+    expect(h.videos.peak, 1);
+  });
+
+  testWidgets('late error from a replaced video cannot fail the new player',
+      (tester) async {
+    final factory = VideoFactory();
+    final lifecycle = ViewerVideoControllerLifecycle(factory.create);
+    Widget app(String url) => MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: ViewerVideoPlayer(
+            apiType: BooruApiType.moebooru,
+            labels: const ViewerLabels(
+                sample: "Sample",
+                loadOriginal: "Load original",
+                downloadOriginal: "Download original",
+                openSource: "Open source page",
+                share: "Share",
+                copyLink: "Copy link",
+                fullscreen: "Toggle fullscreen",
+                play: "Play",
+                pause: "Pause",
+                mute: "Mute",
+                unmute: "Unmute",
+                seek: "Video position",
+                parentPost: "Parent post",
+                childPosts: "Child posts",
+                mediaError: "Unable to load media.",
+                actionError: "Unable to complete this action.",
+                fileSize: "File size"),
+            url: url,
+            lifecycle: lifecycle,
+            settings: const ViewerSettings()));
+    await tester.pumpWidget(app(movie.sampleUrl!));
+    await frames(tester);
+    factory.videos.single.value =
+        const VideoPlayerValue.erroneous('private native error');
+    await tester.pumpWidget(app(movie.originalUrl!));
+    await frames(tester);
+    expect(find.text('Unable to load media.'), findsNothing);
+    expect(factory.videos.length, 2);
+    expect(factory.videos.first.disposed, isTrue);
+    expect(find.byKey(const Key('fake-video-surface')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await lifecycle.close();
+    expect(factory.live, 0);
+  });
+
+  testWidgets(
+      'Sankaku video decoder errors trigger refresh and release the failed decoder',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch(posts: [movie], apiType: BooruApiType.sankaku));
+    final video = h.videos.videos.single;
+    video.value = const VideoPlayerValue.erroneous('private native error');
+    await frames(tester);
+    expect(h.refresh.calls, [(7, '103', MediaVariant.sample, null)]);
+    expect(video.disposed, isTrue);
+    expect(
+        h.images.containsKey('https://cdn.example.test/fresh-103.jpg'), isTrue);
+    expect(find.textContaining('private'), findsNothing);
+  });
+
+  test('settings defaults and immutable launch snapshot validate index', () {
+    const settings = ViewerSettings();
+    expect(settings.defaultQuality, ViewerQuality.sample);
+    expect(settings.swipeDirection, ViewerSwipeDirection.horizontal);
+    expect(
+        settings.autoplayVideo &&
+            settings.muteVideoByDefault &&
+            settings.showOverlayInitially,
+        isTrue);
+    final posts = [first];
+    final args = launch(posts: posts);
+    posts.clear();
+    expect(args.posts, [first]);
+    expect(() => args.posts.add(second), throwsUnsupportedError);
+    expect(() => launch(posts: []), throwsArgumentError);
+    expect(() => launch(initialIndex: -1), throwsArgumentError);
+    expect(() => launch(initialIndex: 2), throwsArgumentError);
+  });
+
+  test('settings controller updates each option independently', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final controller = container.read(viewerSettingsProvider.notifier);
+    controller.setQuality(ViewerQuality.original);
+    controller.setSwipeDirection(ViewerSwipeDirection.vertical);
+    controller.setAutoplayVideo(false);
+    controller.setMuteVideoByDefault(false);
+    controller.setShowOverlayInitially(false);
+    final settings = container.read(viewerSettingsProvider);
+    expect(settings.defaultQuality, ViewerQuality.original);
+    expect(settings.swipeDirection, ViewerSwipeDirection.vertical);
+    expect(settings.autoplayVideo, isFalse);
+    expect(settings.muteVideoByDefault, isFalse);
+    expect(settings.showOverlayInitially, isFalse);
+  });
+
+  test('media source chooses correct fallback variant and detects video/GIF',
+      () {
+    expect(ViewerMediaSource.forPost(first, ViewerQuality.sample).variant,
+        MediaVariant.sample);
+    expect(ViewerMediaSource.forPost(first, ViewerQuality.original).url,
+        first.originalUrl);
+    expect(
+        ViewerMediaSource.forPost(
+                const BooruPost(
+                    postId: '1',
+                    originalUrl: 'https://cdn.example.test/a.webm'),
+                ViewerQuality.sample)
+            .isVideo,
+        isTrue);
+    expect(ViewerMediaSource.forPost(second, ViewerQuality.sample).isVideo,
+        isFalse);
+    expect(
+        ViewerMediaSource.forPost(movie.copyWith(sampleUrl: first.sampleUrl),
+                ViewerQuality.sample)
+            .isVideo,
+        isTrue);
+    expect(
+        ViewerMediaSource.forPost(
+                const BooruPost(
+                    postId: '1',
+                    thumbnailUrl: 'https://cdn.example.test/a.jpg'),
+                ViewerQuality.original)
+            .variant,
+        MediaVariant.thumbnail);
+    expect(
+        ViewerMediaSource.forPost(
+                const BooruPost(postId: '1'), ViewerQuality.sample)
+            .url,
+        isNull);
+  });
+
+  test('decoder lifecycle awaits native disposal before creating replacement',
+      () async {
+    final factory = VideoFactory();
+    final lifecycle = ViewerVideoControllerLifecycle(factory.create);
+    final one = (await lifecycle.acquire(
+        Uri.parse(movie.sampleUrl!), () => true))! as FakeVideo;
+    final gate = Completer<void>();
+    one.disposeGate = gate;
+    final next = lifecycle.acquire(Uri.parse(movie.originalUrl!), () => true);
+    await Future<void>.delayed(Duration.zero);
+    expect(factory.videos.length, 1);
+    expect(factory.live, 1);
+    gate.complete();
+    final two = await next;
+    expect(one.disposed, isTrue);
+    expect(two, isNotNull);
+    expect(factory.peak, 1);
+    await lifecycle.release(one);
+    expect(factory.live, 1);
+    await lifecycle.close();
+    expect(factory.live, 0);
+  });
+
+  test('decoder lifecycle skips stale requests and requests after close',
+      () async {
+    final factory = VideoFactory();
+    final lifecycle = ViewerVideoControllerLifecycle(factory.create);
+    expect(await lifecycle.acquire(Uri.parse(movie.sampleUrl!), () => false),
+        isNull);
+    await lifecycle.close();
+    expect(await lifecycle.acquire(Uri.parse(movie.sampleUrl!), () => true),
+        isNull);
+    expect(factory.videos, isEmpty);
+  });
+
+  testWidgets('horizontal swipe navigates forward/back from initial index',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch(initialIndex: 1));
+    expect(find.text('2 / 2'), findsOneWidget);
+    await swipe(tester, back: true);
+    expect(find.text('1 / 2'), findsOneWidget);
+    await swipe(tester);
+    expect(find.text('2 / 2'), findsOneWidget);
+  });
+
+  testWidgets('vertical direction navigates and ignores horizontal drag',
+      (tester) async {
+    final h = Harness(
+        settings: const ViewerSettings(
+            swipeDirection: ViewerSwipeDirection.vertical));
+    await h.boot(tester, launch());
+    await swipe(tester);
+    expect(find.text('1 / 2'), findsOneWidget);
+    await swipe(tester, vertical: true);
+    expect(find.text('2 / 2'), findsOneWidget);
+  });
+
+  testWidgets('double tap zoom locks pages, enables pan, and resets to 1x',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch());
+    await doubleTap(tester);
+    var zoom = tester
+        .widget<InteractiveViewer>(find.byKey(const Key('viewer-zoom-101')));
+    expect(zoom.transformationController!.value.getMaxScaleOnAxis(), 2.5);
+    expect(zoom.panEnabled, isTrue);
+    expect(tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<NeverScrollableScrollPhysics>());
+    await swipe(tester);
+    expect(find.text('1 / 2'), findsOneWidget);
+    await doubleTap(tester);
+    zoom = tester
+        .widget<InteractiveViewer>(find.byKey(const Key('viewer-zoom-101')));
+    expect(zoom.transformationController!.value.getMaxScaleOnAxis(), 1);
+    expect(zoom.panEnabled, isFalse);
+    await swipe(tester);
+    expect(find.text('2 / 2'), findsOneWidget);
+  });
+
+  testWidgets('pinch scale changes the page scroll lock at 1.05 threshold',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch());
+    final center = tester.getCenter(find.byType(PageView));
+    final left =
+        await tester.startGesture(center - const Offset(50, 0), pointer: 1);
+    final right =
+        await tester.startGesture(center + const Offset(50, 0), pointer: 2);
+    await tester.pump();
+    await left.moveTo(center - const Offset(120, 0));
+    await right.moveTo(center + const Offset(120, 0));
+    await tester.pump();
+    await left.up();
+    await right.up();
+    await frames(tester);
+    final zoom = tester
+        .widget<InteractiveViewer>(find.byKey(const Key('viewer-zoom-101')));
+    expect(zoom.transformationController!.value.getMaxScaleOnAxis(),
+        greaterThan(1.05));
+    expect(tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<NeverScrollableScrollPhysics>());
+    zoom.transformationController!.value = Matrix4.identity()..scale(1.04);
+    await tester.pump();
+    expect(tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<PageScrollPhysics>());
+  });
+
+  testWidgets('single tap toggles both overlays without changing zoom',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch());
+    await tester.tapAt(tester.getCenter(find.byType(PageView)));
+    await frames(tester);
+    expect(find.byKey(const Key('viewer-top-overlay')), findsNothing);
+    expect(find.byKey(const Key('viewer-bottom-overlay')), findsNothing);
+    await tester.tapAt(tester.getCenter(find.byType(PageView)));
+    await frames(tester);
+    expect(find.byKey(const Key('viewer-top-overlay')), findsOneWidget);
+    expect(
+        tester
+            .widget<InteractiveViewer>(find.byKey(const Key('viewer-zoom-101')))
+            .transformationController!
+            .value
+            .getMaxScaleOnAxis(),
+        1);
+  });
+
+  testWidgets('overlay initially hidden obeys settings', (tester) async {
+    final h =
+        Harness(settings: const ViewerSettings(showOverlayInitially: false));
+    await h.boot(tester, launch());
+    expect(find.byKey(const Key('viewer-top-overlay')), findsNothing);
+    await tester.tapAt(tester.getCenter(find.byType(PageView)));
+    await frames(tester);
+    expect(find.byKey(const Key('viewer-top-overlay')), findsOneWidget);
+  });
+
+  testWidgets('quality loads original only on demand; GIF uses cached image',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch());
+    expect(h.images.containsKey(first.sampleUrl), isTrue);
+    expect(h.images.containsKey(first.originalUrl), isFalse);
+    expect(h.images[first.sampleUrl]!.memCacheWidth, isNotNull);
+    await tester.tap(find.byKey(const Key('viewer-quality')));
+    await frames(tester);
+    expect(h.images.containsKey(first.originalUrl), isTrue);
+    expect(h.images[first.originalUrl]!.memCacheWidth, isNull);
+    expect(find.text('Sample'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('viewer-quality')));
+    await swipe(tester);
+    expect(h.images.containsKey(second.sampleUrl), isTrue);
+    expect(h.videos.videos, isEmpty);
+  });
+
+  testWidgets('default original quality is respected on launch',
+      (tester) async {
+    final h = Harness(
+        settings: const ViewerSettings(defaultQuality: ViewerQuality.original));
+    await h.boot(tester, launch(posts: [first]));
+    expect(h.images.containsKey(first.originalUrl), isTrue);
+    expect(h.images.containsKey(first.sampleUrl), isFalse);
+  });
+
+  testWidgets(
+      'only active video creates a controller, autoplay muted; disposed on swipe/exit',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch(posts: [first, movie, second]));
+    expect(h.videos.videos, isEmpty);
+    await swipe(tester);
+    expect(h.videos.videos.length, 1);
+    final video = h.videos.videos.single;
+    expect(video.value.isPlaying, isTrue);
+    expect(video.value.volume, 0);
+    expect(video.value.isLooping, isTrue);
+    await swipe(tester);
+    expect(video.disposed, isTrue);
+    expect(h.videos.live, 0);
+    await swipe(tester, back: true);
+    expect(h.videos.videos.length, 2);
+    await tester.tap(find.byKey(const Key('viewer-close')));
+    await frames(tester);
+    expect(h.videos.videos.last.disposed, isTrue);
+    expect(h.videos.live, 0);
+    expect(h.videos.peak, 1);
+  });
+
+  testWidgets(
+      'video play/pause, mute and seek controls use injected controller',
+      (tester) async {
+    final h = Harness(
+        settings: const ViewerSettings(
+            autoplayVideo: false, muteVideoByDefault: false));
+    await h.boot(tester, launch(posts: [movie]));
+    final video = h.videos.videos.single;
+    expect(video.value.isPlaying, isFalse);
+    expect(video.value.volume, 1);
+    await tester.tap(find.byKey(const Key('viewer-video-play')));
+    await frames(tester);
+    expect(video.value.isPlaying, isTrue);
+    await tester.tap(find.byKey(const Key('viewer-video-play')));
+    await tester.tap(find.byKey(const Key('viewer-video-mute')));
+    await frames(tester);
+    expect(video.value.isPlaying, isFalse);
+    expect(video.value.volume, 0);
+    await tester.tap(find.byKey(const Key('viewer-video-mute')));
+    await tester.tap(find.byKey(const Key('viewer-video-seek')));
+    await frames(tester);
+    expect(video.value.volume, 1);
+    expect(video.value.position.inSeconds, greaterThan(0));
+  });
+
+  testWidgets('video controls stay aligned above the dock with a bottom inset',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 28);
+    tester.view.padding = const FakeViewPadding(bottom: 28);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+
+    final h = Harness();
+    await h.boot(tester, launch(posts: [movie]));
+    final video = h.videos.videos.single;
+    video.value = video.value.copyWith(
+      position: const Duration(seconds: 12),
+      duration: const Duration(seconds: 65),
+    );
+    await tester.pump();
+
+    final position = find.byKey(const Key('viewer-video-position'));
+    final seek = find.byKey(const Key('viewer-video-seek'));
+    final duration = find.byKey(const Key('viewer-video-duration'));
+    final bar = find.ancestor(of: seek, matching: find.byType(Material)).first;
+    final dock = find.byKey(const Key('viewer-bottom-overlay'));
+    expect(find.text('0:12'), findsOneWidget);
+    expect(find.text('1:05'), findsOneWidget);
+    expect(
+        tester.getCenter(position).dy, closeTo(tester.getCenter(seek).dy, 2));
+    expect(
+        tester.getCenter(duration).dy, closeTo(tester.getCenter(seek).dy, 2));
+    expect(tester.getRect(bar).bottom, lessThan(tester.getRect(dock).top));
+    expect(tester.getRect(bar).bottom, closeTo(780 - 28 - 84, 0.1));
+    expect(tester.getRect(position).right,
+        lessThanOrEqualTo(tester.getRect(seek).left));
+    expect(tester.getRect(seek).right,
+        lessThanOrEqualTo(tester.getRect(duration).left));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('switching MP4 to WebM awaits disposal and allocates once',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch(posts: [movie]));
+    final old = h.videos.videos.single;
+    old.disposeGate = Completer<void>();
+    await tester.tap(find.byKey(const Key('viewer-quality')));
+    await frames(tester);
+    expect(h.videos.videos.length, 1);
+    old.disposeGate!.complete();
+    await frames(tester);
+    expect(h.videos.videos.length, 2);
+    expect(h.videos.videos.last.url.toString(), movie.originalUrl);
+    expect(h.videos.peak, 1);
+  });
+
+  testWidgets(
+      'closing during video initialization releases decoder and stops setup',
+      (tester) async {
+    final h = Harness();
+    final gate = Completer<void>();
+    h.videos.initializeGate = gate;
+    await h.boot(tester, launch(posts: [movie]));
+    final video = h.videos.videos.single;
+    await tester.tap(find.byKey(const Key('viewer-close')));
+    await frames(tester);
+    expect(video.disposed, isTrue);
+    gate.complete();
+    await frames(tester);
+    expect(video.callsAfterDispose, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('video pauses when application enters background',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch(posts: [movie]));
+    expect(h.videos.videos.single.value.isPlaying, isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await frames(tester);
+    expect(h.videos.videos.single.value.isPlaying, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
+  for (final action in ['open', 'share', 'copy']) {
+    for (final fails in [false, true]) {
+      testWidgets(
+          'Sankaku legacy page $action ${fails ? 'falls back offline' : 'uses canonical hash'}',
+          (tester) async {
+        const legacy = 'https://chan.sankakucomplex.com/post/show/123456';
+        const canonical = 'https://chan.sankakucomplex.com/posts/TestHash0a1';
+        const post = BooruPost(
+            postId: '123456',
+            sourceUrl: legacy,
+            sampleUrl: 'https://cdn.example.test/synthetic.jpg');
+        final adapter = _PostPageAdapter((id) async {
+          if (fails) throw StateError('synthetic offline failure');
+          return const BooruPost(postId: 'TestHash0a1', sourceUrl: canonical);
+        });
+        final h = Harness(adapter: adapter);
+        await h.boot(
+            tester, launch(posts: [post], apiType: BooruApiType.sankaku));
+        String? copied;
+        tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        });
+        final expected = fails ? legacy : canonical;
+        if (action == 'copy') {
+          await tester.tap(find.byKey(const Key('viewer-info')));
+          await frames(tester);
+          expect(
+              tester
+                  .widget<ViewerInfoSheet>(find.byType(ViewerInfoSheet))
+                  .post
+                  .sourceUrl,
+              expected);
+          await tester.ensureVisible(find.text('Copy link'));
+          await tester.tap(find.text('Copy link'));
+          await frames(tester);
+          expect(copied, expected);
+          await tester.tap(find.byKey(const Key('viewer-post-link')));
+          await frames(tester);
+          expect(h.actions.opened, [expected]);
+        } else {
+          await tester.tap(find.byKey(
+              Key(action == 'open' ? 'viewer-open-source' : 'viewer-share')));
+          await frames(tester);
+          if (action == 'open') {
+            expect(h.actions.opened, [expected]);
+          } else {
+            expect(h.actions.shared, [(post.postId, expected)]);
+          }
+        }
+        expect(adapter.requestedIds, ['123456']);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('Sankaku missing page URL is resolved before opening',
+      (tester) async {
+    const canonical = 'https://sankaku.app/posts/TestHash0a1';
+    final adapter = _PostPageAdapter((_) async =>
+        const BooruPost(postId: 'TestHash0a1', sourceUrl: canonical));
+    final h = Harness(adapter: adapter);
+    await h.boot(
+        tester, launch(posts: [second], apiType: BooruApiType.sankaku));
+    await tester.tap(find.byKey(const Key('viewer-open-source')));
+    await frames(tester);
+    expect(h.actions.opened, [canonical]);
+  });
+
+  testWidgets('Sankaku info lookup times out and retains legacy copy link',
+      (tester) async {
+    const legacy = 'https://sankaku.app/posts/123456';
+    final gate = Completer<BooruPost?>();
+    final adapter = _PostPageAdapter((_) => gate.future);
+    final h = Harness(adapter: adapter);
+    await h.boot(
+        tester,
+        launch(posts: const [
+          BooruPost(postId: '123456', sourceUrl: legacy),
+        ], apiType: BooruApiType.sankaku));
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    await frames(tester);
+    expect(adapter.lastCancel!.isCancelled, isTrue);
+    expect(
+        tester
+            .widget<ViewerInfoSheet>(find.byType(ViewerInfoSheet))
+            .post
+            .sourceUrl,
+        legacy);
+    gate.complete(const BooruPost(
+        postId: 'TestHash0a1',
+        sourceUrl: 'https://sankaku.app/posts/TestHash0a1'));
+    await frames(tester);
+    expect(
+        tester
+            .widget<ViewerInfoSheet>(find.byType(ViewerInfoSheet))
+            .post
+            .sourceUrl,
+        legacy);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Sankaku page lookup updates the requested post after a swipe',
+      (tester) async {
+    const legacy = 'https://sankaku.app/posts/123456';
+    const canonical = 'https://sankaku.app/posts/TestHash0a1';
+    const other = BooruPost(
+        postId: '654321', sourceUrl: 'https://sankaku.app/posts/TestHash0a2');
+    final gate = Completer<BooruPost?>();
+    final adapter = _PostPageAdapter((_) => gate.future);
+    final h = Harness(adapter: adapter);
+    await h.boot(
+        tester,
+        launch(posts: const [
+          BooruPost(postId: '123456', sourceUrl: legacy),
+          other,
+        ], apiType: BooruApiType.sankaku));
+    await tester.tap(find.byKey(const Key('viewer-open-source')));
+    await tester.pump();
+    await swipe(tester);
+    gate.complete(const BooruPost(postId: 'TestHash0a1', sourceUrl: canonical));
+    await frames(tester);
+    await tester.tap(find.byKey(const Key('viewer-share')));
+    await frames(tester);
+    expect(h.actions.shared, [(other.postId, other.sourceUrl)]);
+    await swipe(tester, back: true);
+    await tester.tap(find.byKey(const Key('viewer-share')));
+    await frames(tester);
+    expect(h.actions.shared.last, ('123456', canonical));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'bookmark reflects completion; download always receives original; share/open URL',
+      (tester) async {
+    final h = Harness();
+    final bookmarks = <BooruPost>[];
+    final downloads = <BooruPost>[];
+    await h.boot(
+        tester, launch(bookmark: bookmarks.add, download: downloads.add));
+    await tester.tap(find.byKey(const Key('viewer-bookmark')));
+    await frames(tester);
+    expect(bookmarks, [first]);
+    expect(
+        tester
+            .widget<IconButton>(find.byKey(const Key('viewer-bookmark')))
+            .icon,
+        isA<Icon>()
+            .having((icon) => icon.icon, 'bookmark', Icons.bookmark_rounded));
+    await tester.tap(find.byKey(const Key('viewer-download')));
+    await tester.tap(find.byKey(const Key('viewer-open-source')));
+    await tester.tap(find.byKey(const Key('viewer-share')));
+    await frames(tester);
+    expect(downloads.single.originalUrl, first.originalUrl);
+    expect(h.actions.opened, [first.sourceUrl]);
+    expect(h.actions.shared, [(first.postId, first.sourceUrl)]);
+    await tester.tap(find.byKey(const Key('viewer-bookmark')));
+    await frames(tester);
+    expect(bookmarks.length, 2);
+    expect(
+        tester
+            .widget<IconButton>(find.byKey(const Key('viewer-bookmark')))
+            .icon,
+        isA<Icon>().having(
+            (icon) => icon.icon, 'bookmark', Icons.bookmark_border_rounded));
+  });
+
+  testWidgets(
+      'bookmark state initializes from callback and pending action cannot duplicate',
+      (tester) async {
+    final gate = Completer<void>();
+    var calls = 0;
+    final h = Harness();
+    await h.boot(
+        tester,
+        launch(
+            isBookmarked: (_) => true,
+            bookmark: (_) {
+              ++calls;
+              return gate.future;
+            }));
+    expect(find.byIcon(Icons.bookmark_rounded), findsOneWidget);
+    await tester.tap(find.byKey(const Key('viewer-bookmark')));
+    await tester.pump();
+    expect(
+        tester
+            .widget<IconButton>(find.byKey(const Key('viewer-bookmark')))
+            .onPressed,
+        isNull);
+    expect(calls, 1);
+    gate.complete();
+    await frames(tester);
+    expect(find.byIcon(Icons.bookmark_border_rounded), findsOneWidget);
+  });
+
+  testWidgets('missing callbacks and source disable unavailable actions',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch(posts: [second]));
+    for (final action in [
+      'viewer-bookmark',
+      'viewer-download',
+      'viewer-open-source'
+    ]) {
+      expect(
+          tester.widget<IconButton>(find.byKey(Key(action))).onPressed, isNull);
+    }
+  });
+
+  testWidgets(
+      'failed actions display safe injected label, preserve bookmark state',
+      (tester) async {
+    final h = Harness(
+        labels: const ViewerLabels(
+            sample: "Sample",
+            loadOriginal: "Load original",
+            downloadOriginal: "Download original",
+            openSource: "Open source page",
+            share: "Share",
+            copyLink: "Copy link",
+            fullscreen: "Toggle fullscreen",
+            play: "Play",
+            pause: "Pause",
+            mute: "Mute",
+            unmute: "Unmute",
+            seek: "Video position",
+            parentPost: "Parent post",
+            childPosts: "Child posts",
+            mediaError: "Unable to load media.",
+            actionError: "Localized action failure",
+            fileSize: "File size"));
+    h.actions.fail = true;
+    await h.boot(
+        tester, launch(bookmark: (_) => throw StateError('private details')));
+    await tester.tap(find.byKey(const Key('viewer-bookmark')));
+    await frames(tester);
+    expect(find.text('Localized action failure'), findsOneWidget);
+    final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
+    expect(snackBar.behavior, SnackBarBehavior.floating);
+    expect(snackBar.duration, const Duration(milliseconds: 2200));
+    expect(snackBar.margin, const EdgeInsets.fromLTRB(24, 0, 24, 88));
+    expect(
+        tester.getBottomLeft(find.text('Localized action failure')).dy,
+        lessThanOrEqualTo(
+            tester.getTopLeft(find.byKey(const Key('viewer-bookmark'))).dy));
+    expect(find.byIcon(Icons.bookmark_border_rounded), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await frames(tester);
+    await tester.tap(find.byKey(const Key('viewer-open-source')));
+    await frames(tester);
+    expect(find.text('Localized action failure'), findsOneWidget);
+    expect(find.textContaining('private'), findsNothing);
+  });
+
+  testWidgets('info sheet groups raw tags, localizes categories, opens parent',
+      (tester) async {
+    final related = <String>[];
+    final h = Harness(
+        language: 'ru',
+        labels: const ViewerLabels(
+            parentPost: 'Родитель',
+            childPosts: 'Дочерние',
+            sample: "Sample",
+            loadOriginal: "Load original",
+            downloadOriginal: "Download original",
+            openSource: "Open source page",
+            share: "Share",
+            copyLink: "Copy link",
+            fullscreen: "Toggle fullscreen",
+            play: "Play",
+            pause: "Pause",
+            mute: "Mute",
+            unmute: "Unmute",
+            seek: "Video position",
+            mediaError: "Unable to load media.",
+            actionError: "Unable to complete this action.",
+            fileSize: "File size"));
+    await h.boot(tester, launch(related: related.add));
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(find.text('fox_ears'), findsOneWidget);
+    expect(find.text('synthetic_artist'), findsOneWidget);
+    expect(find.text('Персонаж'), findsOneWidget);
+    expect(find.text('Родитель 100'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('viewer-parent')));
+    await frames(tester);
+    expect(related, ['100']);
+  });
+
+  testWidgets('child links and raw tag searches delegate to caller',
+      (tester) async {
+    final searches = <String>[];
+    final h = Harness();
+    await h.boot(tester, launch(search: searches.add));
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    await tester.tap(find.byKey(const Key('viewer-children')));
+    await frames(tester);
+    expect(searches, ['parent:101']);
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    await tester.tap(find.text('synthetic_artist'));
+    await frames(tester);
+    expect(searches.last, 'synthetic_artist');
+  });
+
+  testWidgets('tag action sheet labels and actions preserve exact tag text',
+      (tester) async {
+    final searches = <String>[];
+    final excludes = <String>[];
+    final blacklists = <String>[];
+    final copied = <String>[];
+    final h = Harness();
+    await h.boot(
+        tester,
+        launch(
+            search: searches.add,
+            exclude: excludes.add,
+            blacklist: blacklists.add));
+    tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    Future<void> menu(String choice) async {
+      await tester
+          .longPress(find.byKey(const Key('viewer-tag-synthetic_artist')));
+      await frames(tester);
+      expect(
+          find.byWidgetPredicate((widget) =>
+              widget is Text &&
+              widget.data == 'synthetic_artist' &&
+              widget.maxLines == 2 &&
+              widget.overflow == TextOverflow.ellipsis),
+          findsOneWidget);
+      expect(find.text('Search tag'), findsOneWidget);
+      expect(find.text('Search rules'), findsNothing);
+      for (final action in ['search', 'copy', 'exclude', 'blacklist']) {
+        expect(find.byKey(Key('tag-action-$action')), findsOneWidget);
+      }
+      await tester.tap(find.byKey(Key('tag-action-$choice')));
+      await frames(tester);
+    }
+
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    await menu('copy');
+    expect(copied, ['synthetic_artist']);
+    await menu('blacklist');
+    expect(blacklists, ['synthetic_artist']);
+    await menu('exclude');
+    expect(excludes, ['synthetic_artist']);
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    await menu('search');
+    expect(searches, ['synthetic_artist']);
+  });
+
+  testWidgets(
+      'Sankaku image error refreshes once with stable cache key and profile identity',
+      (tester) async {
+    final h = Harness();
+    h.refresh.sourceUrl = 'https://sankaku.app/posts/TestHash0a1';
+    h.failures[first.sampleUrl!] = NetworkImageLoadException(
+        statusCode: 403, uri: Uri.parse(first.sampleUrl!));
+    await h.boot(tester, launch(posts: [first], apiType: BooruApiType.sankaku));
+    expect(h.refresh.calls, [(7, '101', MediaVariant.sample, 403)]);
+    final stable = SankakuMediaRefreshService.buildStableMediaCacheKey(
+        profileId: 7, postId: '101', variant: MediaVariant.sample);
+    expect(h.images[first.sampleUrl]!.cacheKey, stable);
+    final fresh = h.images['https://cdn.example.test/fresh-101.jpg'];
+    expect(fresh, isNotNull);
+    expect(fresh!.cacheKey, stable);
+    await tester.tap(find.byKey(const Key('viewer-quality')));
+    await frames(tester);
+    expect(
+        h.images['https://cdn.example.test/fresh-101.png']!.cacheKey,
+        SankakuMediaRefreshService.buildStableMediaCacheKey(
+            profileId: 7, postId: '101', variant: MediaVariant.original));
+    expect(h.refresh.calls.length, 1);
+    await tester.tap(find.byKey(const Key('viewer-open-source')));
+    await frames(tester);
+    expect(h.actions.opened, [h.refresh.sourceUrl]);
+  });
+
+  testWidgets(
+      'non-Sankaku load errors never invoke refresh service; retry is available',
+      (tester) async {
+    final h = Harness();
+    h.failures[first.sampleUrl!] = StateError('private CDN URL');
+    h.failures[first.originalUrl!] = StateError('private original URL');
+    await h.boot(tester, launch(posts: [first]));
+    expect(h.refresh.calls, isEmpty);
+    expect(find.text('Unable to load media.'), findsOneWidget);
+    h.failures.clear();
+    await tester.tap(find.byKey(const Key('viewer-media-retry')));
+    await frames(tester);
+    expect(find.text('Unable to load media.'), findsNothing);
+    expect(find.textContaining('private'), findsNothing);
+  });
+
+  testWidgets(
+      'Sankaku auth/rate-limit failures localize and never loop automatically',
+      (tester) async {
+    final h = Harness();
+    h.refresh.status = SankakuMediaResolutionStatus.authRequired;
+    h.failures[first.sampleUrl!] = StateError('synthetic failure');
+    h.failures[first.originalUrl!] = StateError('synthetic original failure');
+    await h.boot(tester, launch(posts: [first], apiType: BooruApiType.sankaku));
+    expect(find.textContaining('Authentication required'), findsOneWidget);
+    expect(h.refresh.calls.length, 1);
+    h.refresh.status = SankakuMediaResolutionStatus.rateLimited;
+    await tester.tap(find.byKey(const Key('viewer-media-retry')));
+    await frames(tester);
+    expect(find.textContaining('Server rate limit reached'), findsOneWidget);
+    expect(h.refresh.calls.length, 2);
+    await frames(tester);
+    expect(h.refresh.calls.length, 2);
+  });
+
+  testWidgets('closing cancels in-flight refresh and ignores its late result',
+      (tester) async {
+    final h = Harness();
+    h.refresh.gate = Completer<SankakuMediaResolution>();
+    h.failures[first.sampleUrl!] = StateError('synthetic failure');
+    await h.boot(tester, launch(posts: [first], apiType: BooruApiType.sankaku));
+    expect(h.refresh.calls.length, 1);
+    await tester.tap(find.byKey(const Key('viewer-close')));
+    await frames(tester);
+    expect(h.refresh.lastCancel!.isCancelled, isTrue);
+    h.refresh.gate!.complete(const SankakuMediaResolution(
+        profileId: 7,
+        postId: '101',
+        status: SankakuMediaResolutionStatus.networkError));
+    await frames(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('immersive mode toggles and restores on route exit',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch());
+    expect(h.systemUi.first, contains('immersiveSticky'));
+    await tester.tap(find.byKey(const Key('viewer-fullscreen')));
+    await frames(tester);
+    expect(h.systemUi.last, contains('edgeToEdge'));
+    await tester.tap(find.byKey(const Key('viewer-fullscreen')));
+    await frames(tester);
+    expect(h.systemUi.last, contains('immersiveSticky'));
+    await tester.tap(find.byKey(const Key('viewer-close')));
+    await frames(tester);
+    expect(h.systemUi.last, contains('edgeToEdge'));
+    expect(find.byKey(const Key('launch')), findsOneWidget);
+  });
+
+  testWidgets('returning to caller preserves existing FeedController state',
+      (tester) async {
+    final app = (await tester.runAsync(() => FeedTestApp.create()))!;
+    addTearDown(app.close);
+    final stateBefore =
+        app.container.read(feedControllerProvider(app.profileId));
+    final controllerBefore = app.controller;
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: app.container,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+            builder: (context) => TextButton(
+                onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                        builder: (_) => FullscreenViewerScreen(
+                            labels: const ViewerLabels(
+                                sample: "sample",
+                                loadOriginal: "loadOriginal",
+                                downloadOriginal: "downloadOriginal",
+                                openSource: "openSource",
+                                share: "share",
+                                copyLink: "copyLink",
+                                fullscreen: "fullscreen",
+                                play: "play",
+                                pause: "pause",
+                                mute: "mute",
+                                unmute: "unmute",
+                                seek: "seek",
+                                parentPost: "parentPost",
+                                childPosts: "childPosts",
+                                mediaError: "mediaError",
+                                actionError: "actionError",
+                                fileSize: "fileSize"),
+                            args: launch(posts: [
+                              const BooruPost(postId: 'synthetic')
+                            ])))),
+                child: const Text('Open viewer'))),
+      ),
+    ));
+    await tester.tap(find.text('Open viewer'));
+    await flushUi(tester);
+    await tester.tap(find.byKey(const Key('viewer-close')));
+    await flushUi(tester);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(identical(app.controller, controllerBefore), isTrue);
+    expect(
+        identical(app.container.read(feedControllerProvider(app.profileId)),
+            stateBefore),
+        isTrue);
+  });
+
+  testWidgets(
+      'manual Retry resets exhausted Sankaku error retry window and triggers fresh refresh',
+      (tester) async {
+    final db = KitsuDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final adapter = _SequentialSankakuAdapter();
+    final service = SankakuMediaRefreshService(
+      bookmarksDao: db.bookmarksDao,
+      adapterResolver: (_) async => adapter,
+      maxRefreshesPerErrorWindow: 1,
+    );
+    final h = Harness(refreshService: service);
+    h.failures[first.sampleUrl!] = NetworkImageLoadException(
+        statusCode: 403, uri: Uri.parse(first.sampleUrl!));
+    h.failures[first.originalUrl!] = StateError('synthetic original failure');
+
+    await h.boot(tester, launch(posts: [first], apiType: BooruApiType.sankaku));
+
+    // Automatic refresh ran once and exhausted the retry window budget.
+    expect(adapter.refreshCalls, 1);
+    expect(find.byKey(const Key('viewer-media-retry')), findsOneWidget);
+
+    // Confirm the retry window is indeed exhausted prior to manual Retry.
+    final blocked = await tester.runAsync(
+      () => service.resolveAfterMediaLoadError(
+        profileId: 7,
+        postId: first.postId,
+        preferredVariant: MediaVariant.sample,
+        httpStatusCode: 403,
+      ),
+    );
+    expect(blocked!.status, SankakuMediaResolutionStatus.retryLimitReached);
+    expect(adapter.refreshCalls, 1);
+
+    // Explicit manual Retry resets the retry window and performs a fresh refresh.
+    await tester.tap(find.byKey(const Key('viewer-media-retry')));
+    await frames(tester);
+
+    expect(adapter.refreshCalls, 2);
+    expect(
+      h.images.containsKey('https://cdn.example.test/recovered-101.jpg'),
+      isTrue,
+    );
+    expect(find.byKey(const Key('viewer-media-retry')), findsNothing);
+  });
+
+  testWidgets(
+      'info sheet categorizes uncategorized Danbooru/e621/Sankaku bookmark tags via fetchPostById and caches result',
+      (tester) async {
+    final adapter = _PostPageAdapter((postId) async => BooruPost(
+          postId: postId,
+          tags: const ['artist_demo', 'char_demo', 'series_demo', '1girl'],
+          tagCategories: const {
+            'artist_demo': TagCategory.artist,
+            'char_demo': TagCategory.character,
+            'series_demo': TagCategory.copyright,
+            '1girl': TagCategory.general,
+          },
+        ));
+    final h = Harness(adapter: adapter);
+    const bookmarkPost = BooruPost(
+      postId: '555',
+      sourceUrl: 'https://danbooru.donmai.us/posts/555',
+      sampleUrl: 'https://cdn.example.test/sample-555.jpg',
+      tags: ['artist_demo', 'char_demo', 'series_demo', '1girl'],
+    );
+    await h.boot(
+        tester,
+        launch(
+          posts: [bookmarkPost],
+          apiType: BooruApiType.danbooru,
+        ));
+
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(adapter.requestedIds, ['555']);
+    expect(find.text('Artist'), findsOneWidget);
+    expect(find.text('Character'), findsOneWidget);
+    expect(find.text('Copyright'), findsOneWidget);
+    expect(find.text('General'), findsOneWidget);
+    expect(find.text('Uncategorized'), findsNothing);
+
+    // Close and re-open info sheet -> uses cached categories with 0 extra calls.
+    Navigator.of(tester.element(find.byKey(const Key('viewer-tag-artist_demo'))))
+        .pop();
+    await frames(tester);
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(adapter.requestedIds, ['555']);
+    expect(find.text('Artist'), findsOneWidget);
+  });
+}
