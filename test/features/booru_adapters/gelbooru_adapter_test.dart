@@ -291,6 +291,54 @@ void main() {
             isEmpty);
         expect(http.requests, hasLength(1));
       });
+
+      test(
+          'falls back to single-tag XML lookups when Gelbooru V2 server ignores names=',
+          () async {
+        final http = _RecordingAdapter((options) async {
+          final singleName = options.queryParameters['name']?.toString();
+          if (singleName == 'artist_one') {
+            return _textResponse(
+              '<?xml version="1.0" encoding="UTF-8"?><tags type="array">'
+              '<tag type="1" count="5" name="artist_one" id="10"/>'
+              '</tags>',
+            );
+          }
+          if (singleName == 'a&b') {
+            return _textResponse(
+              '<?xml version="1.0" encoding="UTF-8"?><tags type="array">'
+              '<tag type="4" count="12" name="a&amp;b" id="11"/>'
+              '</tags>',
+            );
+          }
+          // Simulates Safebooru ignoring `names=` and returning unrelated XML tags.
+          return _textResponse(
+            '<?xml version="1.0" encoding="UTF-8"?><tags type="array">'
+            '<tag type="0" count="1" name="unrelated_tag" id="1"/>'
+            '</tags>',
+          );
+        });
+
+        final adapter = GelbooruAdapter(
+          siteContext: context,
+          dio: Dio()..httpClientAdapter = http,
+        );
+
+        final first =
+            await adapter.fetchTagCategories(['artist_one', 'a&b']);
+        expect(first, <String, TagCategory>{
+          'artist_one': TagCategory.artist,
+          'a&b': TagCategory.character,
+        });
+        // 1 batch probe + 2 single-tag XML lookups.
+        expect(http.requests, hasLength(3));
+
+        // Second lookup is served completely from LRU cache.
+        final second =
+            await adapter.fetchTagCategories(['artist_one', 'a&b']);
+        expect(second, first);
+        expect(http.requests, hasLength(3));
+      });
     });
   }
 

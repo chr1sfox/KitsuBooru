@@ -213,6 +213,7 @@ class _FullscreenViewerScreenState
         BooruApiType.sankaku,
         BooruApiType.gelbooru,
         BooruApiType.gelbooruV2,
+        BooruApiType.moebooru,
       }.contains(widget.args.apiType);
 
   Future<void> _info(BooruPost post) async {
@@ -254,8 +255,30 @@ class _FullscreenViewerScreenState
         .read(booruAdapterForProfileProvider(widget.args.profileId).future);
     if (cancelToken?.isCancelled ?? false) return {};
     if (adapter is TagCategoryResolver) {
-      return (adapter as TagCategoryResolver)
+      final resolved = await (adapter as TagCategoryResolver)
           .fetchTagCategories(tagNames, cancelToken: cancelToken);
+      if (cancelToken?.isCancelled ?? false) return {};
+      if (resolved.isNotEmpty) {
+        final merged = <String, TagCategory>{
+          ...post.tagCategories,
+          ...resolved,
+        };
+        _tagCategoryCache[post.postId] = merged;
+        final index =
+            widget.args.posts.indexWhere((item) => item.postId == post.postId);
+        if (mounted && index >= 0) {
+          setState(() {
+            final current = _refreshed[index] ?? widget.args.posts[index];
+            _refreshed[index] = current.copyWith(
+              tagCategories: <String, TagCategory>{
+                ...current.tagCategories,
+                ...resolved,
+              },
+            );
+          });
+        }
+      }
+      return resolved;
     }
     final fetched =
         await adapter.fetchPostById(post.postId, cancelToken: cancelToken);

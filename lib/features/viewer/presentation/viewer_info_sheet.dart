@@ -349,11 +349,11 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
                   TagCategory.artist,
                   TagCategory.character,
                   TagCategory.copyright,
+                  TagCategory.species,
+                  TagCategory.studio,
                   TagCategory.general,
                   TagCategory.meta,
-                  TagCategory.species,
                   TagCategory.lore,
-                  TagCategory.studio,
                   TagCategory.unknown,
                 ])
                   if (groups.containsKey(category)) ...[

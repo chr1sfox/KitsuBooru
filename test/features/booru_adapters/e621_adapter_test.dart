@@ -566,5 +566,55 @@ void main() {
         ),
       );
     });
+
+    test(
+        'fetchTagCategories batches /tags.json lookup, maps all e621 categories, and caches results',
+        () async {
+      final mockHttp = _RecordingAdapter((options) async {
+        expect(options.uri.path, '/tags.json');
+        expect(options.uri.queryParameters['search[name]'],
+            'rosecakes,pokemon,sue_sakamoto,fox,hi_res,folklore_(lore),solo');
+        return _jsonResponse(<Map<String, dynamic>>[
+          <String, dynamic>{'name': 'rosecakes', 'category': 1},
+          <String, dynamic>{'name': 'pokemon', 'category': 3},
+          <String, dynamic>{'name': 'sue_sakamoto', 'category': 4},
+          <String, dynamic>{'name': 'fox', 'category': 5},
+          <String, dynamic>{'name': 'hi_res', 'category': 7},
+          <String, dynamic>{'name': 'folklore_(lore)', 'category': 8},
+          <String, dynamic>{'name': 'solo', 'category': 0},
+          <String, dynamic>{'name': 'unrelated_tag', 'category': 1},
+        ]);
+      });
+
+      final dio = KitsuHttpClient.createDio(httpClientAdapter: mockHttp);
+      addTearDown(dio.close);
+      final adapter = E621Adapter(siteContext: context, dio: dio);
+
+      final tags = <String>[
+        'rosecakes',
+        'pokemon',
+        'sue_sakamoto',
+        'fox',
+        'hi_res',
+        'folklore_(lore)',
+        'solo',
+      ];
+      final first = await adapter.fetchTagCategories(tags);
+      expect(first, <String, TagCategory>{
+        'rosecakes': TagCategory.artist,
+        'pokemon': TagCategory.copyright,
+        'sue_sakamoto': TagCategory.character,
+        'fox': TagCategory.species,
+        'hi_res': TagCategory.meta,
+        'folklore_(lore)': TagCategory.lore,
+        'solo': TagCategory.general,
+      });
+      expect(mockHttp.requests, hasLength(1));
+
+      // Second lookup hits LRU cache with zero extra HTTP requests.
+      final second = await adapter.fetchTagCategories(tags);
+      expect(second, first);
+      expect(mockHttp.requests, hasLength(1));
+    });
   });
 }

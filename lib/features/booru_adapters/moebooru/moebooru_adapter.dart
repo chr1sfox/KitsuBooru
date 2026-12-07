@@ -49,7 +49,7 @@ class MoebooruAdapter implements BooruAdapter, PoolCapableAdapter {
       PostSortOrder.random,
     },
     supportsTagAutocomplete: true,
-    supportsTagCategories: false,
+    supportsTagCategories: true,
     supportsTagAliases: false,
     supportsMetatags: true,
     supportsServerFavorites: true,
@@ -131,6 +131,8 @@ class MoebooruAdapter implements BooruAdapter, PoolCapableAdapter {
       final queryParams = <String, dynamic>{
         'limit': effectiveLimit,
         'page': request.page,
+        'api_version': 2,
+        'include_tags': 1,
       };
       if (tags.isNotEmpty) {
         queryParams['tags'] = tags.join(' ');
@@ -142,7 +144,9 @@ class MoebooruAdapter implements BooruAdapter, PoolCapableAdapter {
         cancelToken: request.cancelToken,
       );
 
-      final rawItems = _extractList(response.data);
+      final extracted = _extractPostsAndTagCategories(response.data);
+      final rawItems = extracted.posts;
+      final responseTagCategories = extracted.tagCategories;
       final rawPostCount = rawItems.length;
 
       int? rawMinPostId;
@@ -157,7 +161,10 @@ class MoebooruAdapter implements BooruAdapter, PoolCapableAdapter {
             rawMinPostId = id;
           }
         }
-        final post = _parsePost(map);
+        final post = _parsePost(
+          map,
+          responseTagCategories: responseTagCategories,
+        );
         if (post != null) {
           parsedPosts.add(post);
         }
@@ -192,14 +199,19 @@ class MoebooruAdapter implements BooruAdapter, PoolCapableAdapter {
         queryParameters: <String, dynamic>{
           'tags': 'id:$numericId',
           'limit': 1,
+          'api_version': 2,
+          'include_tags': 1,
         },
         cancelToken: cancelToken,
       );
 
-      final rawItems = _extractList(response.data);
-      for (final item in rawItems) {
+      final extracted = _extractPostsAndTagCategories(response.data);
+      for (final item in extracted.posts) {
         if (item is! Map) continue;
-        final post = _parsePost(Map<String, dynamic>.from(item));
+        final post = _parsePost(
+          Map<String, dynamic>.from(item),
+          responseTagCategories: extracted.tagCategories,
+        );
         if (post != null) {
           return post;
         }
@@ -514,6 +526,61 @@ class MoebooruAdapter implements BooruAdapter, PoolCapableAdapter {
     }
   }
 
+  ({List<dynamic> posts, Map<String, TagCategory> tagCategories})
+      _extractPostsAndTagCategories(dynamic data) {
+    final host = SafeLogSanitizer.safeHost(Uri.tryParse(_apiBaseUrl));
+    final decoded = _decodeJsonIfString(data);
+    if (decoded == null) {
+      return (
+        posts: const <dynamic>[],
+        tagCategories: const <String, TagCategory>{},
+      );
+    }
+    if (decoded is List) {
+      return (
+        posts: decoded,
+        tagCategories: const <String, TagCategory>{},
+      );
+    }
+    if (decoded is Map) {
+      if (decoded['success'] == false) {
+        final reason = decoded['reason']?.toString().toLowerCase() ?? '';
+        final isAuth =
+            reason.contains('access denied') || reason.contains('unauthorized');
+        throw KitsuNetworkException(
+          code: isAuth
+              ? NetworkErrorCode.forbidden
+              : NetworkErrorCode.invalidResponse,
+          host: host.isEmpty ? null : host,
+          message: isAuth
+              ? 'Moebooru API access denied'
+              : 'Moebooru API returned an error response',
+        );
+      }
+      final rawPosts = decoded['posts'];
+      if (rawPosts is List) {
+        final tagCategories = <String, TagCategory>{};
+        final rawTags = decoded['tags'];
+        if (rawTags is Map) {
+          for (final entry in rawTags.entries) {
+            final name = _nonEmptyString(entry.key);
+            if (name == null) continue;
+            final category = _parseTagCategory(entry.value);
+            if (category != TagCategory.unknown) {
+              tagCategories[name] = category;
+            }
+          }
+        }
+        return (posts: rawPosts, tagCategories: tagCategories);
+      }
+    }
+    throw KitsuNetworkException(
+      code: NetworkErrorCode.invalidResponse,
+      host: host.isEmpty ? null : host,
+      message: 'Unexpected Moebooru response format',
+    );
+  }
+
   List<dynamic> _extractList(dynamic data) {
     final host = SafeLogSanitizer.safeHost(Uri.tryParse(_apiBaseUrl));
     final decoded = _decodeJsonIfString(data);
@@ -544,7 +611,11 @@ class MoebooruAdapter implements BooruAdapter, PoolCapableAdapter {
     );
   }
 
-  BooruPost? _parsePost(Map<String, dynamic> map) {
+  BooruPost? _parsePost(
+    Map<String, dynamic> map, {
+    Map<String, TagCategory> responseTagCategories =
+        const <String, TagCategory>{},
+  }) {
     final numericId = _parseInt(map['id']);
     if (numericId == null || numericId <= 0) {
       return null;
@@ -571,6 +642,16 @@ class MoebooruAdapter implements BooruAdapter, PoolCapableAdapter {
         .map((t) => t.trim())
         .where((t) => t.isNotEmpty)
         .toList();
+
+    final tagCategories = <String, TagCategory>{};
+    if (responseTagCategories.isNotEmpty) {
+      for (final tag in tags) {
+        final category = responseTagCategories[tag];
+        if (category != null && category != TagCategory.unknown) {
+          tagCategories[tag] = category;
+        }
+      }
+    }
 
     final mediaFormat = _normalizeExtension(
       _nonEmptyString(map['file_ext']) ?? _extractExtension(originalUrl),
@@ -602,6 +683,7 @@ class MoebooruAdapter implements BooruAdapter, PoolCapableAdapter {
       rating: _parseRating(map['rating']?.toString()),
       score: _parseInt(map['score']),
       tags: tags,
+      tagCategories: tagCategories,
       createdAt: createdAt,
       isAnimated: isAnimated,
       isVideo: isVideo,
@@ -629,19 +711,40 @@ class MoebooruAdapter implements BooruAdapter, PoolCapableAdapter {
 
   static TagCategory _parseTagCategory(dynamic raw) {
     final code = _parseInt(raw);
-    switch (code) {
-      case 0:
+    if (code != null) {
+      switch (code) {
+        case 0:
+          return TagCategory.general;
+        case 1:
+          return TagCategory.artist;
+        case 3:
+          return TagCategory.copyright;
+        case 4:
+          return TagCategory.character;
+        case 5:
+          return TagCategory.studio; // Moebooru circle
+        case 6:
+          return TagCategory.meta; // Moebooru faults
+        default:
+          return TagCategory.unknown;
+      }
+    }
+    switch (raw?.toString().trim().toLowerCase()) {
+      case 'general':
         return TagCategory.general;
-      case 1:
+      case 'artist':
         return TagCategory.artist;
-      case 3:
+      case 'copyright':
         return TagCategory.copyright;
-      case 4:
+      case 'character':
         return TagCategory.character;
-      case 5:
-        return TagCategory.studio; // Moebooru circle
-      case 6:
-        return TagCategory.meta; // Moebooru faults
+      case 'circle':
+      case 'studio':
+        return TagCategory.studio;
+      case 'faults':
+      case 'style':
+      case 'meta':
+        return TagCategory.meta;
       default:
         return TagCategory.unknown;
     }

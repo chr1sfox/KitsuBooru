@@ -38,7 +38,11 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
 
   static const int maxPostsPerPageLimit = 100;
   static const int tagCategoryCacheLimit = 4096;
+  static const int _maxSingleXmlTagLookupsPerCall = 40;
+  static const int _singleXmlTagLookupConcurrency = 4;
+
   final _tagCategoryCache = <String, TagCategory?>{};
+  bool _singleTagXmlLookupOnly = false;
 
   static const BooruCapabilities _gelbooru025Capabilities = BooruCapabilities(
     supportedAuthTypes: <AuthType>{
@@ -116,10 +120,20 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
         missing.add(name);
       }
     }
+    if (_singleTagXmlLookupOnly) {
+      await _fetchSingleXmlTagCategories(
+        missing,
+        result,
+        cancelToken: cancelToken,
+      );
+      return result;
+    }
+
     for (var start = 0; start < missing.length; start += 100) {
       if (cancelToken?.isCancelled ?? false) break;
       final chunk =
           missing.sublist(start, (start + 100).clamp(0, missing.length));
+      final chunkSet = chunk.toSet();
       try {
         final response = await KitsuHttpClient.guard(() => dio.get<dynamic>(
               '$_apiBaseUrl/index.php',
@@ -133,6 +147,32 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
               },
               cancelToken: cancelToken,
             ));
+
+        if (response.data is String &&
+            (response.data as String).trimLeft().startsWith('<')) {
+          final parsedXml = _parseXmlTagElements(response.data as String);
+          final matched = <String, TagCategory>{};
+          for (final entry in parsedXml.entries) {
+            if (chunkSet.contains(entry.key)) {
+              matched[entry.key] = entry.value;
+            }
+          }
+          if (matched.isEmpty && parsedXml.isNotEmpty) {
+            // Classic Gelbooru 0.2.0 servers (e.g. safebooru.org) ignore
+            // `names=` and return XML tags by ID unless queried via `name=`.
+            _singleTagXmlLookupOnly = true;
+            await _fetchSingleXmlTagCategories(
+              missing.sublist(start),
+              result,
+              cancelToken: cancelToken,
+            );
+            break;
+          }
+          result.addAll(matched);
+          _cacheTagCategoryChunk(chunk, matched);
+          continue;
+        }
+
         final decoded = _decodeJsonIfString(response.data);
         if (decoded is Map && decoded['success'] == false) continue;
         final dynamic field = decoded is Map ? decoded['tag'] : decoded;
@@ -152,24 +192,109 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
           if (item is! Map || item['name'] is! String) continue;
           final name = _decodeHtmlEntities(item['name'] as String);
           final type = _parseInt(item['type']);
-          if (type != null && chunk.contains(name)) {
+          if (type != null && chunkSet.contains(name)) {
             categories[name] = _categoryFromCode(type);
           }
         }
         result.addAll(categories);
-        for (final name in chunk) {
-          _tagCategoryCache.remove(name);
-          _tagCategoryCache[name] = categories[name];
-          while (_tagCategoryCache.length > tagCategoryCacheLimit) {
-            _tagCategoryCache.remove(_tagCategoryCache.keys.first);
-          }
-        }
+        _cacheTagCategoryChunk(chunk, categories);
       } catch (_) {
         // Optional enrichment must not prevent viewing tags. Never log the
         // response or exception: auth query parameters may contain credentials.
       }
     }
     return result;
+  }
+
+  void _cacheTagCategoryChunk(
+    Iterable<String> names,
+    Map<String, TagCategory> categories,
+  ) {
+    for (final name in names) {
+      _tagCategoryCache.remove(name);
+      _tagCategoryCache[name] = categories[name];
+      while (_tagCategoryCache.length > tagCategoryCacheLimit) {
+        _tagCategoryCache.remove(_tagCategoryCache.keys.first);
+      }
+    }
+  }
+
+  Future<void> _fetchSingleXmlTagCategories(
+    List<String> tagNames,
+    Map<String, TagCategory> result, {
+    CancelToken? cancelToken,
+  }) async {
+    final toFetch = tagNames.take(_maxSingleXmlTagLookupsPerCall).toList();
+    for (var i = 0; i < toFetch.length; i += _singleXmlTagLookupConcurrency) {
+      if (cancelToken?.isCancelled ?? false) break;
+      final batch = toFetch.sublist(
+        i,
+        (i + _singleXmlTagLookupConcurrency).clamp(0, toFetch.length),
+      );
+      await Future.wait<void>(
+        batch.map((name) async {
+          if (cancelToken?.isCancelled ?? false) return;
+          try {
+            final response = await KitsuHttpClient.guard(
+              () => dio.get<dynamic>(
+                '$_apiBaseUrl/index.php',
+                queryParameters: <String, dynamic>{
+                  'page': 'dapi',
+                  's': 'tag',
+                  'q': 'index',
+                  'name': name,
+                },
+                cancelToken: cancelToken,
+              ),
+            );
+            final raw = response.data?.toString() ?? '';
+            if (!raw.trimLeft().startsWith('<')) return;
+            final parsed = _parseXmlTagElements(raw);
+            final category = parsed[name];
+            if (category != null) {
+              result[name] = category;
+            }
+            _cacheTagCategoryChunk(
+              <String>[name],
+              category != null ? <String, TagCategory>{name: category} : const {},
+            );
+          } catch (_) {
+            // Optional single-tag enrichment must not block viewing tags.
+          }
+        }),
+      );
+    }
+  }
+
+  static final RegExp _xmlTagElementPattern = RegExp(
+    r'<tag\b([^>]*)/?>',
+    caseSensitive: false,
+  );
+  static final RegExp _xmlAttrPattern = RegExp(
+    r'([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*"([^"]*)"',
+  );
+
+  static Map<String, TagCategory> _parseXmlTagElements(String xml) {
+    final categories = <String, TagCategory>{};
+    for (final match in _xmlTagElementPattern.allMatches(xml)) {
+      final attrsRaw = match.group(1);
+      if (attrsRaw == null || attrsRaw.isEmpty) continue;
+      String? name;
+      int? type;
+      for (final attr in _xmlAttrPattern.allMatches(attrsRaw)) {
+        final key = attr.group(1)?.toLowerCase();
+        final value = attr.group(2);
+        if (key == 'name' && value != null) {
+          name = _decodeHtmlEntities(value).trim();
+        } else if (key == 'type' && value != null) {
+          type = int.tryParse(value.trim());
+        }
+      }
+      if (name != null && name.isNotEmpty && type != null) {
+        categories[name] = _categoryFromCode(type);
+      }
+    }
+    return categories;
   }
 
   bool get _isGelbooruV2 => siteContext.apiType == BooruApiType.gelbooruV2;

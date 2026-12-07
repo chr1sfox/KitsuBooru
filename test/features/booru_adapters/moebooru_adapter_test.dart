@@ -264,5 +264,56 @@ void main() {
 
       expect(await adapter.validateCredentials(), isFalse);
     });
+
+    test(
+        'parses api_version=2 include_tags=1 envelope and populates tagCategories directly',
+        () async {
+      final mockHttp = _RecordingAdapter((options) async {
+        expect(options.uri.path, '/post.json');
+        expect(options.uri.queryParameters['api_version'], '2');
+        expect(options.uri.queryParameters['include_tags'], '1');
+        return _jsonResponse(<String, dynamic>{
+          'posts': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 1273876,
+              'tags':
+                  'artist_demo char_demo series_demo circle_demo jpeg_artifacts solo',
+              'created_at': 1796627766,
+              'file_url': 'https://files.yande.re/image/1273876.jpg',
+              'rating': 's',
+              'status': 'active',
+            },
+          ],
+          'tags': <String, dynamic>{
+            'artist_demo': 'artist',
+            'char_demo': 'character',
+            'series_demo': 'copyright',
+            'circle_demo': 'circle',
+            'jpeg_artifacts': 'faults',
+            'solo': 'general',
+          },
+        });
+      });
+
+      final dio = KitsuHttpClient.createDio(httpClientAdapter: mockHttp);
+      addTearDown(dio.close);
+      final adapter = MoebooruAdapter(siteContext: context, dio: dio);
+      expect(adapter.capabilities.supportsTagCategories, isTrue);
+
+      final feed = await adapter.fetchPosts(const FeedPageRequest(limit: 1));
+      expect(feed.posts, hasLength(1));
+      expect(feed.posts.single.tagCategories, <String, TagCategory>{
+        'artist_demo': TagCategory.artist,
+        'char_demo': TagCategory.character,
+        'series_demo': TagCategory.copyright,
+        'circle_demo': TagCategory.studio,
+        'jpeg_artifacts': TagCategory.meta,
+        'solo': TagCategory.general,
+      });
+
+      final single = await adapter.fetchPostById('1273876');
+      expect(single?.tagCategories['artist_demo'], TagCategory.artist);
+      expect(single?.tagCategories['series_demo'], TagCategory.copyright);
+    });
   });
 }

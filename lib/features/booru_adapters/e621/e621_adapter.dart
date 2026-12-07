@@ -21,7 +21,11 @@ import '../../../core/network/network.dart';
 ///   domain-scoped HTTP Basic Auth via [buildAuthConfig] and
 ///   [DomainScopedAuthInterceptor].
 class E621Adapter
-    implements BooruAdapter, AccountBlacklistResolver, PoolCapableAdapter {
+    implements
+        BooruAdapter,
+        AccountBlacklistResolver,
+        PoolCapableAdapter,
+        TagCategoryResolver {
   E621Adapter({
     required this.siteContext,
     required this.dio,
@@ -48,6 +52,9 @@ class E621Adapter
   static const int maxPostsPerPageLimit = 320;
   static const int batchLookupChunkSize = 100;
   static const int minAutocompletePrefixLength = 3;
+  static const int tagCategoryCacheLimit = 4096;
+
+  final _tagCategoryCache = <String, TagCategory?>{};
 
   static const BooruCapabilities _e621Capabilities = BooruCapabilities(
     supportedAuthTypes: <AuthType>{
@@ -536,6 +543,78 @@ class E621Adapter
       }
       return suggestions;
     });
+  }
+
+  /// Resolves e621/e926 tag categories via `GET /tags.json?search[name]=...`
+  /// for posts whose payload carries a flat `tags` list. Results are cached per
+  /// adapter instance in a bounded LRU cache so categories and credentials
+  /// never cross sites or profiles.
+  @override
+  Future<Map<String, TagCategory>> fetchTagCategories(
+    List<String> tagNames, {
+    CancelToken? cancelToken,
+  }) async {
+    final result = <String, TagCategory>{};
+    final missing = <String>[];
+    for (final raw in tagNames) {
+      final name = raw.trim();
+      if (name.isEmpty) continue;
+      if (_tagCategoryCache.containsKey(name)) {
+        final cached = _tagCategoryCache.remove(name);
+        _tagCategoryCache[name] = cached; // Touch LRU entry.
+        if (cached != null) result[name] = cached;
+      } else if (!missing.contains(name)) {
+        missing.add(name);
+      }
+    }
+
+    // e621 splits `search[name]` on commas, so only batch comma-free tag names.
+    final batchable = missing.where((t) => !t.contains(',')).toList();
+    for (var start = 0; start < batchable.length; start += batchLookupChunkSize) {
+      if (cancelToken?.isCancelled ?? false) break;
+      final end = (start + batchLookupChunkSize < batchable.length)
+          ? start + batchLookupChunkSize
+          : batchable.length;
+      final chunk = batchable.sublist(start, end);
+      final chunkSet = chunk.toSet();
+      try {
+        final response = await KitsuHttpClient.guard(
+          () => dio.get<dynamic>(
+            '$_apiBaseUrl/tags.json',
+            queryParameters: <String, dynamic>{
+              'search[name]': chunk.join(','),
+              'limit': chunk.length.clamp(1, batchLookupChunkSize),
+            },
+            options: _requestOptions(),
+            cancelToken: cancelToken,
+          ),
+        );
+        final decoded = _decodeJsonIfString(response.data);
+        if (decoded is! List) continue;
+
+        final categories = <String, TagCategory>{};
+        for (final item in decoded) {
+          if (item is! Map) continue;
+          final name = _nonEmptyString(item['name']);
+          if (name == null || !chunkSet.contains(name)) continue;
+          final category = _parseTagCategory(item['category']);
+          if (category != TagCategory.unknown) {
+            categories[name] = category;
+          }
+        }
+        result.addAll(categories);
+        for (final name in chunk) {
+          _tagCategoryCache.remove(name);
+          _tagCategoryCache[name] = categories[name];
+          while (_tagCategoryCache.length > tagCategoryCacheLimit) {
+            _tagCategoryCache.remove(_tagCategoryCache.keys.first);
+          }
+        }
+      } catch (_) {
+        // Optional enrichment must never block viewing tags or leak secrets.
+      }
+    }
+    return result;
   }
 
   @override
