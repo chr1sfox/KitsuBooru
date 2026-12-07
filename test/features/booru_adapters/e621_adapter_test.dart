@@ -615,6 +615,15 @@ void main() {
       final second = await adapter.fetchTagCategories(tags);
       expect(second, first);
       expect(mockHttp.requests, hasLength(1));
+
+      // Mixed-case / space-separated bookmark tags still hit normalized cache.
+      final normalized =
+          await adapter.fetchTagCategories(['ROSECAKES', 'Hi Res']);
+      expect(normalized, <String, TagCategory>{
+        'ROSECAKES': TagCategory.artist,
+        'Hi Res': TagCategory.meta,
+      });
+      expect(mockHttp.requests, hasLength(1));
     });
   });
 }

@@ -342,4 +342,64 @@ void main() {
       ('solo', 2),
     ]);
   });
+
+  test(
+      'bookmark metadata preserves tagCategories, merges updates, and persists sort mode across restarts',
+      () async {
+    final s1 = await db.serversDao.insertServer(ServersCompanion.insert(
+        name: 'E621',
+        apiType: BooruApiType.e621,
+        baseUrl: 'https://e621.example.test'));
+    final p1 = await db.profilesDao
+        .insertProfile(ProfilesCompanion.insert(serverId: s1, name: 'Main'));
+
+    const post = BooruPost(
+      postId: '9901',
+      tags: ['artist_fox', 'kitsu_chan', 'fox', 'solo'],
+      tagCategories: <String, TagCategory>{
+        'artist_fox': TagCategory.artist,
+        'kitsu_chan': TagCategory.character,
+        'fox': TagCategory.species,
+        'solo': TagCategory.general,
+      },
+      rating: PostRating.general,
+      score: 42,
+    );
+    await container.read(feedActionsProvider).toggleBookmark(p1, post);
+    await container.read(bookmarksControllerProvider.future);
+    await ctrl().refresh();
+
+    final loaded = current().entries.single.toBooruPost();
+    expect(loaded.tagCategories, post.tagCategories);
+    expect(loaded.score, 42);
+    expect(loaded.rating, PostRating.general);
+
+    // Merging additional resolved categories preserves existing metadata fields.
+    final updated = await db.bookmarksDao.updateBookmarkTagCategories(
+      profileId: p1,
+      postId: '9901',
+      tagCategories: const <String, String>{
+        'hi_res': 'meta',
+      },
+    );
+    expect(updated, 1);
+    await ctrl().refresh();
+    final merged = current().entries.single.toBooruPost();
+    expect(merged.tagCategories['artist_fox'], TagCategory.artist);
+    expect(merged.tagCategories['hi_res'], TagCategory.meta);
+    expect(merged.score, 42);
+
+    // Persisted BookmarkSortMode survives provider container recreation.
+    await ctrl().setFilter(
+        const BookmarkFilterState(sortMode: BookmarkSortMode.postIdAsc));
+    // Allow unawaited settings persistence transaction to complete.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    final secondContainer = ProviderContainer(
+        overrides: [kitsuDatabaseProvider.overrideWithValue(db)]);
+    addTearDown(secondContainer.dispose);
+    final restored =
+        await secondContainer.read(bookmarksControllerProvider.future);
+    expect(restored.filter.sortMode, BookmarkSortMode.postIdAsc);
+  });
 }

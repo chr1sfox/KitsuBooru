@@ -110,19 +110,25 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
     CancelToken? cancelToken,
   }) async {
     final result = <String, TagCategory>{};
+    final lookupToOriginals = <String, List<String>>{};
     final missing = <String>[];
-    for (final name in tagNames.where((name) => name.isNotEmpty).toSet()) {
-      if (_tagCategoryCache.containsKey(name)) {
-        final category = _tagCategoryCache.remove(name);
-        _tagCategoryCache[name] = category; // Touch the LRU entry.
-        if (category != null) result[name] = category;
-      } else {
-        missing.add(name);
+    for (final raw in tagNames) {
+      final original = raw.trim();
+      if (original.isEmpty) continue;
+      final lookup = original.replaceAll(' ', '_').toLowerCase();
+      lookupToOriginals.putIfAbsent(lookup, () => <String>[]).add(original);
+      if (_tagCategoryCache.containsKey(lookup)) {
+        final category = _tagCategoryCache.remove(lookup);
+        _tagCategoryCache[lookup] = category; // Touch the LRU entry.
+        if (category != null) result[original] = category;
+      } else if (!missing.contains(lookup)) {
+        missing.add(lookup);
       }
     }
     if (_singleTagXmlLookupOnly) {
       await _fetchSingleXmlTagCategories(
         missing,
+        lookupToOriginals,
         result,
         cancelToken: cancelToken,
       );
@@ -153,8 +159,9 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
           final parsedXml = _parseXmlTagElements(response.data as String);
           final matched = <String, TagCategory>{};
           for (final entry in parsedXml.entries) {
-            if (chunkSet.contains(entry.key)) {
-              matched[entry.key] = entry.value;
+            final lookup = entry.key.toLowerCase();
+            if (chunkSet.contains(lookup)) {
+              matched[lookup] = entry.value;
             }
           }
           if (matched.isEmpty && parsedXml.isNotEmpty) {
@@ -163,12 +170,17 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
             _singleTagXmlLookupOnly = true;
             await _fetchSingleXmlTagCategories(
               missing.sublist(start),
+              lookupToOriginals,
               result,
               cancelToken: cancelToken,
             );
             break;
           }
-          result.addAll(matched);
+          for (final entry in matched.entries) {
+            for (final original in lookupToOriginals[entry.key] ?? const []) {
+              result[original] = entry.value;
+            }
+          }
           _cacheTagCategoryChunk(chunk, matched);
           continue;
         }
@@ -190,13 +202,17 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
         final categories = <String, TagCategory>{};
         for (final item in items) {
           if (item is! Map || item['name'] is! String) continue;
-          final name = _decodeHtmlEntities(item['name'] as String);
+          final name = _decodeHtmlEntities(item['name'] as String).toLowerCase();
           final type = _parseInt(item['type']);
           if (type != null && chunkSet.contains(name)) {
             categories[name] = _categoryFromCode(type);
           }
         }
-        result.addAll(categories);
+        for (final entry in categories.entries) {
+          for (final original in lookupToOriginals[entry.key] ?? const []) {
+            result[original] = entry.value;
+          }
+        }
         _cacheTagCategoryChunk(chunk, categories);
       } catch (_) {
         // Optional enrichment must not prevent viewing tags. Never log the
@@ -221,6 +237,7 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
 
   Future<void> _fetchSingleXmlTagCategories(
     List<String> tagNames,
+    Map<String, List<String>> lookupToOriginals,
     Map<String, TagCategory> result, {
     CancelToken? cancelToken,
   }) async {
@@ -232,7 +249,7 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
         (i + _singleXmlTagLookupConcurrency).clamp(0, toFetch.length),
       );
       await Future.wait<void>(
-        batch.map((name) async {
+        batch.map((lookup) async {
           if (cancelToken?.isCancelled ?? false) return;
           try {
             final response = await KitsuHttpClient.guard(
@@ -242,7 +259,7 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
                   'page': 'dapi',
                   's': 'tag',
                   'q': 'index',
-                  'name': name,
+                  'name': lookup,
                 },
                 cancelToken: cancelToken,
               ),
@@ -250,13 +267,23 @@ class GelbooruAdapter implements BooruAdapter, TagCategoryResolver {
             final raw = response.data?.toString() ?? '';
             if (!raw.trimLeft().startsWith('<')) return;
             final parsed = _parseXmlTagElements(raw);
-            final category = parsed[name];
+            TagCategory? category;
+            for (final entry in parsed.entries) {
+              if (entry.key.toLowerCase() == lookup) {
+                category = entry.value;
+                break;
+              }
+            }
             if (category != null) {
-              result[name] = category;
+              for (final original in lookupToOriginals[lookup] ?? const []) {
+                result[original] = category;
+              }
             }
             _cacheTagCategoryChunk(
-              <String>[name],
-              category != null ? <String, TagCategory>{name: category} : const {},
+              <String>[lookup],
+              category != null
+                  ? <String, TagCategory>{lookup: category}
+                  : const {},
             );
           } catch (_) {
             // Optional single-tag enrichment must not block viewing tags.

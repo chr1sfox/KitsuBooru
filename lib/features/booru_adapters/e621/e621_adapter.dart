@@ -555,16 +555,21 @@ class E621Adapter
     CancelToken? cancelToken,
   }) async {
     final result = <String, TagCategory>{};
+    final lookupToOriginals = <String, List<String>>{};
     final missing = <String>[];
     for (final raw in tagNames) {
-      final name = raw.trim();
-      if (name.isEmpty) continue;
-      if (_tagCategoryCache.containsKey(name)) {
-        final cached = _tagCategoryCache.remove(name);
-        _tagCategoryCache[name] = cached; // Touch LRU entry.
-        if (cached != null) result[name] = cached;
-      } else if (!missing.contains(name)) {
-        missing.add(name);
+      final original = raw.trim();
+      if (original.isEmpty) continue;
+      final lookup = original.replaceAll(' ', '_').toLowerCase();
+      lookupToOriginals.putIfAbsent(lookup, () => <String>[]).add(original);
+      if (_tagCategoryCache.containsKey(lookup)) {
+        final cached = _tagCategoryCache.remove(lookup);
+        _tagCategoryCache[lookup] = cached; // Touch LRU entry.
+        if (cached != null) {
+          result[original] = cached;
+        }
+      } else if (!missing.contains(lookup)) {
+        missing.add(lookup);
       }
     }
 
@@ -595,17 +600,23 @@ class E621Adapter
         final categories = <String, TagCategory>{};
         for (final item in decoded) {
           if (item is! Map) continue;
-          final name = _nonEmptyString(item['name']);
-          if (name == null || !chunkSet.contains(name)) continue;
+          final rawName = _nonEmptyString(item['name']);
+          if (rawName == null) continue;
+          final lookup = rawName.toLowerCase();
+          if (!chunkSet.contains(lookup)) continue;
           final category = _parseTagCategory(item['category']);
           if (category != TagCategory.unknown) {
-            categories[name] = category;
+            categories[lookup] = category;
           }
         }
-        result.addAll(categories);
-        for (final name in chunk) {
-          _tagCategoryCache.remove(name);
-          _tagCategoryCache[name] = categories[name];
+        for (final entry in categories.entries) {
+          for (final original in lookupToOriginals[entry.key] ?? const []) {
+            result[original] = entry.value;
+          }
+        }
+        for (final lookup in chunk) {
+          _tagCategoryCache.remove(lookup);
+          _tagCategoryCache[lookup] = categories[lookup];
           while (_tagCategoryCache.length > tagCategoryCacheLimit) {
             _tagCategoryCache.remove(_tagCategoryCache.keys.first);
           }

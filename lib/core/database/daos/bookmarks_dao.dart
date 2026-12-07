@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../kitsu_database.dart';
@@ -131,6 +133,63 @@ class BookmarksDao extends DatabaseAccessor<KitsuDatabase>
             sampleUrl != null ? Value(sampleUrl) : const Value.absent(),
         cachedOriginalUrl:
             originalUrl != null ? Value(originalUrl) : const Value.absent(),
+        updatedAt: Value(DateTime.now().toUtc()),
+      ),
+    );
+  }
+
+  /// Merges resolved non-secret tag category names into an existing bookmark's
+  /// `metadataJson` without overwriting other metadata fields.
+  Future<int> updateBookmarkTagCategories({
+    required int profileId,
+    required String postId,
+    required Map<String, String> tagCategories,
+  }) async {
+    if (tagCategories.isEmpty) return 0;
+    final existing = await getBookmarkByProfileAndPostId(profileId, postId);
+    if (existing == null) return 0;
+
+    final map = <String, dynamic>{};
+    final rawMeta = existing.metadataJson;
+    if (rawMeta != null && rawMeta.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawMeta);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            map[entry.key.toString()] = entry.value;
+          }
+        }
+      } on FormatException {
+        // Replace malformed metadata cleanly when merging categories.
+      }
+    }
+
+    final merged = <String, String>{};
+    if (map['tagCategories'] is Map) {
+      for (final entry in (map['tagCategories'] as Map).entries) {
+        final key = entry.key.toString().trim();
+        final value = entry.value?.toString().trim();
+        if (key.isNotEmpty && value != null && value.isNotEmpty) {
+          merged[key] = value;
+        }
+      }
+    }
+    var changed = false;
+    for (final entry in tagCategories.entries) {
+      final key = entry.key.trim();
+      final value = entry.value.trim();
+      if (key.isEmpty || value.isEmpty || value == 'unknown') continue;
+      if (merged[key] != value) {
+        merged[key] = value;
+        changed = true;
+      }
+    }
+    if (!changed) return 0;
+
+    map['tagCategories'] = merged;
+    return (update(bookmarks)..where((t) => t.id.equals(existing.id))).write(
+      BookmarksCompanion(
+        metadataJson: Value(jsonEncode(map)),
         updatedAt: Value(DateTime.now().toUtc()),
       ),
     );

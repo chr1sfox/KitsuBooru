@@ -91,6 +91,23 @@ class BookmarkEntry {
     return null;
   }
 
+  static Map<String, TagCategory> _parseTagCategories(Object? raw) {
+    if (raw is! Map) return const <String, TagCategory>{};
+    final parsed = <String, TagCategory>{};
+    for (final entry in raw.entries) {
+      final tag = entry.key.toString().trim();
+      final name = entry.value?.toString().trim();
+      if (tag.isEmpty || name == null || name.isEmpty) continue;
+      for (final category in TagCategory.values) {
+        if (category.name == name && category != TagCategory.unknown) {
+          parsed[tag] = category;
+          break;
+        }
+      }
+    }
+    return parsed;
+  }
+
   static String? secureUrl(String? value) {
     final trimmed = value?.trim();
     if (trimmed == null || trimmed.isEmpty) return null;
@@ -147,6 +164,7 @@ class BookmarkEntry {
         tags.any((tag) =>
             tag.toLowerCase() == 'animated_gif' ||
             tag.toLowerCase() == 'animated');
+    final tagCategories = _parseTagCategories(meta?['tagCategories']);
     return BooruPost(
       postId: bookmark.postId,
       numericId: int.tryParse(bookmark.postId),
@@ -164,6 +182,7 @@ class BookmarkEntry {
       rating: rating,
       score: score,
       tags: tags,
+      tagCategories: tagCategories,
       isVideo: isVideo,
       isAnimated: isAnimated,
       rawMetadata: meta,

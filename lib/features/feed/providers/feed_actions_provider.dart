@@ -26,12 +26,17 @@ class FeedActions {
   final Set<(int, String)> _busy = {};
 
   static String encodeBookmarkMetadata(BooruPost post) {
+    final encodedCategories = <String, String>{
+      for (final entry in post.tagCategories.entries)
+        if (entry.value != TagCategory.unknown) entry.key: entry.value.name,
+    };
     final map = <String, dynamic>{
       if (post.rawMetadata != null) ...post.rawMetadata!,
       'rating': post.rating.name,
       if (post.score != null) 'score': post.score,
       'isAnimated': post.isAnimated,
       'isVideo': post.isVideo,
+      if (encodedCategories.isNotEmpty) 'tagCategories': encodedCategories,
     };
     try {
       return jsonEncode(map);
@@ -41,6 +46,7 @@ class FeedActions {
         if (post.score != null) 'score': post.score,
         'isAnimated': post.isAnimated,
         'isVideo': post.isVideo,
+        if (encodedCategories.isNotEmpty) 'tagCategories': encodedCategories,
       };
       return jsonEncode(safe);
     }

@@ -102,15 +102,62 @@ class BookmarksController extends AsyncNotifier<BookmarksState> {
 
   KitsuDatabase get db => ref.read(kitsuDatabaseProvider);
 
+  static const _bookmarkSortModeKey = 'bookmarkSortMode';
+
+  Future<BookmarkSortMode> _loadPersistedSortMode() async {
+    try {
+      final row = await ref.read(settingsDaoProvider).getSettings();
+      final decoded = jsonDecode(row.feedSettingsJson);
+      if (decoded is Map) {
+        final raw = decoded[_bookmarkSortModeKey]?.toString();
+        for (final mode in BookmarkSortMode.values) {
+          if (mode.name == raw) return mode;
+        }
+      }
+    } catch (_) {
+      // Fall back to default sort mode if settings JSON is unavailable.
+    }
+    return BookmarkSortMode.newestAdded;
+  }
+
+  Future<void> _persistSortMode(BookmarkSortMode mode) async {
+    try {
+      final dao = ref.read(settingsDaoProvider);
+      await db.transaction(() async {
+        final row = await dao.getSettings();
+        final map = <String, dynamic>{};
+        try {
+          final decoded = jsonDecode(row.feedSettingsJson);
+          if (decoded is Map) {
+            for (final entry in decoded.entries) {
+              map[entry.key.toString()] = entry.value;
+            }
+          }
+        } on FormatException {
+          // Preserve defaults if existing JSON is malformed.
+        }
+        if (map[_bookmarkSortModeKey] == mode.name) return;
+        map[_bookmarkSortModeKey] = mode.name;
+        await dao.updateSettings(
+          AppSettingsCompanion(feedSettingsJson: Value(jsonEncode(map))),
+        );
+      });
+    } catch (_) {
+      // Persisting sort mode preference must not block bookmark filtering.
+    }
+  }
+
   @override
   Future<BookmarksState> build() async {
     _disposed = false;
     _subscribeToTableUpdates();
+    final sortMode = await _loadPersistedSortMode();
     final initial = BookmarksState(
         folders: await ref.read(bookmarksDaoProvider).getAllFolders(),
         profiles: await ref.read(profilesDaoProvider).getAllProfiles(),
         servers: await ref.read(serversDaoProvider).getAllServers(),
-        serverBookmarkCounts: await _loadServerCounts());
+        serverBookmarkCounts: await _loadServerCounts(),
+        filter: BookmarkFilterState(sortMode: sortMode));
     return _page(initial);
   }
 
@@ -395,6 +442,9 @@ class BookmarksController extends AsyncNotifier<BookmarksState> {
   Future<void> setFilter(BookmarkFilterState filter) async {
     final current = state.valueOrNull;
     if (current == null) return;
+    if (filter.sortMode != current.filter.sortMode) {
+      unawaited(_persistSortMode(filter.sortMode));
+    }
     final generation = ++_generation;
     final start = current.copyWith(
         filter: filter,

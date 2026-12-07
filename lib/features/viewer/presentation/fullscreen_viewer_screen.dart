@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/booru/booru.dart';
-import '../../../core/models/booru_api_type.dart';
+import '../../../core/models/models.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../booru_adapters/providers/booru_adapter_providers.dart';
@@ -244,6 +244,26 @@ class _FullscreenViewerScreenState
             loadRelatedPosts: _loadRelatedPosts));
   }
 
+  Future<({Map<String, TagCategory> categories, String? realSourceUrl})>
+      _resolveCategoriesFromAdapter(
+    BooruAdapter adapter,
+    BooruPost post,
+    List<String> tagNames, {
+    CancelToken? cancelToken,
+  }) async {
+    if (adapter is TagCategoryResolver) {
+      final resolved = await (adapter as TagCategoryResolver)
+          .fetchTagCategories(tagNames, cancelToken: cancelToken);
+      return (categories: resolved, realSourceUrl: null);
+    }
+    final fetched =
+        await adapter.fetchPostById(post.postId, cancelToken: cancelToken);
+    return (
+      categories: fetched?.tagCategories ?? const <String, TagCategory>{},
+      realSourceUrl: fetched?.realSourceUrl,
+    );
+  }
+
   Future<Map<String, TagCategory>> _loadTagCategories(
     BooruPost post,
     List<String> tagNames, {
@@ -254,48 +274,90 @@ class _FullscreenViewerScreenState
     final adapter = await ref
         .read(booruAdapterForProfileProvider(widget.args.profileId).future);
     if (cancelToken?.isCancelled ?? false) return {};
-    if (adapter is TagCategoryResolver) {
-      final resolved = await (adapter as TagCategoryResolver)
-          .fetchTagCategories(tagNames, cancelToken: cancelToken);
-      if (cancelToken?.isCancelled ?? false) return {};
-      if (resolved.isNotEmpty) {
-        final merged = <String, TagCategory>{
-          ...post.tagCategories,
-          ...resolved,
-        };
-        _tagCategoryCache[post.postId] = merged;
-        final index =
-            widget.args.posts.indexWhere((item) => item.postId == post.postId);
-        if (mounted && index >= 0) {
-          setState(() {
-            final current = _refreshed[index] ?? widget.args.posts[index];
-            _refreshed[index] = current.copyWith(
-              tagCategories: <String, TagCategory>{
-                ...current.tagCategories,
-                ...resolved,
-              },
-            );
-          });
-        }
-      }
-      return resolved;
-    }
-    final fetched =
-        await adapter.fetchPostById(post.postId, cancelToken: cancelToken);
+
+    var resolved = await _resolveCategoriesFromAdapter(
+      adapter,
+      post,
+      tagNames,
+      cancelToken: cancelToken,
+    );
     if (cancelToken?.isCancelled ?? false) return {};
-    final categories = fetched?.tagCategories ?? const <String, TagCategory>{};
+
+    // If an imported/anonymous bookmark profile cannot fetch categories (e.g.
+    // Gelbooru/Rule34 DAPI auth), retry with an authenticated sibling profile
+    // on the exact same serverId so credentials never cross servers.
+    if (resolved.categories.isEmpty) {
+      try {
+        final profilesDao = ref.read(profilesDaoProvider);
+        final currentProfile =
+            await profilesDao.getProfileById(widget.args.profileId);
+        if (currentProfile != null &&
+            currentProfile.authType == AuthType.anonymous) {
+          final allProfiles = await profilesDao.getAllProfiles();
+          for (final sibling in allProfiles) {
+            if (sibling.id == currentProfile.id ||
+                sibling.serverId != currentProfile.serverId ||
+                sibling.authType == AuthType.anonymous) {
+              continue;
+            }
+            if (cancelToken?.isCancelled ?? false) return {};
+            final siblingAdapter = await ref
+                .read(booruAdapterForProfileProvider(sibling.id).future);
+            if (cancelToken?.isCancelled ?? false) return {};
+            resolved = await _resolveCategoriesFromAdapter(
+              siblingAdapter,
+              post,
+              tagNames,
+              cancelToken: cancelToken,
+            );
+            if (resolved.categories.isNotEmpty) break;
+          }
+        }
+      } catch (_) {
+        // Optional sibling fallback must never block viewing tags.
+      }
+    }
+
+    if (cancelToken?.isCancelled ?? false) return {};
+    final categories = resolved.categories;
     if (categories.isNotEmpty) {
-      _tagCategoryCache[post.postId] = categories;
+      final merged = <String, TagCategory>{
+        ...post.tagCategories,
+        ...categories,
+      };
+      _tagCategoryCache[post.postId] = merged;
       final index =
           widget.args.posts.indexWhere((item) => item.postId == post.postId);
       if (mounted && index >= 0) {
         setState(() {
           final current = _refreshed[index] ?? widget.args.posts[index];
           _refreshed[index] = current.copyWith(
-            tagCategories: categories,
-            realSourceUrl: current.realSourceUrl ?? fetched?.realSourceUrl,
+            tagCategories: <String, TagCategory>{
+              ...current.tagCategories,
+              ...categories,
+            },
+            realSourceUrl: current.realSourceUrl ?? resolved.realSourceUrl,
           );
         });
+      }
+      if (_isBookmarked(post)) {
+        final encoded = <String, String>{
+          for (final entry in merged.entries)
+            if (entry.value != TagCategory.unknown) entry.key: entry.value.name,
+        };
+        if (encoded.isNotEmpty) {
+          unawaited(() async {
+            try {
+              await ref.read(bookmarksDaoProvider).updateBookmarkTagCategories(
+                    profileId: widget.args.profileId,
+                    postId: post.postId,
+                    tagCategories: encoded,
+                  );
+            } catch (_) {
+              // Persisting resolved categories is best-effort.
+            }
+          }());
+        }
       }
     }
     return categories;
