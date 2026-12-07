@@ -307,5 +307,264 @@ void main() {
 
       expect(await adapter.validateCredentials(), isFalse);
     });
+
+    test(
+        'parses current e621/e926 top-level list, files/stats/has/flat-tags schema, single post, and pools',
+        () async {
+      final mockHttp = _RecordingAdapter((options) async {
+        if (options.uri.path == '/posts.json' &&
+            options.uri.queryParameters['tags'] == 'id:6900100,6900099') {
+          return _jsonResponse(<Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 6900099,
+              'created_at': '2026-12-07T03:00:00.000-05:00',
+              'files': <String, dynamic>{
+                'meta': <String, dynamic>{
+                  'md5': '11111111111111111111111111111111',
+                  'ext': 'jpg',
+                  'has_sample': true,
+                },
+                'original': <String, dynamic>{
+                  'width': 1500,
+                  'height': 1700,
+                  'url': 'https://static1.e621.net/data/11/11/6900099.jpg',
+                },
+                'preview': <String, dynamic>{
+                  'width': 256,
+                  'height': 290,
+                  'jpg':
+                      'https://static1.e621.net/data/preview/11/11/6900099.jpg',
+                  'webp':
+                      'https://static1.e621.net/data/preview/11/11/6900099.webp',
+                },
+                'sample': <String, dynamic>{
+                  'width': 850,
+                  'height': 963,
+                  'jpg':
+                      'https://static1.e621.net/data/sample/11/11/6900099.jpg',
+                  'webp':
+                      'https://static1.e621.net/data/sample/11/11/6900099.webp',
+                },
+              },
+              'stats': <String, dynamic>{
+                'score': <String, dynamic>{'up': 120, 'down': -4, 'total': 116},
+              },
+              'flags': <String, dynamic>{'deleted': false},
+              'has': <String, dynamic>{
+                'parent': false,
+                'children': true,
+                'active_children': true,
+              },
+              'relationships': <String, dynamic>{
+                'parent_id': null,
+                'children': <int>[6900105],
+              },
+              'pools': <int>[777],
+              'rating': 's',
+              'sources': <String>['https://example.invalid/art/6900099'],
+              'tags': <String>['fox', 'solo', 'forest', 'fox'],
+            },
+            <String, dynamic>{
+              'id': 6900100,
+              'created_at': '2026-12-07T03:01:00.000-05:00',
+              'files': <String, dynamic>{
+                'meta': <String, dynamic>{
+                  'md5': '22222222222222222222222222222222',
+                  'ext': 'webm',
+                  'has_sample': true,
+                },
+                'original': <String, dynamic>{
+                  'width': 720,
+                  'height': 720,
+                  'url': 'https://static1.e621.net/data/22/22/6900100.webm',
+                },
+                'preview': <String, dynamic>{
+                  'webp':
+                      'https://static1.e621.net/data/preview/22/22/6900100.webp',
+                },
+                'sample': <String, dynamic>{
+                  'jpg':
+                      'https://static1.e621.net/data/sample/22/22/6900100.jpg',
+                },
+                'video': <String, dynamic>{
+                  'has': true,
+                  'original': <String, dynamic>{
+                    'url': 'https://static1.e621.net/data/22/22/6900100.webm',
+                  },
+                },
+              },
+              'stats': <String, dynamic>{
+                'score': <String, dynamic>{'total': 42},
+              },
+              'flags': <String, dynamic>{'deleted': false},
+              'has': <String, dynamic>{'children': false},
+              'relationships': <String, dynamic>{
+                'parent_id': 6900099,
+                'children': <int>[],
+              },
+              'pools': <int>[777],
+              'rating': 'q',
+              'tags': <String>['animated', 'fox'],
+            },
+          ]);
+        }
+        if (options.uri.path == '/posts.json') {
+          return _jsonResponse(<Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 6900100,
+              'files': <String, dynamic>{
+                'meta': <String, dynamic>{
+                  'md5': '22222222222222222222222222222222',
+                  'ext': 'webm',
+                },
+                'original': <String, dynamic>{
+                  'width': 720,
+                  'height': 720,
+                  'url': 'https://static1.e621.net/data/22/22/6900100.webm',
+                },
+                'preview': <String, dynamic>{
+                  'jpg':
+                      'https://static1.e621.net/data/preview/22/22/6900100.jpg',
+                },
+                'sample': <String, dynamic>{
+                  'webp':
+                      'https://static1.e621.net/data/sample/22/22/6900100.webp',
+                },
+              },
+              'stats': <String, dynamic>{
+                'score': <String, dynamic>{'total': 42},
+              },
+              'flags': <String, dynamic>{'deleted': false},
+              'has': <String, dynamic>{'active_children': true},
+              'relationships': <String, dynamic>{'parent_id': null},
+              'pools': <int>[777],
+              'rating': 'e',
+              'tags': <String>['fox', 'night'],
+            },
+            <String, dynamic>{
+              'id': 6900090,
+              'flags': <String, dynamic>{'deleted': true},
+              'files': <String, dynamic>{},
+            },
+          ]);
+        }
+        if (options.uri.path == '/posts/6900099.json') {
+          return _jsonResponse(<String, dynamic>{
+            'id': 6900099,
+            'files': <String, dynamic>{
+              'meta': <String, dynamic>{'ext': 'png'},
+              'original': <String, dynamic>{
+                'width': 640,
+                'height': 480,
+                'url': 'https://static1.e621.net/data/11/11/6900099.png',
+              },
+              'preview': <String, dynamic>{
+                'jpg':
+                    'https://static1.e621.net/data/preview/11/11/6900099.jpg',
+              },
+            },
+            'stats': <String, dynamic>{
+              'score': <String, dynamic>{'total': 9},
+            },
+            'flags': <String, dynamic>{'deleted': false},
+            'pools': <int>[777],
+            'rating': 's',
+            'tags': <String>['fox'],
+          });
+        }
+        if (options.uri.path == '/pools.json') {
+          return _jsonResponse(<Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 777,
+              'name': 'Synthetic_Comic',
+              'post_ids': <int>[6900100, 6900099],
+              'post_count': 2,
+              'category': 'series',
+              'is_active': true,
+            },
+          ]);
+        }
+        return _jsonResponse(<dynamic>[]);
+      });
+
+      final dio = KitsuHttpClient.createDio(
+        authConfig: E621Adapter.buildAuthConfig(context, creds),
+        httpClientAdapter: mockHttp,
+      );
+      addTearDown(dio.close);
+      final adapter = E621Adapter(
+        siteContext: context,
+        dio: dio,
+        credentials: creds,
+      );
+
+      final feed = await adapter.fetchPosts(const FeedPageRequest(limit: 2));
+      expect(feed.rawPostCount, 2);
+      expect(feed.rawMinPostId, 6900090);
+      expect(feed.nextCursor, '6900090');
+      expect(feed.posts, hasLength(1));
+      final feedPost = feed.posts.single;
+      expect(feedPost.postId, '6900100');
+      expect(feedPost.md5, '22222222222222222222222222222222');
+      expect(feedPost.originalUrl,
+          'https://static1.e621.net/data/22/22/6900100.webm');
+      expect(feedPost.thumbnailUrl,
+          'https://static1.e621.net/data/preview/22/22/6900100.jpg');
+      expect(feedPost.sampleUrl,
+          'https://static1.e621.net/data/sample/22/22/6900100.webp');
+      expect(feedPost.width, 720);
+      expect(feedPost.height, 720);
+      expect(feedPost.score, 42);
+      expect(feedPost.isVideo, isTrue);
+      expect(feedPost.hasChildren, isTrue);
+      expect(feedPost.rating, PostRating.explicit);
+      expect(feedPost.tags, <String>['fox', 'night']);
+      expect(feedPost.rawMetadata?['pool_ids'], <int>[777]);
+
+      final single = await adapter.fetchPostById('6900099');
+      expect(single?.postId, '6900099');
+      expect(single?.originalUrl,
+          'https://static1.e621.net/data/11/11/6900099.png');
+      expect(single?.score, 9);
+
+      final pools = await adapter.fetchPoolsForPost('6900099');
+      expect(pools, hasLength(1));
+      expect(pools.single.id, '777');
+
+      final poolPosts = await adapter.fetchPoolPosts(pools.single);
+      expect(poolPosts.map((p) => p.postId).toList(),
+          <String>['6900100', '6900099']);
+      expect(poolPosts.first.thumbnailUrl,
+          'https://static1.e621.net/data/preview/22/22/6900100.webp');
+      expect(poolPosts.last.tags, <String>['fox', 'solo', 'forest']);
+      expect(poolPosts.last.hasChildren, isTrue);
+      expect(poolPosts.last.score, 116);
+    });
+
+    test('validateCredentials rejects non-JSON HTML 200 payload', () async {
+      final mockHttp = _RecordingAdapter(
+        (_) async => ResponseBody.fromString(
+          '<html><body>Challenge</body></html>',
+          200,
+          headers: const <String, List<String>>{
+            Headers.contentTypeHeader: <String>['text/html'],
+          },
+        ),
+      );
+      final dio = KitsuHttpClient.createDio(httpClientAdapter: mockHttp);
+      addTearDown(dio.close);
+      final adapter = E621Adapter(siteContext: context, dio: dio);
+
+      await expectLater(
+        adapter.validateCredentials(),
+        throwsA(
+          isA<KitsuNetworkException>().having(
+            (e) => e.code,
+            'code',
+            NetworkErrorCode.invalidResponse,
+          ),
+        ),
+      );
+    });
   });
 }

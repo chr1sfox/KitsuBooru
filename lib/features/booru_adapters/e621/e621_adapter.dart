@@ -252,11 +252,11 @@ class E621Adapter
         );
       }
 
-      final rawPost = decoded['post'];
-      if (rawPost is! Map) {
+      final rawPost = _extractSinglePostMap(decoded);
+      if (rawPost == null) {
         return null;
       }
-      return _parsePost(Map<String, dynamic>.from(rawPost));
+      return _parsePost(rawPost);
     } on KitsuNetworkException catch (e) {
       if (e.code == NetworkErrorCode.notFound ||
           e.code == NetworkErrorCode.postDeleted) {
@@ -370,13 +370,15 @@ class E621Adapter
         cancelToken: cancelToken,
       );
       final decoded = _decodeJsonIfString(postResponse.data);
-      if (decoded is! Map || decoded['post'] is! Map) {
+      final rawPost =
+          decoded is Map ? _extractSinglePostMap(decoded) : null;
+      if (rawPost == null) {
         throw const KitsuNetworkException(
           code: NetworkErrorCode.invalidResponse,
           message: 'Unexpected e621 post payload',
         );
       }
-      final rawIds = (decoded['post'] as Map)['pools'];
+      final rawIds = rawPost['pools'];
       final poolIds = rawIds is List
           ? rawIds.whereType<int>().where((id) => id > 0).toList()
           : const <int>[];
@@ -598,7 +600,7 @@ class E621Adapter
       final path = siteContext.authType == AuthType.anonymous
           ? '$_apiBaseUrl/posts.json'
           : '$_apiBaseUrl/favorites.json';
-      await KitsuHttpClient.guard(
+      final response = await KitsuHttpClient.guard(
         () => dio.get<dynamic>(
           path,
           queryParameters: const <String, dynamic>{'limit': 1},
@@ -606,6 +608,21 @@ class E621Adapter
           cancelToken: cancelToken,
         ),
       );
+      final decoded = _decodeJsonIfString(response.data);
+      if (decoded is Map && decoded['success'] == false) {
+        throw KitsuNetworkException(
+          code: NetworkErrorCode.invalidResponse,
+          host: SafeLogSanitizer.safeHost(Uri.tryParse(_apiBaseUrl)),
+          message: 'e621 API returned an error response',
+        );
+      }
+      if (decoded != null && decoded is! List && decoded is! Map) {
+        throw KitsuNetworkException(
+          code: NetworkErrorCode.invalidResponse,
+          host: SafeLogSanitizer.safeHost(Uri.tryParse(_apiBaseUrl)),
+          message: 'Unexpected e621 validation payload',
+        );
+      }
       return true;
     } on KitsuNetworkException catch (e) {
       if (e.isAuthError) {
@@ -693,11 +710,33 @@ class E621Adapter
     }
   }
 
+  Map<String, dynamic>? _extractSinglePostMap(Map<dynamic, dynamic> decoded) {
+    final host = SafeLogSanitizer.safeHost(Uri.tryParse(_apiBaseUrl));
+    final wrapped = decoded['post'];
+    if (wrapped is Map) {
+      return Map<String, dynamic>.from(wrapped);
+    }
+    if (decoded['success'] == false) {
+      throw KitsuNetworkException(
+        code: NetworkErrorCode.invalidResponse,
+        host: host.isEmpty ? null : host,
+        message: 'e621 API returned an error response',
+      );
+    }
+    if (_parseInt(decoded['id']) != null) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    return null;
+  }
+
   List<dynamic> _extractPostList(dynamic data) {
     final host = SafeLogSanitizer.safeHost(Uri.tryParse(_apiBaseUrl));
     final decoded = _decodeJsonIfString(data);
     if (decoded == null) {
       return const <dynamic>[];
+    }
+    if (decoded is List) {
+      return decoded;
     }
     if (decoded is Map) {
       final posts = decoded['posts'];
@@ -725,26 +764,45 @@ class E621Adapter
       return null;
     }
 
-    final flags = map['flags'] is Map
-        ? Map<String, dynamic>.from(map['flags'] as Map)
-        : const <String, dynamic>{};
+    final flags = _asMap(map['flags']);
     if (flags['deleted'] == true) {
       return null;
     }
 
-    final file = map['file'] is Map
-        ? Map<String, dynamic>.from(map['file'] as Map)
-        : const <String, dynamic>{};
-    final preview = map['preview'] is Map
-        ? Map<String, dynamic>.from(map['preview'] as Map)
-        : const <String, dynamic>{};
-    final sample = map['sample'] is Map
-        ? Map<String, dynamic>.from(map['sample'] as Map)
-        : const <String, dynamic>{};
+    // Legacy e621 schema (`file`/`preview`/`sample`).
+    final file = _asMap(map['file']);
+    final preview = _asMap(map['preview']);
+    final sample = _asMap(map['sample']);
 
-    final originalUrl = _normalizeUrl(_nonEmptyString(file['url']));
-    final previewUrl = _normalizeUrl(_nonEmptyString(preview['url']));
-    final sampleUrl = _normalizeUrl(_nonEmptyString(sample['url']));
+    // Current e621/e926 schema (`files.{meta,original,preview,sample,video}`).
+    final files = _asMap(map['files']);
+    final filesMeta = _asMap(files['meta']);
+    final filesOriginal = _asMap(files['original']);
+    final filesPreview = _asMap(files['preview']);
+    final filesSample = _asMap(files['sample']);
+    final filesVideo = _asMap(files['video']);
+    final filesVideoOriginal = _asMap(filesVideo['original']);
+    final filesVideoVariants = _asMap(filesVideo['variants']);
+    final filesVideoMp4 = _asMap(filesVideoVariants['mp4']);
+
+    final originalUrl = _normalizeUrl(
+      _nonEmptyString(file['url']) ??
+          _nonEmptyString(filesOriginal['url']) ??
+          _nonEmptyString(filesVideoOriginal['url']) ??
+          _nonEmptyString(filesVideoMp4['url']),
+    );
+    final previewUrl = _normalizeUrl(
+      _nonEmptyString(preview['url']) ??
+          _nonEmptyString(filesPreview['url']) ??
+          _nonEmptyString(filesPreview['jpg']) ??
+          _nonEmptyString(filesPreview['webp']),
+    );
+    final sampleUrl = _normalizeUrl(
+      _nonEmptyString(sample['url']) ??
+          _nonEmptyString(filesSample['url']) ??
+          _nonEmptyString(filesSample['jpg']) ??
+          _nonEmptyString(filesSample['webp']),
+    );
 
     if (originalUrl == null && previewUrl == null && sampleUrl == null) {
       return null;
@@ -777,23 +835,38 @@ class E621Adapter
       readTagGroup('meta', TagCategory.meta);
       readTagGroup('lore', TagCategory.lore);
       readTagGroup('invalid', TagCategory.unknown);
+    } else if (map['tags'] is List) {
+      final seenTags = <String>{};
+      for (final entry in map['tags'] as List) {
+        final tag = _nonEmptyString(entry);
+        if (tag != null && seenTags.add(tag)) {
+          tags.add(tag);
+        }
+      }
     }
 
+    final stats = _asMap(map['stats']);
+    final statsScore = _asMap(stats['score']);
     final scoreMap = map['score'] is Map
         ? Map<String, dynamic>.from(map['score'] as Map)
         : null;
-    final score = scoreMap != null
-        ? _parseInt(scoreMap['total'])
-        : _parseInt(map['score']);
+    final score = _parseInt(statsScore['total']) ??
+        _parseInt(stats['score']) ??
+        (scoreMap != null
+            ? _parseInt(scoreMap['total'])
+            : _parseInt(map['score']));
 
-    final relationships = map['relationships'] is Map
-        ? Map<String, dynamic>.from(map['relationships'] as Map)
-        : const <String, dynamic>{};
+    final relationships = _asMap(map['relationships']);
+    final hasMap = _asMap(map['has']);
     final parentIdNum = _parseInt(relationships['parent_id']);
     final parentId =
         parentIdNum != null && parentIdNum > 0 ? parentIdNum.toString() : null;
     final hasChildren = relationships['has_children'] == true ||
-        relationships['has_active_children'] == true;
+        relationships['has_active_children'] == true ||
+        hasMap['children'] == true ||
+        hasMap['active_children'] == true ||
+        (relationships['children'] is List &&
+            (relationships['children'] as List).isNotEmpty);
 
     String? realSourceUrl;
     if (map['sources'] is List) {
@@ -807,7 +880,9 @@ class E621Adapter
     }
 
     final mediaFormat = _normalizeExtension(
-      _nonEmptyString(file['ext']) ?? _extractExtension(originalUrl),
+      _nonEmptyString(file['ext']) ??
+          _nonEmptyString(filesMeta['ext']) ??
+          _extractExtension(originalUrl),
     );
     final isVideo = _isVideoFormat(mediaFormat);
     final isAnimated = isVideo ||
@@ -822,15 +897,21 @@ class E621Adapter
     return BooruPost(
       postId: postId,
       numericId: numericId,
-      md5: _nonEmptyString(file['md5']),
+      md5: _nonEmptyString(file['md5']) ?? _nonEmptyString(filesMeta['md5']),
       sourceUrl: buildPostPageUrl(postId),
       realSourceUrl: realSourceUrl,
       thumbnailUrl: previewUrl,
       sampleUrl: sampleUrl,
       originalUrl: originalUrl,
       mediaFormat: mediaFormat,
-      width: _parseDouble(file['width']),
-      height: _parseDouble(file['height']),
+      width: _parseDouble(file['width']) ??
+          _parseDouble(filesOriginal['width']) ??
+          _parseDouble(filesSample['width']) ??
+          _parseDouble(filesPreview['width']),
+      height: _parseDouble(file['height']) ??
+          _parseDouble(filesOriginal['height']) ??
+          _parseDouble(filesSample['height']) ??
+          _parseDouble(filesPreview['height']),
       rating: _parseRating(map['rating']?.toString()),
       score: score,
       tags: tags,
@@ -907,12 +988,26 @@ class E621Adapter
     return trimmed;
   }
 
+  static Map<String, dynamic> _asMap(dynamic raw) {
+    if (raw is Map) {
+      return Map<String, dynamic>.from(raw);
+    }
+    return const <String, dynamic>{};
+  }
+
   static dynamic _decodeJsonIfString(dynamic data) {
     if (data == null) return null;
     if (data is String) {
       final trimmed = data.trim();
       if (trimmed.isEmpty) return null;
-      return jsonDecode(trimmed);
+      try {
+        return jsonDecode(trimmed);
+      } on FormatException {
+        throw const KitsuNetworkException(
+          code: NetworkErrorCode.invalidResponse,
+          message: 'Invalid JSON response from e621',
+        );
+      }
     }
     return data;
   }
