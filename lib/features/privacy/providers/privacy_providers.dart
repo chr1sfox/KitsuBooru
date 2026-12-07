@@ -100,26 +100,34 @@ class AppLockController extends Notifier<AppLockUiState> {
     return false;
   }
 
-  Future<bool> unlockWithBiometrics(
+  Future<bool> authenticateWithBiometrics(
       {required String title,
       String? subtitle,
       required String negativeText}) async {
     if (_biometricInProgress) return false;
-    final generation = _generation;
     _biometricInProgress = true;
     try {
-      final success = await ref
+      return await ref
           .read(privacyPlatformServiceProvider)
           .authenticateBiometric(
               title: title, subtitle: subtitle, negativeText: negativeText);
-      if (success && generation == _generation) {
-        unlockDirect();
-        return true;
-      }
-      return false;
     } finally {
       _biometricInProgress = false;
     }
+  }
+
+  Future<bool> unlockWithBiometrics(
+      {required String title,
+      String? subtitle,
+      required String negativeText}) async {
+    final generation = _generation;
+    final success = await authenticateWithBiometrics(
+        title: title, subtitle: subtitle, negativeText: negativeText);
+    if (success && generation == _generation) {
+      unlockDirect();
+      return true;
+    }
+    return false;
   }
 
   void lockNow() {

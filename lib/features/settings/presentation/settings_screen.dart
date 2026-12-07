@@ -148,6 +148,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       .showSnackBar(SnackBar(content: Text(l[text])));
 
   bool _privacyBusy = false;
+  Future<bool> Function()? _settingsBiometricVerifier() {
+    final prefs = ref.read(kitsuSettingsControllerProvider).valueOrNull;
+    final available = ref.read(biometricsAvailableProvider).valueOrNull == true;
+    if (prefs?.biometricUnlockEnabled != true || !available) return null;
+    final l = AppLocalizations.of(context);
+    final cancelLabel = MaterialLocalizations.of(context).cancelButtonLabel;
+    return () => ref
+        .read(appLockControllerProvider.notifier)
+        .authenticateWithBiometrics(
+          title: l.privacyLockTitle,
+          subtitle: l.privacyBiometricReason,
+          negativeText: cancelLabel,
+        );
+  }
+
   Future<void> _toggleLock(bool enabled) async {
     if (_privacyBusy) return;
     _privacyBusy = true;
@@ -166,9 +181,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               .showSnackBar(SnackBar(content: Text(strings.privacyPinSaved)));
         }
       } else {
-        final verified =
-            await showPinVerifyDialog(context, verifyPin: service.verifyPin);
-        if (!verified) return;
+        if (await service.hasPin()) {
+          if (!mounted) return;
+          final verified = await showPinVerifyDialog(
+            context,
+            verifyPin: service.verifyPin,
+            verifyBiometric: _settingsBiometricVerifier(),
+          );
+          if (!verified) return;
+        }
         await controller.setAppLockEnabled(false);
         await controller.setBiometricUnlockEnabled(false);
         await service.clearPin();
@@ -190,9 +211,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _privacyBusy = true;
     try {
       final service = ref.read(appLockServiceProvider);
-      final verified =
-          await showPinVerifyDialog(context, verifyPin: service.verifyPin);
-      if (!mounted || !verified) return;
+      if (await service.hasPin()) {
+        if (!mounted) return;
+        final verified = await showPinVerifyDialog(
+          context,
+          verifyPin: service.verifyPin,
+          verifyBiometric: _settingsBiometricVerifier(),
+        );
+        if (!mounted || !verified) return;
+      }
+      if (!mounted) return;
       final pin = await showPinSetupDialog(context, isChanging: true);
       if (pin == null) return;
       await service.setPin(pin);

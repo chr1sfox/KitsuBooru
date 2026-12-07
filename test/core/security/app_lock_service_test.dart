@@ -68,6 +68,7 @@ void main() {
       '{"v":1,"iter":999999999,"salt":"AA==","hash":"AA=="}'
     ]) {
       await store.write(AppLockService.pinStorageKey, payload);
+      expect(await service.hasPin(), isFalse);
       expect(await service.verifyPin('1234'), isFalse);
     }
   });

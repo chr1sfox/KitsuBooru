@@ -218,7 +218,10 @@ class KitsuBackupExporter {
       dynamic clean(dynamic node) {
         if (node is Map) {
           return Map<String, dynamic>.fromEntries(node.entries
-              .where((e) => e.key != 'customDownloadTreeUri')
+              .where((e) =>
+                  e.key != 'customDownloadTreeUri' &&
+                  e.key != 'appLockEnabled' &&
+                  e.key != 'biometricUnlockEnabled')
               .map((e) => MapEntry(e.key.toString(), clean(e.value))));
         }
         if (node is List) return node.map(clean).toList();

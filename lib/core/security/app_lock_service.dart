@@ -236,8 +236,29 @@ class AppLockService {
   final PrivacySecretStore _store;
   static bool isValidPinFormat(String pin) =>
       RegExp(r'^[0-9]{4,6}$').hasMatch(pin);
+  static ({Uint8List salt, Uint8List hash, int iter})? _parseRecord(
+      String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final data = jsonDecode(raw);
+      if (data is! Map<String, dynamic> ||
+          data['v'] != 1 ||
+          data['iter'] != _iterations ||
+          data['salt'] is! String ||
+          data['hash'] is! String) {
+        return null;
+      }
+      final salt = base64Decode(data['salt'] as String);
+      final hash = base64Decode(data['hash'] as String);
+      if (salt.length != 16 || hash.length != 32) return null;
+      return (salt: salt, hash: hash, iter: data['iter'] as int);
+    } on FormatException {
+      return null;
+    }
+  }
+
   Future<bool> hasPin() async =>
-      (await _store.read(pinStorageKey))?.isNotEmpty ?? false;
+      _parseRecord(await _store.read(pinStorageKey)) != null;
   Future<void> setPin(String pin) async {
     if (!isValidPinFormat(pin)) {
       throw ArgumentError('PIN must contain 4 to 6 digits');
@@ -258,24 +279,11 @@ class AppLockService {
 
   Future<bool> verifyPin(String pin) async {
     if (!isValidPinFormat(pin)) return false;
-    final raw = await _store.read(pinStorageKey);
-    if (raw == null || raw.isEmpty) return false;
-    try {
-      final data = jsonDecode(raw);
-      if (data is! Map<String, dynamic> ||
-          data['v'] != 1 ||
-          data['iter'] != _iterations ||
-          data['salt'] is! String ||
-          data['hash'] is! String) return false;
-      final salt = base64Decode(data['salt'] as String),
-          expected = base64Decode(data['hash'] as String);
-      if (salt.length != 16 || expected.length != 32) return false;
-      return _constantTimeEquals(
-          pbkdf2HmacSha256(utf8.encode(pin), salt, data['iter'] as int),
-          expected);
-    } on FormatException {
-      return false;
-    }
+    final record = _parseRecord(await _store.read(pinStorageKey));
+    if (record == null) return false;
+    return _constantTimeEquals(
+        pbkdf2HmacSha256(utf8.encode(pin), record.salt, record.iter),
+        record.hash);
   }
 
   Future<void> clearPin() => _store.delete(pinStorageKey);

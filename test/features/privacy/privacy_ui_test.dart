@@ -230,4 +230,27 @@ void main() {
     expect(container.read(appLockControllerProvider).isLocked, isFalse);
     expect(container.read(appLockControllerProvider).backgroundedAt, isNull);
   });
+
+  testWidgets('PIN verify dialog accepts biometric verification fallback',
+      (tester) async {
+    bool? result;
+    await tester.pumpWidget(app(Builder(
+      builder: (context) => TextButton(
+        onPressed: () async {
+          result = await showPinVerifyDialog(
+            context,
+            verifyPin: (_) async => false,
+            verifyBiometric: () async => true,
+          );
+        },
+        child: const Text('Open'),
+      ),
+    )));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('privacy-dialog-biometric-btn')));
+    await tester.pumpAndSettle();
+    expect(result, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
