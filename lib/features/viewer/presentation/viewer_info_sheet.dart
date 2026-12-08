@@ -75,8 +75,19 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
     if (missing.isEmpty) return;
     try {
       final categories = await loader(missing, cancelToken: _categoryCancel);
-      if (!mounted) return;
-      setState(() => _tagCategories.addAll(categories));
+      if (!mounted || categories.isEmpty) return;
+      var changed = false;
+      for (final entry in categories.entries) {
+        if (entry.value == TagCategory.unknown) continue;
+        if (_tagCategories[entry.key] != entry.value &&
+            widget.post.tagCategories[entry.key] != entry.value) {
+          changed = true;
+          break;
+        }
+      }
+      if (changed) {
+        setState(() => _tagCategories.addAll(categories));
+      }
     } catch (_) {
       // Tags remain usable when optional category enrichment is unavailable.
     }
@@ -268,10 +279,14 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
               () => [])
           .add(tag);
     }
+    for (final list in groups.values) {
+      list.sort();
+    }
 
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * .8,
       child: ListView(
+        key: PageStorageKey<String>('viewer-info-scroll-${post.postId}'),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
           const SizedBox(height: 4),

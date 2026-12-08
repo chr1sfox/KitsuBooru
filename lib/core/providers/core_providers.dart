@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../booru/tag_category_cache.dart';
 import '../database/daos/blacklists_dao.dart';
 import '../database/daos/bookmarks_dao.dart';
 import '../database/daos/feed_sessions_dao.dart';
@@ -54,4 +57,15 @@ final profileRepositoryProvider = Provider<ProfileRepository>((ref) {
     database: ref.watch(kitsuDatabaseProvider),
     credentialStore: ref.watch(secureCredentialStoreProvider),
   );
+});
+
+/// Persistent, server-scoped LRU + TTL cache for Booru tag categories.
+final tagCategoryCacheProvider = Provider<PersistentTagCategoryCache>((ref) {
+  final isTest = Platform.environment.containsKey('FLUTTER_TEST');
+  final cache = PersistentTagCategoryCache(
+    storage: isTest ? InMemoryTagCategoryCacheStorage() : null,
+    flushDebounce: isTest ? Duration.zero : const Duration(milliseconds: 600),
+  );
+  ref.onDispose(cache.dispose);
+  return cache;
 });

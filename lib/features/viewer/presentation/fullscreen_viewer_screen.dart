@@ -50,10 +50,17 @@ class _FullscreenViewerScreenState
   final _quality = <int, ViewerQuality>{};
   final _refreshed = <int, BooruPost>{};
   final _tagCategoryCache = <String, Map<String, TagCategory>>{};
+  final _inFlightCategoryLoads = <String, Future<Map<String, TagCategory>>>{};
+  CancelToken _prefetchCancel = CancelToken();
   final _bookmarks = <String, bool>{};
   final _bookmarkPending = <String>{};
 
   BooruPost get _post => _refreshed[_index] ?? widget.args.posts[_index];
+
+  String get _serverCacheKey => PersistentTagCategoryCache.serverKeyFor(
+        apiType: widget.args.apiType,
+        baseUrl: widget.args.baseUrl ?? widget.args.apiType.name,
+      );
 
   @override
   void initState() {
@@ -64,6 +71,7 @@ class _FullscreenViewerScreenState
     _videos = ViewerVideoControllerLifecycle(
         ref.read(viewerVideoControllerFactoryProvider));
     unawaited(_setSystemUi(SystemUiMode.immersiveSticky));
+    unawaited(_scheduleCategoryPrefetch(_index));
   }
 
   Future<void> _setSystemUi(SystemUiMode mode) async {
@@ -76,6 +84,7 @@ class _FullscreenViewerScreenState
 
   @override
   void dispose() {
+    _prefetchCancel.cancel();
     unawaited(_videos.close());
     _pages.dispose();
     unawaited(_setSystemUi(widget.restoreSystemUiMode));
@@ -216,6 +225,79 @@ class _FullscreenViewerScreenState
         BooruApiType.moebooru,
       }.contains(widget.args.apiType);
 
+  Future<void> _scheduleCategoryPrefetch(int centerIndex) async {
+    _prefetchCancel.cancel();
+    final cancel = CancelToken();
+    _prefetchCancel = cancel;
+
+    final persistent = ref.read(tagCategoryCacheProvider);
+    final serverKey = _serverCacheKey;
+    await persistent.hydrate(serverKey);
+    if (!mounted || cancel.isCancelled) return;
+
+    // Candidate window: current post first, then immediate ±1 neighbors only.
+    final indices = <int>[
+      centerIndex,
+      if (centerIndex + 1 < widget.args.posts.length) centerIndex + 1,
+      if (centerIndex - 1 >= 0) centerIndex - 1,
+    ];
+
+    // Passively seed persistent cache with any categories already returned by the API.
+    for (final i in indices) {
+      if (i < 0 || i >= widget.args.posts.length) continue;
+      final post = _refreshed[i] ?? widget.args.posts[i];
+      if (post.tagCategories.isNotEmpty) {
+        unawaited(persistent.putAll(serverKey, post.tagCategories));
+      }
+    }
+
+    if (!_supportsTagCategoryLookup || widget.args.loadTagCategories != null) {
+      return;
+    }
+
+    // Only prefetch remotely when a full app ProviderScope with DB is present.
+    if (!ProviderScope.containerOf(context, listen: false)
+        .exists(kitsuDatabaseProvider)) {
+      return;
+    }
+
+    // Bounded sequential prefetch (max 1 in-flight request at a time) for current ±1.
+    for (final i in indices) {
+      if (!mounted || cancel.isCancelled) return;
+      if (i < 0 || i >= widget.args.posts.length) continue;
+      final post = _refreshed[i] ?? widget.args.posts[i];
+      if (post.tags.isEmpty) continue;
+      final warm = persistent.lookupSync(serverKey, post.tags);
+      final missing = post.tags
+          .toSet()
+          .where((tag) =>
+              (post.tagCategories[tag] ?? TagCategory.unknown) ==
+                  TagCategory.unknown &&
+              !warm.containsKey(tag))
+          .toList(growable: false);
+      if (missing.isEmpty) continue;
+      try {
+        await _loadTagCategories(post, missing, cancelToken: cancel);
+      } catch (_) {
+        // Prefetch is strictly best-effort and must never disturb viewing.
+      }
+    }
+  }
+
+  BooruPost _enrichPostWithWarmCategories(BooruPost post) {
+    final persistent = ref.read(tagCategoryCacheProvider);
+    final warm = persistent.lookupSync(_serverCacheKey, post.tags);
+    final local = _tagCategoryCache[post.postId];
+    if (warm.isEmpty && (local == null || local.isEmpty)) return post;
+    return post.copyWith(
+      tagCategories: <String, TagCategory>{
+        ...warm,
+        if (local != null) ...local,
+        ...post.tagCategories,
+      },
+    );
+  }
+
   Future<void> _info(BooruPost post) async {
     final index = _index;
     if (_needsPostPageResolution(post)) {
@@ -223,13 +305,14 @@ class _FullscreenViewerScreenState
       if (!mounted || index != _index) return;
       post = _refreshed[index] ?? post;
     }
+    final enriched = _enrichPostWithWarmCategories(post);
     showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
         showDragHandle: true,
         builder: (_) => ViewerInfoSheet(
-            post: post,
+            post: enriched,
             args: widget.args,
             labels: widget.labels,
             run: _run,
@@ -238,7 +321,7 @@ class _FullscreenViewerScreenState
             loadTagCategories: widget.args.loadTagCategories ??
                 (_supportsTagCategoryLookup
                     ? (tagNames, {CancelToken? cancelToken}) =>
-                        _loadTagCategories(post, tagNames,
+                        _loadTagCategories(enriched, tagNames,
                             cancelToken: cancelToken)
                     : null),
             loadRelatedPosts: _loadRelatedPosts));
@@ -269,8 +352,57 @@ class _FullscreenViewerScreenState
     List<String> tagNames, {
     CancelToken? cancelToken,
   }) async {
-    final cached = _tagCategoryCache[post.postId];
-    if (cached != null && cached.isNotEmpty) return cached;
+    final persistent = ref.read(tagCategoryCacheProvider);
+    final serverKey = _serverCacheKey;
+    final fromPersistent = await persistent.lookup(serverKey, tagNames);
+    if (cancelToken?.isCancelled ?? false) return {};
+
+    final localCached = _tagCategoryCache[post.postId];
+    final known = <String, TagCategory>{
+      ...fromPersistent,
+      if (localCached != null) ...localCached,
+      ...post.tagCategories,
+    };
+
+    final stillMissing = tagNames
+        .toSet()
+        .where((tag) => (known[tag] ?? TagCategory.unknown) == TagCategory.unknown)
+        .toList(growable: false);
+    if (stillMissing.isEmpty) {
+      return known;
+    }
+
+    final existingInFlight = _inFlightCategoryLoads[post.postId];
+    if (existingInFlight != null) {
+      final resolved = await existingInFlight;
+      return <String, TagCategory>{...known, ...resolved};
+    }
+
+    final future = _fetchMissingTagCategories(
+      post: post,
+      missingTagNames: stillMissing,
+      serverKey: serverKey,
+      persistent: persistent,
+      cancelToken: cancelToken,
+    );
+    _inFlightCategoryLoads[post.postId] = future;
+    try {
+      final fetched = await future;
+      return <String, TagCategory>{...known, ...fetched};
+    } finally {
+      if (identical(_inFlightCategoryLoads[post.postId], future)) {
+        _inFlightCategoryLoads.remove(post.postId);
+      }
+    }
+  }
+
+  Future<Map<String, TagCategory>> _fetchMissingTagCategories({
+    required BooruPost post,
+    required List<String> missingTagNames,
+    required String serverKey,
+    required PersistentTagCategoryCache persistent,
+    CancelToken? cancelToken,
+  }) async {
     final adapter = await ref
         .read(booruAdapterForProfileProvider(widget.args.profileId).future);
     if (cancelToken?.isCancelled ?? false) return {};
@@ -278,7 +410,7 @@ class _FullscreenViewerScreenState
     var resolved = await _resolveCategoriesFromAdapter(
       adapter,
       post,
-      tagNames,
+      missingTagNames,
       cancelToken: cancelToken,
     );
     if (cancelToken?.isCancelled ?? false) return {};
@@ -307,7 +439,7 @@ class _FullscreenViewerScreenState
             resolved = await _resolveCategoriesFromAdapter(
               siblingAdapter,
               post,
-              tagNames,
+              missingTagNames,
               cancelToken: cancelToken,
             );
             if (resolved.categories.isNotEmpty) break;
@@ -321,6 +453,7 @@ class _FullscreenViewerScreenState
     if (cancelToken?.isCancelled ?? false) return {};
     final categories = resolved.categories;
     if (categories.isNotEmpty) {
+      unawaited(persistent.putAll(serverKey, categories));
       final merged = <String, TagCategory>{
         ...post.tagCategories,
         ...categories,
@@ -457,10 +590,13 @@ class _FullscreenViewerScreenState
                   ? const NeverScrollableScrollPhysics()
                   : const PageScrollPhysics(),
               itemCount: widget.args.posts.length,
-              onPageChanged: (index) => setState(() {
-                _index = index;
-                _zoomed = false;
-              }),
+              onPageChanged: (index) {
+                setState(() {
+                  _index = index;
+                  _zoomed = false;
+                });
+                unawaited(_scheduleCategoryPrefetch(index));
+              },
               itemBuilder: (_, index) => ViewerMediaPage(
                 key: ValueKey('viewer-page-$index'),
                 post: _refreshed[index] ?? widget.args.posts[index],
