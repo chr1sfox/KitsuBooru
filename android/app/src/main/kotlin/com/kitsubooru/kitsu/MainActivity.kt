@@ -38,6 +38,8 @@ import java.io.IOException
 
 class MainActivity: FlutterFragmentActivity() {
     private var biometricPromptActive = false
+    private var flagSecureEnabled = false
+    private var recentsPrivacyEnabled = false
     private val channelName = "com.kitsubooru.kitsu/media_store"
     private val folderRequestCode = 8322
     private var folderResult: MethodChannel.Result? = null
@@ -54,6 +56,42 @@ class MainActivity: FlutterFragmentActivity() {
         }
     }
 
+    private fun applyWindowSecurity(inBackground: Boolean = false) {
+        val forceSecure = flagSecureEnabled ||
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU &&
+                recentsPrivacyEnabled &&
+                inBackground)
+        if (forceSecure) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(!flagSecureEnabled && !recentsPrivacyEnabled)
+        }
+    }
+
+    override fun onPause() {
+        if (recentsPrivacyEnabled && !biometricPromptActive) {
+            applyWindowSecurity(inBackground = true)
+        }
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus && recentsPrivacyEnabled && !biometricPromptActive) {
+            applyWindowSecurity(inBackground = true)
+        } else if (hasFocus) {
+            applyWindowSecurity(inBackground = false)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyWindowSecurity(inBackground = false)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -61,11 +99,13 @@ class MainActivity: FlutterFragmentActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "setFlagSecure" -> runOnUiThread {
-                        if (call.argument<Boolean>("enabled") == true) {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                        } else {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                        }
+                        flagSecureEnabled = call.argument<Boolean>("enabled") == true
+                        applyWindowSecurity(inBackground = false)
+                        result.success(true)
+                    }
+                    "setRecentsPrivacy" -> runOnUiThread {
+                        recentsPrivacyEnabled = call.argument<Boolean>("enabled") == true
+                        applyWindowSecurity(inBackground = false)
                         result.success(true)
                     }
                     "canCheckBiometrics" -> {

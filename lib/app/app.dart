@@ -28,6 +28,7 @@ class _KitsuAppState extends ConsumerState<KitsuApp>
   (KitsuColorPalette, DynamicColorPalette?, bool)? _themeKey;
   bool _lockInitialized = false;
   bool _hasUnlockedOnce = Platform.environment.containsKey('FLUTTER_TEST');
+  bool _backgroundPrivacyCurtain = false;
   late final _PrivacyBackDispatcher _backDispatcher;
   GoRouter? _configuredRouter;
   RouterConfig<Object>? _routerConfig;
@@ -84,6 +85,20 @@ class _KitsuAppState extends ConsumerState<KitsuApp>
       }
     }, fireImmediately: true);
     ref.listenManual(
+        kitsuSettingsControllerProvider.select((s) {
+          final p = s.valueOrNull;
+          if (p == null) return null;
+          return p.hideInRecentsEnabled ||
+              p.appLockEnabled ||
+              p.flagSecureEnabled;
+        }), (_, recentsProtected) {
+      if (recentsProtected != null) {
+        unawaited(ref
+            .read(privacyPlatformServiceProvider)
+            .setRecentsPrivacy(recentsProtected));
+      }
+    }, fireImmediately: true);
+    ref.listenManual(
         kitsuSettingsControllerProvider
             .select((s) => s.valueOrNull?.appLockEnabled), (_, enabled) {
       if (enabled == null) return;
@@ -123,17 +138,35 @@ class _KitsuAppState extends ConsumerState<KitsuApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) {
-      final prefs = ref.read(kitsuSettingsControllerProvider).valueOrNull;
-      ref.read(appLockControllerProvider.notifier).onAppBackgrounded(
-            DateTime.now(),
-            appLockEnabled: prefs?.appLockEnabled ?? false,
-            timeoutSeconds: prefs?.appLockTimeoutSeconds ?? 30,
-          );
+    final prefs = ref.read(kitsuSettingsControllerProvider).valueOrNull;
+    final lockController = ref.read(appLockControllerProvider.notifier);
+    final shouldCoverInRecents = (prefs?.hideInRecentsEnabled ?? false) ||
+        (prefs?.appLockEnabled ?? false) ||
+        (prefs?.flagSecureEnabled ?? false);
+
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      if (shouldCoverInRecents &&
+          !lockController.isExternalSystemFlowActive &&
+          !_backgroundPrivacyCurtain &&
+          mounted) {
+        setState(() => _backgroundPrivacyCurtain = true);
+      }
+      if (state == AppLifecycleState.paused ||
+          state == AppLifecycleState.hidden) {
+        lockController.onAppBackgrounded(
+          DateTime.now(),
+          appLockEnabled: prefs?.appLockEnabled ?? false,
+          timeoutSeconds: prefs?.appLockTimeoutSeconds ?? 30,
+        );
+      }
     } else if (state == AppLifecycleState.resumed) {
-      final prefs = ref.read(kitsuSettingsControllerProvider).valueOrNull;
+      if (_backgroundPrivacyCurtain && mounted) {
+        setState(() => _backgroundPrivacyCurtain = false);
+      }
       if (prefs != null) {
-        unawaited(ref.read(appLockControllerProvider.notifier).onAppResumed(
+        unawaited(lockController.onAppResumed(
             now: DateTime.now(),
             appLockEnabled: prefs.appLockEnabled,
             timeoutSeconds: prefs.appLockTimeoutSeconds));
@@ -214,7 +247,12 @@ class _KitsuAppState extends ConsumerState<KitsuApp>
     final lockState = ref.watch(appLockControllerProvider);
     final isLocked = lockState.isLocked;
     final maskWhileInitializingLock = appLockEnabled && !lockState.initialized;
-    final obscured = settingsLoading || maskWhileInitializingLock || isLocked;
+    final showRecentsCurtain =
+        _backgroundPrivacyCurtain && !(isLocked && lockState.initialized);
+    final obscured = settingsLoading ||
+        maskWhileInitializingLock ||
+        isLocked ||
+        showRecentsCurtain;
     if (!obscured && !_hasUnlockedOnce) {
       _hasUnlockedOnce = true;
     }
@@ -257,8 +295,10 @@ class _KitsuAppState extends ConsumerState<KitsuApp>
                   child: child ?? const SizedBox.shrink(),
                 ),
               ),
-            if (obscured)
+            if (obscured && !showRecentsCurtain)
               ColoredBox(color: Theme.of(context).colorScheme.surface),
+            if (showRecentsCurtain)
+              PrivacyRecentsCurtain(appLockEnabled: appLockEnabled),
             if (isLocked && lockState.initialized) const PrivacyLockOverlay(),
           ]),
         );

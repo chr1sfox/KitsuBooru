@@ -4,6 +4,13 @@ import 'package:flutter/services.dart';
 
 abstract interface class PrivacyPlatformService {
   Future<void> setFlagSecure(bool enabled);
+
+  /// Enables native Recent Apps snapshot protection (Android 13+
+  /// `setRecentsScreenshotEnabled(false)` and safe API < 33 background fallback)
+  /// without necessarily blocking normal in-app screenshots when
+  /// [setFlagSecure] is false.
+  Future<void> setRecentsPrivacy(bool enabled);
+
   Future<bool> canCheckBiometrics();
   Future<bool> authenticateBiometric({
     required String title,
@@ -46,6 +53,11 @@ class MethodChannelPrivacyPlatformService implements PrivacyPlatformService {
   }
 
   @override
+  Future<void> setRecentsPrivacy(bool enabled) async {
+    await _invoke('setRecentsPrivacy', {'enabled': enabled});
+  }
+
+  @override
   Future<bool> canCheckBiometrics() => _invoke('canCheckBiometrics');
 
   @override
@@ -80,6 +92,9 @@ class NoOpPrivacyPlatformService implements PrivacyPlatformService {
 
   @override
   Future<void> setFlagSecure(bool enabled) async {}
+
+  @override
+  Future<void> setRecentsPrivacy(bool enabled) async {}
 
   @override
   Future<bool> canCheckBiometrics() async => false;

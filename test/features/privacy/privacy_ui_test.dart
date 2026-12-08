@@ -114,6 +114,9 @@ class FakePlatform implements PrivacyPlatformService {
   Future<void> setFlagSecure(bool value) async {}
 
   @override
+  Future<void> setRecentsPrivacy(bool value) async {}
+
+  @override
   Future<bool> canCheckBiometrics() async => biometricsAvailable;
 
   @override
