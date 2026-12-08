@@ -8,7 +8,8 @@ import '../../../core/security/app_lock_service.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../settings/providers/settings_providers.dart';
 import '../providers/privacy_providers.dart';
-import 'pin_setup_dialog.dart';
+
+enum _RecoveryPinStage { none, enterNewPin, confirmNewPin }
 
 class PrivacyLockOverlay extends ConsumerStatefulWidget {
   const PrivacyLockOverlay({super.key});
@@ -24,6 +25,9 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
   bool busy = false;
   bool submittingPin = false;
   bool prompted = false;
+  _RecoveryPinStage _recoveryStage = _RecoveryPinStage.none;
+  String? _recoveryFirstPin;
+  String? _recoveryError;
   Timer? _countdownTimer;
 
   @override
@@ -108,33 +112,97 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
     if (mounted) setState(() => busy = false);
   }
 
+  /// Authenticates with native Android system lock and transitions to the
+  /// inline 2-step new PIN pad (works safely inside `MaterialApp.builder`
+  /// without requiring an outer `Navigator` ancestor).
   Future<void> recoverPin() async {
     if (busy) return;
     setState(() => busy = true);
     final l = AppLocalizations.of(context);
     try {
-      final recovered = await ref
+      final authenticated = await ref
           .read(appLockControllerProvider.notifier)
-          .recoverPinWithDeviceCredential(
+          .authenticateWithDeviceCredential(
             title: l.privacyPinRecoveryTitle,
             subtitle: l.privacyRecoveryReason,
-            promptNewPin: () async {
-              if (!mounted) return null;
-              return showPinSetupDialog(context, isChanging: true);
-            },
           );
-      if (recovered && mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(l.privacyRecoverySuccess)),
-        );
+      if (authenticated && mounted) {
+        setState(() {
+          _recoveryStage = _RecoveryPinStage.enterNewPin;
+          _recoveryFirstPin = null;
+          _recoveryError = null;
+          pin = '';
+          wrong = false;
+        });
       }
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
+  void _cancelRecovery() {
+    setState(() {
+      _recoveryStage = _RecoveryPinStage.none;
+      _recoveryFirstPin = null;
+      _recoveryError = null;
+      pin = '';
+      wrong = false;
+    });
+  }
+
   Future<void> submit() async {
     if (busy || pin.length < 4) return;
+    final l = AppLocalizations.of(context);
+
+    if (_recoveryStage == _RecoveryPinStage.enterNewPin) {
+      setState(() {
+        _recoveryFirstPin = pin;
+        _recoveryStage = _RecoveryPinStage.confirmNewPin;
+        _recoveryError = null;
+        pin = '';
+      });
+      return;
+    }
+
+    if (_recoveryStage == _RecoveryPinStage.confirmNewPin) {
+      if (pin != _recoveryFirstPin) {
+        setState(() {
+          _recoveryError = l.privacyPinMismatchError;
+          pin = '';
+        });
+        return;
+      }
+      setState(() {
+        busy = true;
+        submittingPin = true;
+        _recoveryError = null;
+      });
+      try {
+        await ref.read(appLockServiceProvider).setPin(pin);
+        ref.read(appLockControllerProvider.notifier).unlockDirect();
+        if (mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(content: Text(l.privacyRecoverySuccess)),
+          );
+        }
+      } catch (_) {
+        if (mounted) {
+          setState(() {
+            _recoveryError = l.errorStorage;
+            pin = '';
+          });
+        }
+      } finally {
+        if (mounted) {
+          setState(() {
+            busy = false;
+            submittingPin = false;
+          });
+        }
+      }
+      return;
+    }
+
     setState(() {
       busy = true;
       submittingPin = true;
@@ -162,15 +230,20 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
     final prefs = ref.watch(kitsuSettingsControllerProvider).valueOrNull;
     final biometricEnabled = prefs?.biometricUnlockEnabled ?? false;
     final recoveryEnabled = prefs?.pinRecoveryEnabled ?? false;
-    final pinHealthy = lockState.pinHealth == PinStorageHealth.valid;
-    final remainingSeconds = _remainingLockoutSeconds(lockState.lockout);
-    final isLockedOut = remainingSeconds > 0;
+    final inRecovery = _recoveryStage != _RecoveryPinStage.none;
+    final pinHealthy =
+        inRecovery || lockState.pinHealth == PinStorageHealth.valid;
+    final remainingSeconds =
+        inRecovery ? 0 : _remainingLockoutSeconds(lockState.lockout);
+    final isLockedOut = !inRecovery && remainingSeconds > 0;
     _syncCountdownTimer(lockState.lockout);
 
-    final showBiometric = pinHealthy &&
+    final showBiometric = !inRecovery &&
+        pinHealthy &&
         biometricEnabled &&
         ref.watch(biometricsAvailableProvider).valueOrNull == true;
-    final showRecovery = recoveryEnabled &&
+    final showRecovery = !inRecovery &&
+        recoveryEnabled &&
         ref.watch(deviceCredentialAvailableProvider).valueOrNull == true;
     final lifecycle =
         WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
@@ -192,9 +265,17 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
               : () => setState(() {
                     pin += value;
                     wrong = false;
+                    _recoveryError = null;
                   }),
           child: Text(value, style: Theme.of(context).textTheme.headlineSmall),
         );
+
+    final title = switch (_recoveryStage) {
+      _RecoveryPinStage.enterNewPin => l.privacyPinChangeTitle,
+      _RecoveryPinStage.confirmNewPin => l.privacyPinConfirmTitle,
+      _RecoveryPinStage.none =>
+        pinHealthy ? l.privacyLockTitle : l.privacyCorruptedPinTitle,
+    };
 
     return PopScope(
       canPop: false,
@@ -216,9 +297,11 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
                             ? colors.primaryContainer
                             : colors.errorContainer,
                         child: Icon(
-                          pinHealthy
-                              ? Icons.lock_rounded
-                              : Icons.gpp_maybe_rounded,
+                          inRecovery
+                              ? Icons.password_rounded
+                              : pinHealthy
+                                  ? Icons.lock_rounded
+                                  : Icons.gpp_maybe_rounded,
                           color: pinHealthy
                               ? colors.onPrimaryContainer
                               : colors.onErrorContainer,
@@ -227,9 +310,7 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        pinHealthy
-                            ? l.privacyLockTitle
-                            : l.privacyCorruptedPinTitle,
+                        title,
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.headlineSmall,
                       ),
@@ -260,7 +341,9 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
                         ),
                       ] else ...[
                         Text(
-                          l.privacyEnterPinPrompt,
+                          inRecovery
+                              ? l.privacyPinFormatHint
+                              : l.privacyEnterPinPrompt,
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 20),
@@ -281,7 +364,16 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
                             ),
                           ),
                         ),
-                        if (isLockedOut)
+                        if (_recoveryError != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Text(
+                              _recoveryError!,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: colors.error),
+                            ),
+                          )
+                        else if (isLockedOut)
                           Padding(
                             padding: const EdgeInsets.only(top: 12),
                             child: Text(
@@ -325,6 +417,7 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
                                   : () => setState(() {
                                         pin = pin.substring(0, pin.length - 1);
                                         wrong = false;
+                                        _recoveryError = null;
                                       }),
                               icon: const Icon(Icons.backspace_outlined),
                             ),
@@ -350,6 +443,15 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
                                     .okButtonLabel),
                           ),
                         ),
+                        if (inRecovery) ...[
+                          const SizedBox(height: 8),
+                          TextButton(
+                            key: const Key('privacy-pin-recovery-cancel'),
+                            onPressed: busy ? null : _cancelRecovery,
+                            child: Text(MaterialLocalizations.of(context)
+                                .cancelButtonLabel),
+                          ),
+                        ],
                       ],
                       if (showRecovery) ...[
                         const SizedBox(height: 16),

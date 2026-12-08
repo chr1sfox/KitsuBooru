@@ -5,6 +5,18 @@ All notable changes to **Kitsu** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - 2026-12-08
+
+### Security
+- **Audited Cryptography & Argon2id PIN Hashing (`b6046dd`):** Removed all custom SHA-256, HMAC-SHA256, and PBKDF2 code from `AppLockService` and replaced with `cryptography: ^2.7.0` (`2.9.0`). New PINs use `Argon2id` (`19 MiB`, `t=2`, `p=1`, versioned `v:2` record) off the UI isolate (`Isolate.run`) with CSPRNG 16-byte salts; legacy `v:1` PBKDF2-HMAC-SHA256 PINs verify via library `Pbkdf2(Hmac.sha256())` and auto-migrate to Argon2id on successful unlock.
+- **Fail-Closed PIN Lock, Persistent Backoff & Android System Recovery (`9bb539a`):** Added persistent escalating cooldown delays after failed PIN attempts (`30s` / `60s` / `5m` / `15m`) stored in `flutter_secure_storage` with clock-skew and write-failure protection; enforced fail-closed locking when a PIN record is missing, corrupted, or Keystore fails; added opt-in forgotten-PIN recovery via native Android system authentication (`DEVICE_CREDENTIAL`) with inline PIN reset preserving all local data and zero backdoors when disabled.
+- **Optional Encrypted Kitsu Backups (`dc70841`):** Added `Argon2id` + `AES-256-GCM` whole-archive encryption (`.kitsu.enc`, `KTSUENC1` format with header bound as AAD, zero plaintext temp files on disk, anti-zip-bomb & strict ZIP CRC-32 `verify: true` checks, KDF header bounds). Supports all 4 export combinations, mandatory re-authentication before exporting credentials, explicit confirmation for unencrypted credentials, content-based auto-detection (`.kitsu.enc` / `.kitsu.zip` / Boorusama), and strict preservation of local App Lock settings on both export and import.
+- **Recent Apps Privacy Screen (`79f3031`):** Added opaque `PrivacyRecentsCurtain` on `AppLifecycleState.inactive`/`hidden`/`paused` paired with Android 13+ `setRecentsScreenshotEnabled(false)` (and API < 33 background `FLAG_SECURE` fallback) so feed/viewer frames never leak into Recent Apps while preserving exact screen/scroll position on resume.
+
+### Fixed & Improved
+- **Push-Based Tag Navigation Stack & Instant <100ms Search (`3bd9d38`):** Replaced destructive `router.go(AppRoutes.home)` tag search with a dedicated push route (`/tag-feed`, `TagSearchFeedScreen`) backed by auto-disposed, RAM-bounded sessions (max depth 8), preserving `Feed -> Viewer -> Tag -> Viewer -> Tag -> Back...` navigation, original feed query/scroll, and pausing covered viewer videos automatically.
+- **Persistent Server-Scoped Tag Category Cache & Viewer ±1 Prefetch (`808be97`):** Added `PersistentTagCategoryCache` (14-day TTL, 4000-tag LRU cap per server, frame-0 warm synchronous lookup) and bounded ±1 adjacent post prefetch with cancellation/coalescing in `FullscreenViewerScreen`.
+
 ## [1.0.0-rc.2] - 2026-12-07
 
 ### Added

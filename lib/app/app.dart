@@ -153,8 +153,7 @@ class _KitsuAppState extends ConsumerState<KitsuApp>
           mounted) {
         setState(() => _backgroundPrivacyCurtain = true);
       }
-      if (state == AppLifecycleState.paused ||
-          state == AppLifecycleState.hidden) {
+      if (state == AppLifecycleState.paused) {
         lockController.onAppBackgrounded(
           DateTime.now(),
           appLockEnabled: prefs?.appLockEnabled ?? false,

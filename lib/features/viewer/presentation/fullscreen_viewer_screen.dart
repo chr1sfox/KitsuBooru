@@ -50,7 +50,8 @@ class _FullscreenViewerScreenState
   final _quality = <int, ViewerQuality>{};
   final _refreshed = <int, BooruPost>{};
   final _tagCategoryCache = <String, Map<String, TagCategory>>{};
-  final _inFlightCategoryLoads = <String, Future<Map<String, TagCategory>>>{};
+  final _inFlightCategoryLoads =
+      <String, ({Future<Map<String, TagCategory>> future, CancelToken token})>{};
   CancelToken _prefetchCancel = CancelToken();
   final _bookmarks = <String, bool>{};
   final _bookmarkPending = <String>{};
@@ -373,24 +374,29 @@ class _FullscreenViewerScreenState
     }
 
     final existingInFlight = _inFlightCategoryLoads[post.postId];
-    if (existingInFlight != null) {
-      final resolved = await existingInFlight;
-      return <String, TagCategory>{...known, ...resolved};
+    if (existingInFlight != null && !existingInFlight.token.isCancelled) {
+      final resolved = await existingInFlight.future;
+      if (cancelToken?.isCancelled ?? false) return {};
+      if (resolved.isNotEmpty) {
+        return <String, TagCategory>{...known, ...resolved};
+      }
     }
 
+    final effectiveToken = cancelToken ?? CancelToken();
     final future = _fetchMissingTagCategories(
       post: post,
       missingTagNames: stillMissing,
       serverKey: serverKey,
       persistent: persistent,
-      cancelToken: cancelToken,
+      cancelToken: effectiveToken,
     );
-    _inFlightCategoryLoads[post.postId] = future;
+    final entry = (future: future, token: effectiveToken);
+    _inFlightCategoryLoads[post.postId] = entry;
     try {
       final fetched = await future;
       return <String, TagCategory>{...known, ...fetched};
     } finally {
-      if (identical(_inFlightCategoryLoads[post.postId], future)) {
+      if (identical(_inFlightCategoryLoads[post.postId]?.future, future)) {
         _inFlightCategoryLoads.remove(post.postId);
       }
     }
@@ -597,29 +603,32 @@ class _FullscreenViewerScreenState
                 });
                 unawaited(_scheduleCategoryPrefetch(index));
               },
-              itemBuilder: (_, index) => ViewerMediaPage(
-                key: ValueKey('viewer-page-$index'),
-                post: _refreshed[index] ?? widget.args.posts[index],
-                profileId: widget.args.profileId,
-                apiType: widget.args.apiType,
-                baseUrl: widget.args.baseUrl,
-                quality: index == _index
-                    ? _quality[index] ?? settings.defaultQuality
-                    : ViewerQuality.sample,
-                active: index == _index,
-                settings: settings,
-                labels: widget.labels,
-                videoLifecycle: _videos,
-                onToggleOverlay: () => setState(() => _overlay = !_overlay),
-                onZoomChanged: (zoomed) {
-                  if (mounted && index == _index && zoomed != _zoomed) {
-                    setState(() => _zoomed = zoomed);
-                  }
-                },
-                onPostRefreshed: (post) {
-                  if (mounted) setState(() => _refreshed[index] = post);
-                },
-              ),
+              itemBuilder: (_, index) {
+                final isRouteActive = ModalRoute.of(context)?.isCurrent ?? true;
+                return ViewerMediaPage(
+                  key: ValueKey('viewer-page-$index'),
+                  post: _refreshed[index] ?? widget.args.posts[index],
+                  profileId: widget.args.profileId,
+                  apiType: widget.args.apiType,
+                  baseUrl: widget.args.baseUrl,
+                  quality: index == _index
+                      ? _quality[index] ?? settings.defaultQuality
+                      : ViewerQuality.sample,
+                  active: index == _index && isRouteActive,
+                  settings: settings,
+                  labels: widget.labels,
+                  videoLifecycle: _videos,
+                  onToggleOverlay: () => setState(() => _overlay = !_overlay),
+                  onZoomChanged: (zoomed) {
+                    if (mounted && index == _index && zoomed != _zoomed) {
+                      setState(() => _zoomed = zoomed);
+                    }
+                  },
+                  onPostRefreshed: (post) {
+                    if (mounted) setState(() => _refreshed[index] = post);
+                  },
+                );
+              },
             ),
           ),
           if (_overlay) ...[

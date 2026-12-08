@@ -250,6 +250,15 @@ class AppLockService {
   final PrivacySecretStore _store;
   final Argon2idParams _argon2Params;
 
+  // In-memory monotonic & write-failure fallback state so transient storage
+  // write failures or forward wall-clock jumps within a session cannot bypass
+  // escalating PIN throttling.
+  final Stopwatch _monotonicClock = Stopwatch()..start();
+  int _memoryFailedAttempts = 0;
+  int? _memoryLockedUntilMs;
+  int? _memoryLastFailedMs;
+  Duration? _monotonicLockedUntil;
+
   static bool isValidPinFormat(String pin) =>
       RegExp(r'^[0-9]{4,6}$').hasMatch(pin);
 
@@ -365,62 +374,85 @@ class AppLockService {
   Future<PinLockoutStatus> readLockoutStatus({DateTime? now}) async {
     final current = (now ?? DateTime.now()).toUtc();
     final nowMs = current.millisecondsSinceEpoch;
+    var attempts = _memoryFailedAttempts;
+    int? lockedUntilMs = _memoryLockedUntilMs;
+    int? lastFailedMs = _memoryLastFailedMs;
     try {
       final raw = await _store.read(lockoutStorageKey);
       final parsed = _parseLockoutRecord(raw);
-      if (parsed == null || parsed.failedAttempts == 0) {
-        return PinLockoutStatus.none;
+      if (parsed != null && parsed.failedAttempts >= attempts) {
+        attempts = parsed.failedAttempts;
+        lockedUntilMs = parsed.lockedUntilMs ?? lockedUntilMs;
+        lastFailedMs = parsed.lastFailedMs ?? lastFailedMs;
       }
-      final expectedDuration =
-          lockoutDurationForAttempts(parsed.failedAttempts);
-      if (parsed.lockedUntilMs == null || expectedDuration == Duration.zero) {
-        return PinLockoutStatus(failedAttempts: parsed.failedAttempts);
-      }
-
-      // Guard against backward clock manipulation attempting to skip cooldown.
-      if (parsed.lastFailedMs != null &&
-          nowMs < parsed.lastFailedMs! - _clockSkewTolerance.inMilliseconds) {
-        return PinLockoutStatus(
-          failedAttempts: parsed.failedAttempts,
-          remaining: expectedDuration,
-          lockedUntil: current.add(expectedDuration),
-        );
-      }
-
-      final remainingMs = parsed.lockedUntilMs! - nowMs;
-      if (remainingMs <= 0) {
-        return PinLockoutStatus(failedAttempts: parsed.failedAttempts);
-      }
-
-      final maxMs = (maxLockoutDuration + _clockSkewTolerance).inMilliseconds;
-      final clampedMs = remainingMs > maxMs
-          ? maxLockoutDuration.inMilliseconds
-          : remainingMs;
-      return PinLockoutStatus(
-        failedAttempts: parsed.failedAttempts,
-        remaining: Duration(milliseconds: clampedMs),
-        lockedUntil: current.add(Duration(milliseconds: clampedMs)),
-      );
     } catch (_) {
+      // Fall back to in-memory lockout state.
+    }
+
+    if (attempts == 0) {
       return PinLockoutStatus.none;
     }
+
+    final expectedDuration = lockoutDurationForAttempts(attempts);
+    var remainingMs = 0;
+
+    if (lockedUntilMs != null && expectedDuration > Duration.zero) {
+      // Guard against backward clock manipulation attempting to skip cooldown.
+      if (lastFailedMs != null &&
+          nowMs < lastFailedMs - _clockSkewTolerance.inMilliseconds) {
+        remainingMs = expectedDuration.inMilliseconds;
+      } else {
+        final wallDiff = lockedUntilMs - nowMs;
+        if (wallDiff > 0) {
+          final maxMs = (maxLockoutDuration + _clockSkewTolerance).inMilliseconds;
+          remainingMs = wallDiff > maxMs
+              ? maxLockoutDuration.inMilliseconds
+              : wallDiff;
+        }
+      }
+    }
+
+    // Guard against forward wall-clock manipulation within the same app session
+    // using the monotonic stopwatch anchor.
+    if (now == null && _monotonicLockedUntil != null) {
+      final monoDiff =
+          (_monotonicLockedUntil! - _monotonicClock.elapsed).inMilliseconds;
+      if (monoDiff > remainingMs) {
+        remainingMs = monoDiff;
+      }
+    }
+
+    if (remainingMs <= 0) {
+      return PinLockoutStatus(failedAttempts: attempts);
+    }
+
+    return PinLockoutStatus(
+      failedAttempts: attempts,
+      remaining: Duration(milliseconds: remainingMs),
+      lockedUntil: current.add(Duration(milliseconds: remainingMs)),
+    );
   }
 
   Future<PinLockoutStatus> _recordFailedAttempt(DateTime current) async {
     final nowMs = current.millisecondsSinceEpoch;
-    var attempts = 0;
+    var attempts = _memoryFailedAttempts;
     try {
       final parsed = _parseLockoutRecord(await _store.read(lockoutStorageKey));
-      if (parsed != null) {
+      if (parsed != null && parsed.failedAttempts > attempts) {
         attempts = parsed.failedAttempts;
       }
     } catch (_) {
-      // Fall through and persist incremented count.
+      // Fall back to in-memory counter.
     }
     attempts += 1;
     final cooldown = lockoutDurationForAttempts(attempts);
     final lockedUntil =
         cooldown > Duration.zero ? current.add(cooldown) : null;
+    _memoryFailedAttempts = attempts;
+    _memoryLockedUntilMs = lockedUntil?.millisecondsSinceEpoch;
+    _memoryLastFailedMs = nowMs;
+    _monotonicLockedUntil =
+        cooldown > Duration.zero ? _monotonicClock.elapsed + cooldown : null;
     try {
       await _store.write(
         lockoutStorageKey,
@@ -432,7 +464,7 @@ class AppLockService {
         }),
       );
     } catch (_) {
-      // Return computed lockout even if storage write failed transiently.
+      // In-memory fallback retains counter & cooldown even if write fails.
     }
     return PinLockoutStatus(
       failedAttempts: attempts,
@@ -442,6 +474,10 @@ class AppLockService {
   }
 
   Future<void> clearLockout() async {
+    _memoryFailedAttempts = 0;
+    _memoryLockedUntilMs = null;
+    _memoryLastFailedMs = null;
+    _monotonicLockedUntil = null;
     try {
       await _store.delete(lockoutStorageKey);
     } catch (_) {

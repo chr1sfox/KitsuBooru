@@ -57,6 +57,11 @@ final appLockControllerProvider =
 class AppLockController extends Notifier<AppLockUiState> {
   int _generation = 0;
   int _externalFlowDepth = 0;
+  DateTime? _externalFlowBackgroundedAt;
+
+  /// Maximum grace period an external OS dialog (e.g., SAF file picker) may
+  /// suppress auto-lock before Kitsu fails closed on return.
+  static const Duration maxExternalFlowGrace = Duration(seconds: 90);
 
   bool get isExternalSystemFlowActive => _externalFlowDepth > 0;
 
@@ -64,14 +69,23 @@ class AppLockController extends Notifier<AppLockUiState> {
   AppLockUiState build() => const AppLockUiState();
 
   /// Marks an external OS dialog (BiometricPrompt, Device Credential, SAF picker,
-  /// Share sheet) as active so transient lifecycle transitions do not falsely
-  /// re-lock the app.
+  /// Share sheet) as active so brief transient lifecycle transitions do not
+  /// falsely re-lock the app. If the user leaves the app beyond
+  /// [maxExternalFlowGrace], background lock is still enforced upon completion.
   Future<T> runWithoutAutoLock<T>(Future<T> Function() action) async {
     _externalFlowDepth += 1;
     try {
       return await action();
     } finally {
       _externalFlowDepth = _externalFlowDepth > 0 ? _externalFlowDepth - 1 : 0;
+      if (_externalFlowDepth == 0) {
+        final bgAt = _externalFlowBackgroundedAt;
+        _externalFlowBackgroundedAt = null;
+        if (bgAt != null &&
+            DateTime.now().difference(bgAt) >= maxExternalFlowGrace) {
+          state = state.copyWith(backgroundedAt: state.backgroundedAt ?? bgAt);
+        }
+      }
     }
   }
 
@@ -114,12 +128,17 @@ class AppLockController extends Notifier<AppLockUiState> {
     bool appLockEnabled = false,
     int timeoutSeconds = 30,
   }) {
-    if (isExternalSystemFlowActive) return;
+    if (isExternalSystemFlowActive) {
+      _externalFlowBackgroundedAt ??= now;
+      return;
+    }
     final lockImmediately =
         appLockEnabled && timeoutSeconds == 0 && state.initialized;
+    // Never overwrite an earlier background timestamp (e.g., paused -> hidden
+    // on resume in Flutter 3.13+ would otherwise reset elapsed timeout to 0).
     state = state.copyWith(
       isLocked: state.isLocked || lockImmediately,
-      backgroundedAt: now,
+      backgroundedAt: state.backgroundedAt ?? now,
     );
   }
 

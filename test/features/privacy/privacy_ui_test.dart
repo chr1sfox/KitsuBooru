@@ -275,7 +275,7 @@ void main() {
   });
 
   testWidgets(
-      'recovery via Android device credential resets PIN and preserves data when pre-enabled',
+      'recovery via Android device credential resets PIN inline without Navigator and preserves data when pre-enabled',
       (tester) async {
     await tester
         .runAsync(() => container.read(kitsuSettingsControllerProvider.future));
@@ -285,7 +285,18 @@ void main() {
     lock.pin = '1234';
     container.read(appLockControllerProvider.notifier).lockNow();
 
-    await tester.pumpWidget(app(const PrivacyLockOverlay()));
+    // Render inside MaterialApp.builder (exact production topology — NO outer Navigator!).
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (_, __) => const PrivacyLockOverlay(),
+          home: const SizedBox.shrink(),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('privacy-pin-recovery-btn')), findsOneWidget);
 
@@ -293,17 +304,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(platform.deviceCredentialCalls, 1);
 
-    // User sets a new PIN in dialog
-    await tester.enterText(find.byType(TextField).last, '5678');
-    await tester.tap(find.text('OK').last);
+    // Inline 2-step new PIN pad (enter 5678, confirm 5678)
+    for (final digit in ['5', '6', '7', '8']) {
+      await tester.tap(find.text(digit));
+      await tester.pump();
+    }
+    await tester.tap(find.byKey(const Key('privacy-pin-submit')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, '5678');
-    await tester.tap(find.text('OK').last);
+    for (final digit in ['5', '6', '7', '8']) {
+      await tester.tap(find.text(digit));
+      await tester.pump();
+    }
+    await tester.tap(find.byKey(const Key('privacy-pin-submit')));
     await tester.pumpAndSettle();
 
     expect(lock.pin, '5678');
     expect(container.read(appLockControllerProvider).isLocked, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('paused -> hidden sequence does not overwrite backgroundedAt timestamp',
+      () async {
+    lock.pin = '1234';
+    final controller = container.read(appLockControllerProvider.notifier);
+    await controller.initializeLockState(appLockEnabled: true);
+    expect(await controller.unlockWithPin('1234'), isTrue);
+
+    final pausedAt = DateTime(2026, 6, 1, 12, 0, 0);
+    controller.onAppBackgrounded(pausedAt,
+        appLockEnabled: true, timeoutSeconds: 30);
+    // Subsequent background callback (e.g., hidden on resume) must keep pausedAt.
+    controller.onAppBackgrounded(pausedAt.add(const Duration(seconds: 40)),
+        appLockEnabled: true, timeoutSeconds: 30);
+    await controller.onAppResumed(
+      now: pausedAt.add(const Duration(seconds: 41)),
+      appLockEnabled: true,
+      timeoutSeconds: 30,
+    );
+    expect(container.read(appLockControllerProvider).isLocked, isTrue);
   });
 
   testWidgets('biometric button unlocks when enabled', (tester) async {

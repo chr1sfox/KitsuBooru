@@ -137,11 +137,16 @@ class PersistentTagCategoryCache {
     required BooruApiType apiType,
     required String baseUrl,
   }) {
-    final uri = Uri.tryParse(baseUrl.trim());
-    final host = (uri?.host.isNotEmpty ?? false)
-        ? uri!.host.toLowerCase()
-        : baseUrl.trim().toLowerCase();
-    return '${apiType.name}_$host';
+    final trimmed = baseUrl.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.host.isNotEmpty) {
+      final host = uri.host.toLowerCase();
+      final port = uri.hasPort ? '_p${uri.port}' : '';
+      final normalizedPath = uri.path.replaceAll(RegExp(r'^/+|/+$'), '');
+      final pathSuffix = normalizedPath.isEmpty ? '' : '_$normalizedPath';
+      return '${apiType.name}_$host$port$pathSuffix';
+    }
+    return '${apiType.name}_${trimmed.toLowerCase()}';
   }
 
   static String normalizeTag(String tag) =>

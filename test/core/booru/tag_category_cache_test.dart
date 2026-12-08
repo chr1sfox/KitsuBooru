@@ -22,6 +22,16 @@ void main() {
       apiType: BooruApiType.e621,
       baseUrl: 'https://e621.net',
     );
+    expect(
+      PersistentTagCategoryCache.serverKeyFor(
+        apiType: BooruApiType.danbooru,
+        baseUrl: 'https://booru.example:8443/site-a',
+      ),
+      isNot(PersistentTagCategoryCache.serverKeyFor(
+        apiType: BooruApiType.danbooru,
+        baseUrl: 'https://booru.example:8444/site-b',
+      )),
+    );
 
     await cache.putAll(safebooruKey, {
       'artist_alpha': TagCategory.artist,
