@@ -7,7 +7,7 @@ import '../../core/providers/core_providers.dart';
 import '../../features/blacklist/blacklist.dart';
 import '../../features/booru_adapters/booru_adapters.dart';
 import '../../features/downloads/downloads.dart';
-import '../../features/feed/feed.dart';
+import '../../features/feed/providers/tag_search_feed_providers.dart';
 import '../../features/feed/providers/feed_actions_provider.dart';
 import '../../features/search/search.dart';
 import '../../features/viewer/viewer.dart';
@@ -21,29 +21,33 @@ ViewerLaunchArgs collectionViewerArgs({
   required List<BooruPost> posts,
   required int index,
   required Set<String> bookmarkedIds,
-  Future<void> Function(String tag, bool exclude)? onSearch,
+  PostSortOrder? sortOrder,
+  PostRating? ratingFilter,
 }) {
   final id = profile.profile.id;
   final router = GoRouter.of(context);
   final l = AppLocalizations.of(context);
   Future<void> search(String tag, bool exclude) async {
-    if (onSearch != null) {
-      // Remove any related-post viewers too; the existing home page is reused.
-      router.go(AppRoutes.home);
-      await onSearch(tag, exclude);
+    final depth = router.routerDelegate.currentConfiguration.matches
+        .where((match) =>
+            match.route is GoRoute &&
+            (match.route as GoRoute).path == AppRoutes.tagFeed)
+        .length;
+    if (depth >= TagFeedLaunchArgs.maxStackDepth) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(l.viewerActionError)));
+      }
       return;
     }
-    await ref.read(activeProfileProvider.notifier).switchProfile(id);
-    await ref.read(profileSearchControllerProvider(id).future);
-    final search = ref.read(profileSearchControllerProvider(id).notifier);
-    await search.setQuery(exclude ? '-$tag' : tag);
-    final query = ref.read(profileSearchControllerProvider(id)).requireValue;
-    await ref.read(feedControllerProvider(id).notifier).search(
-        query.effectiveTags,
-        sortOrder: query.sortOrder,
-        ratingFilter: query.ratingFilter,
-        clearRatingFilter: query.ratingFilter == null);
-    router.go(AppRoutes.home);
+    // Nothing remote (or persisted) may precede this push. The mounted route
+    // owns its query, controller, cancellation token and loading UI.
+    unawaited(router.push(AppRoutes.tagFeed,
+        extra: TagFeedLaunchArgs(
+            profile: profile,
+            initialQuery: exclude ? '-$tag' : tag,
+            sortOrder: sortOrder,
+            ratingFilter: ratingFilter)));
   }
 
   return ViewerLaunchArgs(
@@ -127,7 +131,8 @@ ViewerLaunchArgs collectionViewerArgs({
                   for (final bookmark in bookmarks)
                     if (bookmark != null) bookmark.postId,
                 },
-                onSearch: onSearch));
+                sortOrder: sortOrder,
+                ratingFilter: ratingFilter));
       } catch (_) {
         if (!context.mounted) return;
         closeLoading();
@@ -154,7 +159,8 @@ ViewerLaunchArgs collectionViewerArgs({
               posts: [related],
               index: 0,
               bookmarkedIds: {...bookmarkedIds, if (bookmark != null) postId},
-              onSearch: onSearch));
+              sortOrder: sortOrder,
+              ratingFilter: ratingFilter));
     },
   );
 }

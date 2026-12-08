@@ -1,0 +1,365 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../app/router/app_router.dart';
+import '../../../app/router/stage4_actions.dart';
+import '../../../core/booru/booru.dart';
+import '../../../core/models/auth_type.dart';
+import '../../../core/providers/core_providers.dart';
+import '../../../l10n/generated/app_localizations.dart';
+import '../../booru_adapters/booru_adapters.dart';
+import '../../downloads/downloads.dart';
+import '../../search/presentation/tag_search_composer.dart';
+import '../../search/search.dart';
+import '../../settings/settings.dart';
+import '../providers/feed_actions_provider.dart';
+import '../providers/tag_search_feed_providers.dart';
+import 'feed_labels.dart';
+import 'nsfw_blur_overlay.dart';
+import 'post_grid_card.dart';
+import 'post_info_sheet.dart';
+
+class TagSearchFeedScreen extends ConsumerStatefulWidget {
+  const TagSearchFeedScreen({super.key, required this.args});
+  final TagFeedLaunchArgs args;
+
+  @override
+  ConsumerState<TagSearchFeedScreen> createState() =>
+      _TagSearchFeedScreenState();
+}
+
+class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
+  final _scroll = ScrollController();
+  late List<String> _tags;
+  bool _started = false;
+  int get id => widget.args.profile.profile.id;
+  TagSearchFeedController get controller =>
+      ref.read(tagSearchFeedProvider(widget.args).notifier);
+
+  @override
+  void initState() {
+    super.initState();
+    _tags = tokenizeSearchQuery(widget.args.initialQuery);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _started = true;
+      unawaited(_search(_tags,
+          sort: widget.args.sortOrder, rating: widget.args.ratingFilter));
+    });
+    _scroll.addListener(() {
+      final state = ref.read(tagSearchFeedProvider(widget.args));
+      if (_scroll.position.extentAfter < 600 &&
+          state.error == null &&
+          !state.autoSkipStoppedByLimit) {
+        unawaited(controller.loadMore());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search(List<String> tags,
+      {PostSortOrder? sort, PostRating? rating}) {
+    setState(() => _tags = List.of(tags));
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    return controller.search(
+        mergeAlwaysIncludeTags(tags, widget.args.profile.alwaysIncludeTags),
+        sortOrder: sort,
+        ratingFilter: rating,
+        clearRatingFilter: rating == null);
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(AppLocalizations.of(context).viewerActionError)));
+      }
+    }
+  }
+
+  Future<void> _compose() async {
+    final selected = await showTagSearchComposer(context, initialTags: _tags,
+        onPrefixChanged: (prefix) {
+      final adapter = ref.read(booruAdapterForProfileProvider(id)).valueOrNull;
+      if (adapter != null) {
+        ref.read(tagAutocompleteControllerProvider.notifier).search(
+            serverId: widget.args.profile.server.id,
+            adapter: adapter,
+            prefix: prefix);
+      }
+    }, suggestionsBuilder: (_, ref) {
+      final state = ref.watch(tagAutocompleteControllerProvider);
+      return TagComposerSuggestions(
+          suggestions: state.suggestions,
+          isLoading: state.isLoading,
+          hasError: state.errorCode != null);
+    }, tagLimitWarningBuilder: (context, tags) {
+      final adapter = ref.read(booruAdapterForProfileProvider(id)).valueOrNull;
+      if (adapter == null) return null;
+      final warning = checkTagLimit(
+          effectiveTags: mergeAlwaysIncludeTags(
+              tags, widget.args.profile.alwaysIncludeTags),
+          capabilities: adapter.capabilities,
+          isAuthenticated:
+              widget.args.profile.profile.authType != AuthType.anonymous);
+      return warning == null
+          ? null
+          : AppLocalizations.of(context)
+              .tagLimitWarning(warning.currentTagCount, warning.maxAllowedTags);
+    });
+    if (!mounted || selected == null) return;
+    final state = ref.read(tagSearchFeedProvider(widget.args));
+    unawaited(
+        _search(selected, sort: state.sortOrder, rating: state.ratingFilter));
+  }
+
+  void _filters() {
+    showModalBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (sheetContext) => Consumer(builder: (_, ref, __) {
+              final state = ref.watch(tagSearchFeedProvider(widget.args));
+              final adapter =
+                  ref.watch(booruAdapterForProfileProvider(id)).valueOrNull;
+              final l = AppLocalizations.of(sheetContext);
+              return SafeArea(
+                  child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l.sortLabel,
+                          style: Theme.of(context).textTheme.titleMedium),
+                      Wrap(spacing: 8, children: [
+                        for (final sort in PostSortOrder.values)
+                          if (adapter?.capabilities.supportedSorts
+                                  .contains(sort) ??
+                              sort == PostSortOrder.newest)
+                            ChoiceChip(
+                                label: Text(sortLabel(l, sort)),
+                                selected: state.sortOrder == sort,
+                                onSelected: (_) => unawaited(_search(_tags,
+                                    sort: sort, rating: state.ratingFilter))),
+                      ]),
+                      const SizedBox(height: 16),
+                      Text(l.ratingAll,
+                          style: Theme.of(context).textTheme.titleMedium),
+                      Wrap(spacing: 8, children: [
+                        for (final rating in <PostRating?>[
+                          null,
+                          ...PostRating.values
+                        ])
+                          ChoiceChip(
+                              label: Text(rating == null
+                                  ? l.ratingAll
+                                  : ratingLabel(l, rating)),
+                              selected: state.ratingFilter == rating,
+                              onSelected: (_) => unawaited(_search(_tags,
+                                  sort: state.sortOrder, rating: rating))),
+                      ]),
+                    ]),
+              ));
+            }));
+  }
+
+  void _info(BooruPost post) {
+    showModalBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => ProviderScope(
+                overrides: [
+                  // PostInfoSheet's bookmark indicator must not initialize a main feed
+                  // when this route originated in Bookmarks or Pools.
+                  feedBookmarkIdsProvider(id).overrideWith((sheetRef) =>
+                      watchProfileBookmarkIdsForPosts(
+                          sheetRef.watch(bookmarksDaoProvider),
+                          id,
+                          [post.postId])),
+                ],
+                child: PostInfoSheet(
+                    post: post,
+                    profileId: id,
+                    serverId: widget.args.profile.server.id,
+                    apiType: widget.args.profile.server.apiType,
+                    onSearchTag: (tag, exclude) {
+                      final state =
+                          ref.read(tagSearchFeedProvider(widget.args));
+                      final query = _tags.join(' ');
+                      unawaited(_search(
+                          tokenizeSearchQuery(exclude
+                              ? toggleExcludeTag(query, tag)
+                              : toggleIncludeTag(query, tag)),
+                          sort: state.sortOrder,
+                          rating: state.ratingFilter));
+                    })));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final args = widget.args;
+    final state = ref.watch(tagSearchFeedProvider(args));
+    final config = ref.watch(effectiveFeedConfigProvider(id)).valueOrNull ??
+        const FeedViewConfig();
+    final prefs = ref.watch(kitsuSettingsControllerProvider).valueOrNull;
+    final viewerSettings =
+        ref.watch(effectiveViewerSettingsProvider(id)).valueOrNull;
+    final bookmarks = ref.watch(tagFeedBookmarkIdsProvider(args)).valueOrNull ??
+        const <String>{};
+    ref.listen(tagFeedBookmarkIdsProvider(args), (_, next) {
+      if (next.asData case final data?) {
+        controller.setBookmarkedPostIds(data.value);
+      }
+    });
+    final l = AppLocalizations.of(context);
+    final posts = state.visiblePosts;
+    Widget card(BuildContext context, int index) {
+      final post = posts[index];
+      return AspectRatio(
+        aspectRatio: config.layoutType == FeedLayoutType.grid
+            ? 1
+            : post.aspectRatio ?? 1,
+        child: PostGridCard(
+            key: ValueKey('tag-post-${post.postId}'),
+            post: post,
+            profileId: id,
+            apiType: args.profile.server.apiType,
+            baseUrl: args.profile.server.baseUrl,
+            showMediaBadges: config.showMediaBadges,
+            thumbnailQuality:
+                viewerSettings?.defaultQuality == ViewerQuality.original
+                    ? GridThumbnailQuality.high
+                    : GridThumbnailQuality.medium,
+            maxThumbnailDecodePx:
+                prefs?.ramBudgetConfig.maxThumbnailDecodePx ?? 720,
+            bookmarkButtonMode:
+                prefs?.feedBookmarkButtonMode ?? FeedBookmarkButtonMode.always,
+            blurred: shouldBlurPostRating(
+                post.rating, prefs?.nsfwBlurMode ?? NsfwBlurMode.off),
+            bookmarked: bookmarks.contains(post.postId),
+            selected: false,
+            onBookmark: () => unawaited(_run(
+                () => ref.read(feedActionsProvider).toggleBookmark(id, post))),
+            onLongPress: () => _info(post),
+            onTap: () {
+              controller.markPostViewed(post.postId);
+              context.push(AppRoutes.viewer,
+                  extra: collectionViewerArgs(
+                      context: context,
+                      ref: ref,
+                      profile: args.profile,
+                      posts: posts,
+                      index: index,
+                      bookmarkedIds: bookmarks,
+                      sortOrder: state.sortOrder,
+                      ratingFilter: state.ratingFilter));
+            }),
+      );
+    }
+
+    return Scaffold(
+      key: const Key('tag-search-feed'),
+      appBar: AppBar(
+          title: Text(_tags.isEmpty ? l.feedTitle : _tags.join(' '),
+              maxLines: 1, overflow: TextOverflow.ellipsis),
+          actions: [
+            IconButton(
+                key: const Key('tag-feed-filters'),
+                tooltip: l.filterDisplay,
+                onPressed: _filters,
+                icon: const Icon(Icons.tune_rounded))
+          ],
+          bottom: PreferredSize(
+              preferredSize: const Size.fromHeight(48),
+              child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: ActionChip(
+                          key: const Key('tag-feed-search'),
+                          avatar: const Icon(Icons.edit_rounded, size: 18),
+                          label: Text(l.searchHint),
+                          onPressed: _compose))))),
+      body: RefreshIndicator(
+          onRefresh: controller.refresh,
+          child: CustomScrollView(
+              key: const Key('tag-feed-scroll'),
+              controller: _scroll,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                if (posts.isNotEmpty)
+                  SliverPadding(
+                      padding: EdgeInsets.all(config.cardPadding),
+                      sliver: config.layoutType == FeedLayoutType.masonry
+                          ? SliverMasonryGrid.count(
+                              crossAxisCount: config.columnCount,
+                              mainAxisSpacing: config.cardSpacing,
+                              crossAxisSpacing: config.cardSpacing,
+                              childCount: posts.length,
+                              itemBuilder: card)
+                          : SliverGrid(
+                              delegate: SliverChildBuilderDelegate(card,
+                                  childCount: posts.length),
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: config.columnCount,
+                                      mainAxisSpacing: config.cardSpacing,
+                                      crossAxisSpacing: config.cardSpacing))),
+                if (!_started || state.isLoadingInitial || state.isLoadingMore)
+                  const SliverToBoxAdapter(
+                      child: Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Center(
+                              child: CircularProgressIndicator(
+                                  key: Key('tag-feed-loading')))))
+                else if (state.error case final error?)
+                  SliverToBoxAdapter(
+                      child: Column(children: [
+                    Text(networkErrorLabel(l, error.code)),
+                    TextButton(
+                        onPressed: error.isPaginationError
+                            ? controller.loadMore
+                            : controller.loadInitial,
+                        child: Text(l.actionRetry)),
+                  ]))
+                else if (posts.isEmpty)
+                  SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(child: Text(l.feedEmpty))),
+                if (state.hasMore &&
+                    !state.isLoadingInitial &&
+                    !state.isLoadingMore)
+                  SliverToBoxAdapter(
+                      child: TextButton(
+                          onPressed: controller.loadMore,
+                          child: Text(l.feedContinue))),
+                if (posts.isNotEmpty)
+                  SliverToBoxAdapter(
+                      child: TextButton.icon(
+                          onPressed: () => ref
+                              .read(downloadQueueControllerProvider.notifier)
+                              .enqueuePosts(
+                                  profileId: id,
+                                  profileName: args.profile.profile.name,
+                                  siteName: args.profile.server.name,
+                                  posts: posts),
+                          icon: const Icon(Icons.download_rounded),
+                          label: Text(l.bulkDownload))),
+              ])),
+    );
+  }
+}

@@ -6,6 +6,8 @@ import '../../features/bookmarks/bookmarks.dart';
 import '../../features/downloads/downloads.dart';
 import '../../features/pools/pools.dart';
 import '../../features/feed/providers/feed_providers.dart';
+import '../../features/feed/providers/tag_search_feed_providers.dart';
+import '../../features/feed/presentation/tag_search_feed_screen.dart';
 import '../../features/viewer/viewer.dart';
 import '../../features/search/search.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -28,6 +30,7 @@ abstract final class AppRoutes {
   static const String bookmarks = '/bookmarks';
   static const String downloads = '/downloads';
   static const String viewer = '/viewer';
+  static const String tagFeed = '/tag-feed';
   static const String pools = '/pools';
   static const String home = '/';
   static const String importBackup = '/import';
@@ -41,6 +44,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     navigatorKey: rootNavigatorKey,
     initialLocation: AppRoutes.home,
     routes: [
+      GoRoute(
+          parentNavigatorKey: rootNavigatorKey,
+          path: AppRoutes.tagFeed,
+          redirect: (_, state) =>
+              state.extra is TagFeedLaunchArgs ? null : AppRoutes.home,
+          pageBuilder: (_, state) => NoTransitionPage<void>(
+              key: state.pageKey,
+              child: TagSearchFeedScreen(
+                  args: state.extra! as TagFeedLaunchArgs))),
       GoRoute(
           parentNavigatorKey: rootNavigatorKey,
           path: AppRoutes.pools,

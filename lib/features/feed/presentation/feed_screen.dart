@@ -718,17 +718,8 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                         posts: posts,
                         index: index,
                         bookmarkedIds: bookmarks,
-                        onSearch: (tag, exclude) async {
-                          final current = ref
-                                  .read(profileSearchControllerProvider(id))
-                                  .valueOrNull
-                                  ?.rawQuery ??
-                              '';
-                          final nextQuery = exclude
-                              ? toggleExcludeTag(current, tag)
-                              : toggleIncludeTag(current, tag);
-                          await _applyQuery(nextQuery);
-                        }));
+                        sortOrder: state.sortOrder,
+                        ratingFilter: state.ratingFilter));
               }));
     }
 
