@@ -1,6 +1,7 @@
 package com.kitsubooru.kitsu
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -102,6 +103,60 @@ class MainActivity: FlutterFragmentActivity() {
                                         BiometricManager.Authenticators.BIOMETRIC_WEAK)
                                 call.argument<String>("subtitle")?.takeIf { it.isNotBlank() }?.let { info.setSubtitle(it) }
                                 BiometricPrompt(this, ContextCompat.getMainExecutor(this), callback).authenticate(info.build())
+                            } catch (_: Exception) {
+                                finish(false)
+                            }
+                        }
+                    }
+                    "canAuthenticateDeviceCredential" -> {
+                        val available = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                            BiometricManager.from(this).canAuthenticate(authenticators) ==
+                                BiometricManager.BIOMETRIC_SUCCESS
+                        } else {
+                            val km = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
+                            km?.isDeviceSecure == true
+                        }
+                        result.success(available)
+                    }
+                    "authenticateDeviceCredential" -> runOnUiThread {
+                        if (biometricPromptActive) {
+                            result.success(false)
+                        } else {
+                            biometricPromptActive = true
+                            var replied = false
+                            fun finish(authenticated: Boolean) {
+                                if (!replied) {
+                                    replied = true
+                                    biometricPromptActive = false
+                                    result.success(authenticated)
+                                }
+                            }
+                            try {
+                                val callback = object : BiometricPrompt.AuthenticationCallback() {
+                                    override fun onAuthenticationSucceeded(authResult: BiometricPrompt.AuthenticationResult) {
+                                        finish(true)
+                                    }
+                                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                        finish(false)
+                                    }
+                                }
+                                val builder = BiometricPrompt.PromptInfo.Builder()
+                                    .setTitle(call.argument<String>("title") ?: "")
+                                call.argument<String>("subtitle")?.takeIf { it.isNotBlank() }?.let { builder.setSubtitle(it) }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    builder.setAllowedAuthenticators(
+                                        BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                                            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                                            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                                    )
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    builder.setDeviceCredentialAllowed(true)
+                                }
+                                BiometricPrompt(this, ContextCompat.getMainExecutor(this), callback).authenticate(builder.build())
                             } catch (_: Exception) {
                                 finish(false)
                             }

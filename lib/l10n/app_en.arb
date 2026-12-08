@@ -737,5 +737,57 @@
   "privacyPinFormatHint": "Enter 4 to 6 digits",
   "privacyPinMismatchError": "PIN codes do not match",
   "privacyPinSaved": "PIN saved",
-  "privacyPinDisabled": "App lock disabled"
+  "privacyPinDisabled": "App lock disabled",
+  "privacyLockoutMessage": "Too many failed attempts. Try again in {seconds}s.",
+  "@privacyLockoutMessage": {
+    "placeholders": {
+      "seconds": { "type": "int" }
+    }
+  },
+  "privacyLockoutMinutesMessage": "Too many failed attempts. Try again in {minutes}m {seconds}s.",
+  "@privacyLockoutMinutesMessage": {
+    "placeholders": {
+      "minutes": { "type": "int" },
+      "seconds": { "type": "int" }
+    }
+  },
+  "privacyCorruptedPinTitle": "Unable to verify PIN",
+  "privacyCorruptedPinBody": "Your stored PIN record is missing or damaged, or Android Keystore is unavailable. Kitsu stays locked to protect your data.",
+  "privacyStorageErrorRetry": "Retry",
+  "privacyPinRecoveryTitle": "PIN recovery via Android screen lock",
+  "privacyPinRecoverySubtitle": "Allow resetting a forgotten PIN using your phone's system PIN, pattern, password, or biometrics",
+  "privacyPinRecoveryUnavailableSubtitle": "Set up a system screen lock in Android settings to enable recovery",
+  "privacyPinLossWarning": "If you forget your PIN while recovery is disabled, there is no backdoor or master password — you will need to clear Kitsu's app data to regain access.",
+  "privacyForgotPinAction": "Forgot PIN? Recover via device lock",
+  "privacyRecoveryReason": "Confirm your Android device lock to reset Kitsu PIN",
+  "privacyRecoverySuccess": "PIN reset successfully. All local data preserved.",
+  "privacyRecoveryWarningDialogTitle": "Enable PIN recovery?",
+  "privacyRecoveryWarningDialogBody": "Anyone who can unlock this Android device will be able to reset your Kitsu PIN without losing profiles or bookmarks. Local PIN recovery does not affect encrypted backups.",
+  "privacyHideInRecentsTitle": "Hide content in Recent Apps",
+  "privacyHideInRecentsSubtitle": "Covers feed and viewer with a privacy screen when switching apps",
+  "backupEncryptTitle": "Encrypt backup",
+  "backupEncryptSubtitle": "Protects the entire archive (bookmarks, settings, history, tags, profiles) with Argon2id + AES-256-GCM",
+  "backupIncludeCredentialsTitle": "Include logins, passwords & API keys",
+  "backupIncludeCredentialsSubtitle": "Off by default. Requires authentication before export. Encryption is strongly recommended.",
+  "backupPasswordLabel": "Backup password",
+  "backupPasswordConfirmLabel": "Confirm backup password",
+  "backupPasswordMismatch": "Backup passwords do not match",
+  "backupPasswordRequired": "Enter a password to encrypt this backup",
+  "backupPasswordWeakWarning": "Weak password: use at least 10 characters with mixed letters, digits, or symbols.",
+  "backupPasswordUnrecoverableWarning": "Kitsu never stores this password. If you lose it, the encrypted backup cannot be recovered — Android screen lock cannot decrypt it.",
+  "backupCredentialsAuthRequiredTitle": "Authentication required",
+  "backupCredentialsAuthReason": "Verify your identity to export saved logins, passwords, and API keys",
+  "backupCredentialsAuthUnavailable": "To export credentials, first enable Kitsu App Lock (PIN) or set up an Android screen lock.",
+  "backupPlaintextCredentialsTitle": "Export credentials WITHOUT encryption?",
+  "backupPlaintextCredentialsBody": "Your saved passwords, tokens, and API keys will be stored in plaintext inside the ZIP file. Anyone with access to this file will be able to read them. Continue anyway?",
+  "backupPlaintextCredentialsConfirm": "Export unencrypted",
+  "backupDecryptTitle": "Encrypted Kitsu backup",
+  "backupDecryptPrompt": "Enter the password used when creating this backup. Your local Kitsu PIN and Android lock are separate.",
+  "backupDecryptAction": "Decrypt",
+  "backupDecryptWrongPassword": "Wrong password or corrupted encrypted backup. Try again.",
+  "backupFormatEncrypted": "Encrypted Kitsu backup (.kitsu.enc)",
+  "backupFormatPlainKitsu": "Kitsu backup (.kitsu.zip)",
+  "backupFormatBoorusama": "Boorusama backup",
+  "backupFileTooLargeError": "Backup file exceeds the safety size limit.",
+  "backupUnsupportedParamsError": "Unsupported or unsafe encryption parameters in backup header."
 }

@@ -115,6 +115,50 @@ class Argon2idPinRecord extends StoredPinRecord {
   final Argon2idParams params;
 }
 
+/// Health of the persisted PIN record when App Lock is enabled.
+enum PinStorageHealth {
+  valid,
+  missingOrCorrupted,
+  storageError,
+}
+
+/// Persistent rate-limit / lockout status for PIN verification.
+class PinLockoutStatus {
+  const PinLockoutStatus({
+    this.failedAttempts = 0,
+    this.remaining = Duration.zero,
+    this.lockedUntil,
+  });
+
+  static const PinLockoutStatus none = PinLockoutStatus();
+
+  final int failedAttempts;
+  final Duration remaining;
+  final DateTime? lockedUntil;
+
+  bool get isLockedOut => remaining > Duration.zero;
+}
+
+enum PinVerificationStatus {
+  verified,
+  wrongPin,
+  lockedOut,
+  pinUnavailable,
+  storageError,
+}
+
+class PinVerificationResult {
+  const PinVerificationResult({
+    required this.status,
+    this.lockout = PinLockoutStatus.none,
+  });
+
+  final PinVerificationStatus status;
+  final PinLockoutStatus lockout;
+
+  bool get isVerified => status == PinVerificationStatus.verified;
+}
+
 bool _constantTimeEquals(List<int> a, List<int> b) {
   var difference = a.length ^ b.length;
   final length = max(a.length, b.length);
@@ -188,9 +232,15 @@ class AppLockService {
   }
 
   static const String pinStorageKey = 'kitsu.privacy.pin.v1';
+  static const String lockoutStorageKey = 'kitsu.privacy.lockout.v1';
   static const int legacyPbkdf2Iterations = 20000;
   static const int saltLengthBytes = 16;
   static const int hashLengthBytes = 32;
+
+  /// Escalating backoff thresholds for consecutive failed PIN attempts.
+  static const int freeAttemptsBeforeLockout = 4;
+  static const Duration maxLockoutDuration = Duration(minutes: 15);
+  static const Duration _clockSkewTolerance = Duration(minutes: 1);
 
   /// Default Argon2id parameters for new/migrated PIN hashes.
   /// Tuned based on real mobile benchmarks (starting from OWASP 19 MiB / t=2 / p=1).
@@ -202,6 +252,18 @@ class AppLockService {
 
   static bool isValidPinFormat(String pin) =>
       RegExp(r'^[0-9]{4,6}$').hasMatch(pin);
+
+  /// Computes the escalating cooldown duration for [failedAttempts].
+  /// 1..4 -> 0s, 5 -> 30s, 6 -> 60s, 7 -> 5m, 8+ -> 15m.
+  static Duration lockoutDurationForAttempts(int failedAttempts) {
+    if (failedAttempts <= freeAttemptsBeforeLockout) return Duration.zero;
+    return switch (failedAttempts) {
+      5 => const Duration(seconds: 30),
+      6 => const Duration(seconds: 60),
+      7 => const Duration(minutes: 5),
+      _ => maxLockoutDuration,
+    };
+  }
 
   static StoredPinRecord? parseRecord(String? raw) {
     if (raw == null || raw.isEmpty) return null;
@@ -252,6 +314,28 @@ class AppLockService {
     }
   }
 
+  static ({int failedAttempts, int? lockedUntilMs, int? lastFailedMs})?
+      _parseLockoutRecord(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final data = jsonDecode(raw);
+      if (data is! Map<String, dynamic> || data['v'] != 1) return null;
+      final attempts = data['failedAttempts'];
+      final lockedUntilMs = data['lockedUntilMs'];
+      final lastFailedMs = data['lastFailedMs'];
+      if (attempts is! int || attempts < 0) return null;
+      if (lockedUntilMs != null && lockedUntilMs is! int) return null;
+      if (lastFailedMs != null && lastFailedMs is! int) return null;
+      return (
+        failedAttempts: attempts,
+        lockedUntilMs: lockedUntilMs as int?,
+        lastFailedMs: lastFailedMs as int?,
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
   static Uint8List _generateSalt() {
     final random = Random.secure();
     return Uint8List.fromList(
@@ -264,6 +348,106 @@ class AppLockService {
 
   Future<StoredPinRecord?> readRecord() async =>
       parseRecord(await _store.read(pinStorageKey));
+
+  /// Checks whether the persisted PIN record is readable and valid without
+  /// failing open on missing/corrupted records or secure-storage errors.
+  Future<PinStorageHealth> checkPinHealth() async {
+    try {
+      final raw = await _store.read(pinStorageKey);
+      return parseRecord(raw) != null
+          ? PinStorageHealth.valid
+          : PinStorageHealth.missingOrCorrupted;
+    } catch (_) {
+      return PinStorageHealth.storageError;
+    }
+  }
+
+  Future<PinLockoutStatus> readLockoutStatus({DateTime? now}) async {
+    final current = (now ?? DateTime.now()).toUtc();
+    final nowMs = current.millisecondsSinceEpoch;
+    try {
+      final raw = await _store.read(lockoutStorageKey);
+      final parsed = _parseLockoutRecord(raw);
+      if (parsed == null || parsed.failedAttempts == 0) {
+        return PinLockoutStatus.none;
+      }
+      final expectedDuration =
+          lockoutDurationForAttempts(parsed.failedAttempts);
+      if (parsed.lockedUntilMs == null || expectedDuration == Duration.zero) {
+        return PinLockoutStatus(failedAttempts: parsed.failedAttempts);
+      }
+
+      // Guard against backward clock manipulation attempting to skip cooldown.
+      if (parsed.lastFailedMs != null &&
+          nowMs < parsed.lastFailedMs! - _clockSkewTolerance.inMilliseconds) {
+        return PinLockoutStatus(
+          failedAttempts: parsed.failedAttempts,
+          remaining: expectedDuration,
+          lockedUntil: current.add(expectedDuration),
+        );
+      }
+
+      final remainingMs = parsed.lockedUntilMs! - nowMs;
+      if (remainingMs <= 0) {
+        return PinLockoutStatus(failedAttempts: parsed.failedAttempts);
+      }
+
+      final maxMs = (maxLockoutDuration + _clockSkewTolerance).inMilliseconds;
+      final clampedMs = remainingMs > maxMs
+          ? maxLockoutDuration.inMilliseconds
+          : remainingMs;
+      return PinLockoutStatus(
+        failedAttempts: parsed.failedAttempts,
+        remaining: Duration(milliseconds: clampedMs),
+        lockedUntil: current.add(Duration(milliseconds: clampedMs)),
+      );
+    } catch (_) {
+      return PinLockoutStatus.none;
+    }
+  }
+
+  Future<PinLockoutStatus> _recordFailedAttempt(DateTime current) async {
+    final nowMs = current.millisecondsSinceEpoch;
+    var attempts = 0;
+    try {
+      final parsed = _parseLockoutRecord(await _store.read(lockoutStorageKey));
+      if (parsed != null) {
+        attempts = parsed.failedAttempts;
+      }
+    } catch (_) {
+      // Fall through and persist incremented count.
+    }
+    attempts += 1;
+    final cooldown = lockoutDurationForAttempts(attempts);
+    final lockedUntil =
+        cooldown > Duration.zero ? current.add(cooldown) : null;
+    try {
+      await _store.write(
+        lockoutStorageKey,
+        jsonEncode({
+          'v': 1,
+          'failedAttempts': attempts,
+          'lockedUntilMs': lockedUntil?.millisecondsSinceEpoch,
+          'lastFailedMs': nowMs,
+        }),
+      );
+    } catch (_) {
+      // Return computed lockout even if storage write failed transiently.
+    }
+    return PinLockoutStatus(
+      failedAttempts: attempts,
+      remaining: cooldown,
+      lockedUntil: lockedUntil,
+    );
+  }
+
+  Future<void> clearLockout() async {
+    try {
+      await _store.delete(lockoutStorageKey);
+    } catch (_) {
+      // Best effort clear.
+    }
+  }
 
   Future<void> setPin(String pin) async {
     if (!isValidPinFormat(pin)) {
@@ -287,18 +471,53 @@ class AppLockService {
         'hash': base64Encode(hash),
       }),
     );
+    await clearLockout();
   }
 
-  /// Verifies [pin] against the stored record off the UI isolate.
-  /// Automatically migrates legacy v1 PBKDF2-HMAC-SHA256 records to v2 Argon2id
-  /// immediately after a successful verification.
-  Future<bool> verifyPin(String pin) async {
-    if (!isValidPinFormat(pin)) return false;
-    final record = parseRecord(await _store.read(pinStorageKey));
-    if (record == null) return false;
+  /// Verifies [pin] with persistent escalating backoff, fail-closed handling,
+  /// and automatic migration of legacy v1 PBKDF2 records to v2 Argon2id.
+  Future<PinVerificationResult> verifyPinAttempt(
+    String pin, {
+    DateTime? now,
+  }) async {
+    final current = (now ?? DateTime.now()).toUtc();
+    final lockout = await readLockoutStatus(now: current);
+    if (lockout.isLockedOut) {
+      return PinVerificationResult(
+        status: PinVerificationStatus.lockedOut,
+        lockout: lockout,
+      );
+    }
+
+    final StoredPinRecord? record;
+    try {
+      record = parseRecord(await _store.read(pinStorageKey));
+    } catch (_) {
+      return PinVerificationResult(
+        status: PinVerificationStatus.storageError,
+        lockout: lockout,
+      );
+    }
+    if (record == null) {
+      return PinVerificationResult(
+        status: PinVerificationStatus.pinUnavailable,
+        lockout: lockout,
+      );
+    }
+
+    if (!isValidPinFormat(pin)) {
+      final updated = await _recordFailedAttempt(current);
+      return PinVerificationResult(
+        status: updated.isLockedOut
+            ? PinVerificationStatus.lockedOut
+            : PinVerificationStatus.wrongPin,
+        lockout: updated,
+      );
+    }
 
     final pinBytes = utf8.encode(pin);
     final Uint8List derived;
+    bool matched;
     switch (record) {
       case Argon2idPinRecord():
         derived = await deriveArgon2idInIsolate(
@@ -306,7 +525,7 @@ class AppLockService {
           salt: record.salt,
           params: record.params,
         );
-        return _constantTimeEquals(derived, record.hash);
+        matched = _constantTimeEquals(derived, record.hash);
       case LegacyPbkdf2PinRecord():
         derived = await derivePbkdf2Sha256InIsolate(
           secretBytes: pinBytes,
@@ -314,7 +533,7 @@ class AppLockService {
           iterations: record.iterations,
           bits: record.hash.length * 8,
         );
-        final matched = _constantTimeEquals(derived, record.hash);
+        matched = _constantTimeEquals(derived, record.hash);
         if (matched) {
           // Best-effort transparent upgrade to Argon2id v2.
           try {
@@ -323,11 +542,35 @@ class AppLockService {
             // Keep unlock working even if migration write fails transiently.
           }
         }
-        return matched;
     }
+
+    if (matched) {
+      await clearLockout();
+      return const PinVerificationResult(
+        status: PinVerificationStatus.verified,
+        lockout: PinLockoutStatus.none,
+      );
+    }
+
+    final updated = await _recordFailedAttempt(current);
+    return PinVerificationResult(
+      status: updated.isLockedOut
+          ? PinVerificationStatus.lockedOut
+          : PinVerificationStatus.wrongPin,
+      lockout: updated,
+    );
   }
 
-  Future<void> clearPin() => _store.delete(pinStorageKey);
+  /// Convenience boolean wrapper around [verifyPinAttempt].
+  Future<bool> verifyPin(String pin, {DateTime? now}) async {
+    final result = await verifyPinAttempt(pin, now: now);
+    return result.isVerified;
+  }
+
+  Future<void> clearPin() async {
+    await _store.delete(pinStorageKey);
+    await clearLockout();
+  }
 
   static bool shouldLockAfterBackground({
     required DateTime? backgroundedAt,

@@ -1,12 +1,18 @@
+import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/security/app_lock_service.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../settings/providers/settings_providers.dart';
 import '../providers/privacy_providers.dart';
+import 'pin_setup_dialog.dart';
 
 class PrivacyLockOverlay extends ConsumerStatefulWidget {
   const PrivacyLockOverlay({super.key});
+
   @override
   ConsumerState<PrivacyLockOverlay> createState() => _PrivacyLockOverlayState();
 }
@@ -16,7 +22,9 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
   String pin = '';
   bool wrong = false;
   bool busy = false;
+  bool submittingPin = false;
   bool prompted = false;
+  Timer? _countdownTimer;
 
   @override
   void initState() {
@@ -26,15 +34,66 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
 
   @override
   void dispose() {
+    _countdownTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !prompted && mounted) {
-      setState(() {});
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(ref
+          .read(appLockControllerProvider.notifier)
+          .refreshPinHealthAndLockout());
+      if (!prompted) {
+        setState(() {});
+      }
     }
+  }
+
+  void _syncCountdownTimer(PinLockoutStatus lockout) {
+    if (lockout.isLockedOut) {
+      _countdownTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) {
+          _countdownTimer?.cancel();
+          _countdownTimer = null;
+          return;
+        }
+        final until = ref.read(appLockControllerProvider).lockout.lockedUntil;
+        if (until == null || !until.isAfter(DateTime.now().toUtc())) {
+          _countdownTimer?.cancel();
+          _countdownTimer = null;
+          unawaited(ref
+              .read(appLockControllerProvider.notifier)
+              .refreshPinHealthAndLockout());
+        } else {
+          setState(() {});
+        }
+      });
+    } else {
+      _countdownTimer?.cancel();
+      _countdownTimer = null;
+    }
+  }
+
+  int _remainingLockoutSeconds(PinLockoutStatus lockout) {
+    if (!lockout.isLockedOut) return 0;
+    final until = lockout.lockedUntil;
+    if (until != null) {
+      final diffMs = until.difference(DateTime.now().toUtc()).inMilliseconds;
+      if (diffMs <= 0) return 0;
+      return (diffMs + 999) ~/ 1000;
+    }
+    return (lockout.remaining.inMilliseconds + 999) ~/ 1000;
+  }
+
+  String _formatLockout(AppLocalizations l, int totalSeconds) {
+    if (totalSeconds >= 60) {
+      final minutes = totalSeconds ~/ 60;
+      final seconds = totalSeconds % 60;
+      return l.privacyLockoutMinutesMessage(minutes, seconds);
+    }
+    return l.privacyLockoutMessage(totalSeconds);
   }
 
   Future<void> biometric() async {
@@ -42,22 +101,53 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
     setState(() => busy = true);
     final l = AppLocalizations.of(context);
     await ref.read(appLockControllerProvider.notifier).unlockWithBiometrics(
-        title: l.privacyLockTitle,
-        subtitle: l.privacyBiometricReason,
-        negativeText: MaterialLocalizations.of(context).cancelButtonLabel);
+          title: l.privacyLockTitle,
+          subtitle: l.privacyBiometricReason,
+          negativeText: MaterialLocalizations.of(context).cancelButtonLabel,
+        );
     if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> recoverPin() async {
+    if (busy) return;
+    setState(() => busy = true);
+    final l = AppLocalizations.of(context);
+    try {
+      final recovered = await ref
+          .read(appLockControllerProvider.notifier)
+          .recoverPinWithDeviceCredential(
+            title: l.privacyPinRecoveryTitle,
+            subtitle: l.privacyRecoveryReason,
+            promptNewPin: () async {
+              if (!mounted) return null;
+              return showPinSetupDialog(context, isChanging: true);
+            },
+          );
+      if (recovered && mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(l.privacyRecoverySuccess)),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> submit() async {
     if (busy || pin.length < 4) return;
-    setState(() => busy = true);
-    final ok =
-        await ref.read(appLockControllerProvider.notifier).unlockWithPin(pin);
+    setState(() {
+      busy = true;
+      submittingPin = true;
+    });
+    final result = await ref
+        .read(appLockControllerProvider.notifier)
+        .unlockWithPinAttempt(pin);
     if (mounted) {
       setState(() {
         busy = false;
-        if (!ok) {
-          wrong = true;
+        submittingPin = false;
+        if (!result.isVerified) {
+          wrong = result.status == PinVerificationStatus.wrongPin;
           pin = '';
         }
       });
@@ -69,13 +159,19 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
     final l = AppLocalizations.of(context);
     final colors = Theme.of(context).colorScheme;
     final lockState = ref.watch(appLockControllerProvider);
-    final enabled = ref
-            .watch(kitsuSettingsControllerProvider)
-            .valueOrNull
-            ?.biometricUnlockEnabled ??
-        false;
-    final showBiometric =
-        enabled && ref.watch(biometricsAvailableProvider).valueOrNull == true;
+    final prefs = ref.watch(kitsuSettingsControllerProvider).valueOrNull;
+    final biometricEnabled = prefs?.biometricUnlockEnabled ?? false;
+    final recoveryEnabled = prefs?.pinRecoveryEnabled ?? false;
+    final pinHealthy = lockState.pinHealth == PinStorageHealth.valid;
+    final remainingSeconds = _remainingLockoutSeconds(lockState.lockout);
+    final isLockedOut = remainingSeconds > 0;
+    _syncCountdownTimer(lockState.lockout);
+
+    final showBiometric = pinHealthy &&
+        biometricEnabled &&
+        ref.watch(biometricsAvailableProvider).valueOrNull == true;
+    final showRecovery = recoveryEnabled &&
+        ref.watch(deviceCredentialAvailableProvider).valueOrNull == true;
     final lifecycle =
         WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
     if (showBiometric &&
@@ -89,113 +185,193 @@ class _PrivacyLockOverlayState extends ConsumerState<PrivacyLockOverlay>
         if (mounted) biometric();
       });
     }
+
     Widget digit(String value) => TextButton(
-        onPressed: busy || pin.length == 6
-            ? null
-            : () => setState(() {
-                  pin += value;
-                  wrong = false;
-                }),
-        child: Text(value, style: Theme.of(context).textTheme.headlineSmall));
+          onPressed: busy || isLockedOut || !pinHealthy || pin.length == 6
+              ? null
+              : () => setState(() {
+                    pin += value;
+                    wrong = false;
+                  }),
+          child: Text(value, style: Theme.of(context).textTheme.headlineSmall),
+        );
+
     return PopScope(
-        canPop: false,
-        child: Material(
-            color: colors.surface,
-            child: SafeArea(
-                child: Center(
-                    child: SingleChildScrollView(
-                        child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 340),
-                            child: Padding(
-                                padding: const EdgeInsets.all(24),
-                                child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      CircleAvatar(
-                                          radius: 30,
-                                          backgroundColor:
-                                              colors.primaryContainer,
-                                          child: Icon(Icons.lock_rounded,
-                                              color: colors.onPrimaryContainer,
-                                              size: 32)),
-                                      const SizedBox(height: 16),
-                                      Text(l.privacyLockTitle,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .headlineSmall),
-                                      const SizedBox(height: 8),
-                                      Text(l.privacyEnterPinPrompt),
-                                      const SizedBox(height: 20),
-                                      Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: List.generate(
-                                              6,
-                                              (i) => Container(
-                                                  margin: const EdgeInsets
-                                                      .symmetric(horizontal: 6),
-                                                  width: 12,
-                                                  height: 12,
-                                                  decoration: BoxDecoration(
-                                                      shape: BoxShape.circle,
-                                                      color: i < pin.length
-                                                          ? colors.primary
-                                                          : colors
-                                                              .surfaceContainerHighest)))),
-                                      if (wrong)
-                                        Padding(
-                                            padding:
-                                                const EdgeInsets.only(top: 12),
-                                            child: Text(l.privacyWrongPinError,
-                                                style: TextStyle(
-                                                    color: colors.error))),
-                                      const SizedBox(height: 16),
-                                      for (var row = 0; row < 3; row++)
-                                        Row(children: [
-                                          for (var col = 1; col <= 3; col++)
-                                            Expanded(
-                                                child:
-                                                    digit('${row * 3 + col}'))
-                                        ]),
-                                      Row(children: [
-                                        Expanded(
-                                            child: showBiometric
-                                                ? IconButton(
-                                                    key: const Key(
-                                                        'privacy-biometric-btn'),
-                                                    tooltip: l
-                                                        .privacyUnlockWithBiometrics,
-                                                    onPressed:
-                                                        busy ? null : biometric,
-                                                    icon: const Icon(Icons
-                                                        .fingerprint_rounded))
-                                                : const SizedBox()),
-                                        Expanded(child: digit('0')),
-                                        Expanded(
-                                            child: IconButton(
-                                                onPressed: busy || pin.isEmpty
-                                                    ? null
-                                                    : () => setState(() {
-                                                          pin = pin.substring(0,
-                                                              pin.length - 1);
-                                                          wrong = false;
-                                                        }),
-                                                icon: const Icon(
-                                                    Icons.backspace_outlined)))
-                                      ]),
-                                      const SizedBox(height: 16),
-                                      SizedBox(
-                                          width: double.infinity,
-                                          child: FilledButton(
-                                              key: const Key(
-                                                  'privacy-pin-submit'),
-                                              onPressed: busy || pin.length < 4
-                                                  ? null
-                                                  : submit,
-                                              child: Text(
-                                                  MaterialLocalizations.of(
-                                                          context)
-                                                      .okButtonLabel))),
-                                    ]))))))));
+      canPop: false,
+      child: Scaffold(
+        backgroundColor: colors.surface,
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircleAvatar(
+                        radius: 30,
+                        backgroundColor: pinHealthy
+                            ? colors.primaryContainer
+                            : colors.errorContainer,
+                        child: Icon(
+                          pinHealthy
+                              ? Icons.lock_rounded
+                              : Icons.gpp_maybe_rounded,
+                          color: pinHealthy
+                              ? colors.onPrimaryContainer
+                              : colors.onErrorContainer,
+                          size: 32,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        pinHealthy
+                            ? l.privacyLockTitle
+                            : l.privacyCorruptedPinTitle,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 8),
+                      if (!pinHealthy) ...[
+                        Text(
+                          l.privacyCorruptedPinBody,
+                          textAlign: TextAlign.center,
+                          style:
+                              Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.tonalIcon(
+                          key: const Key('privacy-health-retry-btn'),
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  setState(() => busy = true);
+                                  await ref
+                                      .read(appLockControllerProvider.notifier)
+                                      .refreshPinHealthAndLockout();
+                                  if (mounted) setState(() => busy = false);
+                                },
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: Text(l.privacyStorageErrorRetry),
+                        ),
+                      ] else ...[
+                        Text(
+                          l.privacyEnterPinPrompt,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 20),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: List.generate(
+                            6,
+                            (i) => Container(
+                              margin: const EdgeInsets.symmetric(horizontal: 6),
+                              width: 12,
+                              height: 12,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: i < pin.length
+                                    ? colors.primary
+                                    : colors.surfaceContainerHighest,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (isLockedOut)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Text(
+                              _formatLockout(l, remainingSeconds),
+                              key: const Key('privacy-lockout-banner'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: colors.error),
+                            ),
+                          )
+                        else if (wrong)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Text(
+                              l.privacyWrongPinError,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: colors.error),
+                            ),
+                          ),
+                        const SizedBox(height: 16),
+                        for (var row = 0; row < 3; row++)
+                          Row(children: [
+                            for (var col = 1; col <= 3; col++)
+                              Expanded(child: digit('${row * 3 + col}')),
+                          ]),
+                        Row(children: [
+                          Expanded(
+                            child: showBiometric
+                                ? IconButton(
+                                    key: const Key('privacy-biometric-btn'),
+                                    tooltip: l.privacyUnlockWithBiometrics,
+                                    onPressed: busy ? null : biometric,
+                                    icon: const Icon(Icons.fingerprint_rounded),
+                                  )
+                                : const SizedBox(),
+                          ),
+                          Expanded(child: digit('0')),
+                          Expanded(
+                            child: IconButton(
+                              onPressed: busy || isLockedOut || pin.isEmpty
+                                  ? null
+                                  : () => setState(() {
+                                        pin = pin.substring(0, pin.length - 1);
+                                        wrong = false;
+                                      }),
+                              icon: const Icon(Icons.backspace_outlined),
+                            ),
+                          ),
+                        ]),
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton(
+                            key: const Key('privacy-pin-submit'),
+                            onPressed: busy || isLockedOut || pin.length < 4
+                                ? null
+                                : submit,
+                            child: submittingPin
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : Text(MaterialLocalizations.of(context)
+                                    .okButtonLabel),
+                          ),
+                        ),
+                      ],
+                      if (showRecovery) ...[
+                        const SizedBox(height: 16),
+                        TextButton.icon(
+                          key: const Key('privacy-pin-recovery-btn'),
+                          onPressed: busy ? null : recoverPin,
+                          icon: const Icon(Icons.verified_user_outlined,
+                              size: 18),
+                          label: Text(
+                            l.privacyForgotPinAction,
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

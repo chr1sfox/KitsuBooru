@@ -5,6 +5,18 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kitsu/core/security/app_lock_service.dart';
 
+class ThrowingPrivacySecretStore implements PrivacySecretStore {
+  @override
+  Future<String?> read(String key) => Future.error(StateError('Keystore error'));
+
+  @override
+  Future<void> write(String key, String value) =>
+      Future.error(StateError('Keystore error'));
+
+  @override
+  Future<void> delete(String key) => Future.error(StateError('Keystore error'));
+}
+
 String hex(List<int> bytes) =>
     bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
@@ -132,6 +144,100 @@ void main() {
     await service.setPin('1357');
     expect(await service.verifyPin('1357'), isTrue);
     expect(await service.verifyPin('7531'), isFalse);
+  });
+
+  test('persistent escalating backoff survives restart and resists backward clock skew',
+      () async {
+    final store = InMemoryPrivacySecretStore();
+    var service = AppLockService(
+      secretStore: store,
+      argon2Params: fastTestArgon2,
+    );
+    await service.setPin('1234');
+    var now = DateTime.utc(2026, 6, 1, 12, 0, 0);
+
+    // 4 wrong attempts -> no cooldown yet
+    for (var i = 1; i <= 4; i++) {
+      final res = await service.verifyPinAttempt('9999', now: now);
+      expect(res.status, PinVerificationStatus.wrongPin);
+      expect(res.lockout.failedAttempts, i);
+      expect(res.lockout.isLockedOut, isFalse);
+    }
+
+    // 5th wrong attempt -> 30s lockout
+    final fifth = await service.verifyPinAttempt('9999', now: now);
+    expect(fifth.status, PinVerificationStatus.lockedOut);
+    expect(fifth.lockout.failedAttempts, 5);
+    expect(fifth.lockout.remaining, const Duration(seconds: 30));
+
+    // Simulate app restart (new AppLockService instance reading same secure store)
+    service = AppLockService(secretStore: store, argon2Params: fastTestArgon2);
+    final persisted = await service.readLockoutStatus(
+        now: now.add(const Duration(seconds: 10)));
+    expect(persisted.isLockedOut, isTrue);
+    expect(persisted.remaining, const Duration(seconds: 20));
+
+    // Even the correct PIN is rejected while locked out
+    final duringLockout = await service.verifyPinAttempt(
+      '1234',
+      now: now.add(const Duration(seconds: 15)),
+    );
+    expect(duringLockout.status, PinVerificationStatus.lockedOut);
+
+    // Turning clock backward cannot bypass lockout
+    final backwardClock = await service.readLockoutStatus(
+      now: now.subtract(const Duration(hours: 1)),
+    );
+    expect(backwardClock.isLockedOut, isTrue);
+    expect(backwardClock.remaining, const Duration(seconds: 30));
+
+    // After 30s, 6th wrong attempt -> 60s lockout
+    now = now.add(const Duration(seconds: 31));
+    final sixth = await service.verifyPinAttempt('9999', now: now);
+    expect(sixth.status, PinVerificationStatus.lockedOut);
+    expect(sixth.lockout.failedAttempts, 6);
+    expect(sixth.lockout.remaining, const Duration(seconds: 60));
+
+    // After 60s, 7th wrong attempt -> 5m lockout
+    now = now.add(const Duration(seconds: 61));
+    final seventh = await service.verifyPinAttempt('9999', now: now);
+    expect(seventh.status, PinVerificationStatus.lockedOut);
+    expect(seventh.lockout.remaining, const Duration(minutes: 5));
+
+    // After 5m, 8th wrong attempt -> 15m lockout
+    now = now.add(const Duration(minutes: 5, seconds: 1));
+    final eighth = await service.verifyPinAttempt('9999', now: now);
+    expect(eighth.status, PinVerificationStatus.lockedOut);
+    expect(eighth.lockout.remaining, const Duration(minutes: 15));
+
+    // After 15m, correct PIN succeeds and resets lockout completely
+    now = now.add(const Duration(minutes: 15, seconds: 1));
+    final success = await service.verifyPinAttempt('1234', now: now);
+    expect(success.status, PinVerificationStatus.verified);
+    expect(success.lockout.failedAttempts, 0);
+    expect((await service.readLockoutStatus(now: now)).isLockedOut, isFalse);
+  });
+
+  test('checkPinHealth reports missingOrCorrupted and storageError fail-closed',
+      () async {
+    final store = InMemoryPrivacySecretStore();
+    final service = AppLockService(
+      secretStore: store,
+      argon2Params: fastTestArgon2,
+    );
+    expect(await service.checkPinHealth(), PinStorageHealth.missingOrCorrupted);
+    await store.write(AppLockService.pinStorageKey, '{bad-json');
+    expect(await service.checkPinHealth(), PinStorageHealth.missingOrCorrupted);
+    final res = await service.verifyPinAttempt('1234');
+    expect(res.status, PinVerificationStatus.pinUnavailable);
+
+    final brokenService = AppLockService(
+      secretStore: ThrowingPrivacySecretStore(),
+      argon2Params: fastTestArgon2,
+    );
+    expect(await brokenService.checkPinHealth(), PinStorageHealth.storageError);
+    final errRes = await brokenService.verifyPinAttempt('1234');
+    expect(errRes.status, PinVerificationStatus.storageError);
   });
 
   test('rejects malformed or out-of-bounds stored records', () async {

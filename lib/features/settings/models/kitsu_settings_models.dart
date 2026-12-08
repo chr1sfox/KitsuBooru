@@ -410,8 +410,10 @@ class KitsuAppPreferences {
 
   const KitsuAppPreferences({
     this.flagSecureEnabled = false,
+    this.hideInRecentsEnabled = false,
     this.appLockEnabled = false,
     this.biometricUnlockEnabled = false,
+    this.pinRecoveryEnabled = false,
     this.appLockTimeoutSeconds = 0,
     this.themeMode = KitsuThemeMode.system,
     this.colorPalette = KitsuColorPalette.foxOrange,
@@ -431,8 +433,10 @@ class KitsuAppPreferences {
     this.viewerLongPressAction = ViewerLongPressAction.none,
   });
   final bool flagSecureEnabled;
+  final bool hideInRecentsEnabled;
   final bool appLockEnabled;
   final bool biometricUnlockEnabled;
+  final bool pinRecoveryEnabled;
   final int appLockTimeoutSeconds;
   final KitsuThemeMode themeMode;
   final KitsuColorPalette colorPalette;
@@ -455,9 +459,11 @@ class KitsuAppPreferences {
     final cache = decodeSettingsJson(row.cacheSettingsJson);
     return KitsuAppPreferences(
       flagSecureEnabled: _boolean(cache['flagSecureEnabled']) ?? false,
+      hideInRecentsEnabled: _boolean(cache['hideInRecentsEnabled']) ?? false,
       appLockEnabled: _boolean(cache['appLockEnabled']) ?? false,
       biometricUnlockEnabled:
           _boolean(cache['biometricUnlockEnabled']) ?? false,
+      pinRecoveryEnabled: _boolean(cache['pinRecoveryEnabled']) ?? false,
       appLockTimeoutSeconds:
           const [0, 30, 60, 300].contains(cache['appLockTimeoutSeconds'])
               ? cache['appLockTimeoutSeconds'] as int
@@ -525,8 +531,10 @@ class KitsuAppPreferences {
           ...decodeSettingsJson(existing?.cacheSettingsJson),
           ...ramSettingsToJson(ramBudgetConfig),
           'flagSecureEnabled': flagSecureEnabled,
+          'hideInRecentsEnabled': hideInRecentsEnabled,
           'appLockEnabled': appLockEnabled,
           'biometricUnlockEnabled': biometricUnlockEnabled,
+          'pinRecoveryEnabled': pinRecoveryEnabled,
           'appLockTimeoutSeconds': appLockTimeoutSeconds,
           'maxDiskCacheBytes': maxDiskCacheBytes,
           'reduceAnimations': reduceAnimations,
@@ -540,8 +548,10 @@ class KitsuAppPreferences {
 
   KitsuAppPreferences copyWith({
     bool? flagSecureEnabled,
+    bool? hideInRecentsEnabled,
     bool? appLockEnabled,
     bool? biometricUnlockEnabled,
+    bool? pinRecoveryEnabled,
     int? appLockTimeoutSeconds,
     KitsuThemeMode? themeMode,
     KitsuColorPalette? colorPalette,
@@ -564,9 +574,11 @@ class KitsuAppPreferences {
   }) =>
       KitsuAppPreferences(
         flagSecureEnabled: flagSecureEnabled ?? this.flagSecureEnabled,
+        hideInRecentsEnabled: hideInRecentsEnabled ?? this.hideInRecentsEnabled,
         appLockEnabled: appLockEnabled ?? this.appLockEnabled,
         biometricUnlockEnabled:
             biometricUnlockEnabled ?? this.biometricUnlockEnabled,
+        pinRecoveryEnabled: pinRecoveryEnabled ?? this.pinRecoveryEnabled,
         appLockTimeoutSeconds:
             appLockTimeoutSeconds ?? this.appLockTimeoutSeconds,
         themeMode: themeMode ?? this.themeMode,

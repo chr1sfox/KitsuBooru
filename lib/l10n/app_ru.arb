@@ -738,5 +738,57 @@
   "privacyPinFormatHint": "Введите от 4 до 6 цифр",
   "privacyPinMismatchError": "PIN-коды не совпадают",
   "privacyPinSaved": "PIN-код сохранён",
-  "privacyPinDisabled": "Блокировка приложения отключена"
+  "privacyPinDisabled": "Блокировка приложения отключена",
+  "privacyLockoutMessage": "Слишком много неверных попыток. Повторите через {seconds} с.",
+  "@privacyLockoutMessage": {
+    "placeholders": {
+      "seconds": { "type": "int" }
+    }
+  },
+  "privacyLockoutMinutesMessage": "Слишком много неверных попыток. Повторите через {minutes} мин {seconds} с.",
+  "@privacyLockoutMinutesMessage": {
+    "placeholders": {
+      "minutes": { "type": "int" },
+      "seconds": { "type": "int" }
+    }
+  },
+  "privacyCorruptedPinTitle": "Не удалось проверить PIN-код",
+  "privacyCorruptedPinBody": "Сохранённый PIN-код повреждён или отсутствует, либо недоступен Android Keystore. Kitsu остаётся заблокированным для защиты данных.",
+  "privacyStorageErrorRetry": "Повторить",
+  "privacyPinRecoveryTitle": "Восстановление PIN через экран блокировки Android",
+  "privacyPinRecoverySubtitle": "Разрешить сброс забытого PIN через системный PIN, графический ключ, пароль или биометрию Android",
+  "privacyPinRecoveryUnavailableSubtitle": "Настройте системную блокировку экрана в Android, чтобы включить восстановление",
+  "privacyPinLossWarning": "Если вы забудете PIN при отключённом восстановлении, скрытого обхода или мастер-пароля нет — доступ можно вернуть только сбросом данных приложения.",
+  "privacyForgotPinAction": "Забыли PIN? Восстановить через блокировку устройства",
+  "privacyRecoveryReason": "Подтвердите системную блокировку Android для сброса PIN Kitsu",
+  "privacyRecoverySuccess": "PIN-код обновлён. Все локальные данные сохранены.",
+  "privacyRecoveryWarningDialogTitle": "Включить восстановление PIN?",
+  "privacyRecoveryWarningDialogBody": "Любой, кто может разблокировать это устройство Android, сможет сбросить PIN-код Kitsu без потери профилей и закладок. Восстановление локального PIN не влияет на зашифрованные бэкапы.",
+  "privacyHideInRecentsTitle": "Скрывать экран в списке недавних",
+  "privacyHideInRecentsSubtitle": "Перекрывает ленту и просмотрщик защитным экраном при сворачивании",
+  "backupEncryptTitle": "Зашифровать резервную копию",
+  "backupEncryptSubtitle": "Шифрует весь архив (закладки, настройки, историю, теги и профили) с помощью Argon2id + AES-256-GCM",
+  "backupIncludeCredentialsTitle": "Включить логины, пароли и API-ключи",
+  "backupIncludeCredentialsSubtitle": "По умолчанию выключено. Перед экспортом требуется подтверждение личности. Рекомендуется включить шифрование.",
+  "backupPasswordLabel": "Пароль резервной копии",
+  "backupPasswordConfirmLabel": "Повторите пароль резервной копии",
+  "backupPasswordMismatch": "Пароли резервной копии не совпадают",
+  "backupPasswordRequired": "Введите пароль для шифрования резервной копии",
+  "backupPasswordWeakWarning": "Слабый пароль: рекомендуется минимум 10 символов с буквами, цифрами или спецсимволами.",
+  "backupPasswordUnrecoverableWarning": "Kitsu не сохраняет этот пароль. При его утрате зашифрованный бэкап невозможно восстановить — системная блокировка Android его не расшифрует.",
+  "backupCredentialsAuthRequiredTitle": "Требуется подтверждение личности",
+  "backupCredentialsAuthReason": "Подтвердите личность для экспорта сохранённых логинов, паролей и API-ключей",
+  "backupCredentialsAuthUnavailable": "Для экспорта учётных данных сначала включите PIN-блокировку Kitsu или системную блокировку экрана Android.",
+  "backupPlaintextCredentialsTitle": "Экспортировать учётные данные БЕЗ шифрования?",
+  "backupPlaintextCredentialsBody": "Сохранённые пароли, токены и API-ключи будут записаны в ZIP-файл в открытом виде. Любой, кто получит доступ к файлу, сможет их прочитать. Всё равно продолжить?",
+  "backupPlaintextCredentialsConfirm": "Экспортировать без шифрования",
+  "backupDecryptTitle": "Зашифрованный бэкап Kitsu",
+  "backupDecryptPrompt": "Введите пароль, заданный при создании этого бэкапа. Локальный PIN Kitsu и блокировка Android сюда не подходят.",
+  "backupDecryptAction": "Расшифровать",
+  "backupDecryptWrongPassword": "Неверный пароль или повреждённый зашифрованный бэкап. Попробуйте снова.",
+  "backupFormatEncrypted": "Зашифрованный бэкап Kitsu (.kitsu.enc)",
+  "backupFormatPlainKitsu": "Бэкап Kitsu (.kitsu.zip)",
+  "backupFormatBoorusama": "Бэкап Boorusama",
+  "backupFileTooLargeError": "Размер файла бэкапа превышает безопасный лимит.",
+  "backupUnsupportedParamsError": "Неподдерживаемые или небезопасные параметры шифрования в заголовке бэкапа."
 }

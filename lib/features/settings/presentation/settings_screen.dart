@@ -186,12 +186,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           final verified = await showPinVerifyDialog(
             context,
             verifyPin: service.verifyPin,
+            verifyPinAttempt: service.verifyPinAttempt,
             verifyBiometric: _settingsBiometricVerifier(),
           );
           if (!verified) return;
         }
         await controller.setAppLockEnabled(false);
         await controller.setBiometricUnlockEnabled(false);
+        await controller.setPinRecoveryEnabled(false);
         await service.clearPin();
         ref.read(appLockControllerProvider.notifier).unlockDirect();
         if (mounted) {
@@ -199,6 +201,50 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               SnackBar(content: Text(strings.privacyPinDisabled)));
         }
       }
+    } catch (_) {
+      if (mounted) _message(SettingsText.saveError);
+    } finally {
+      _privacyBusy = false;
+    }
+  }
+
+  Future<void> _togglePinRecovery(bool enabled) async {
+    if (_privacyBusy) return;
+    _privacyBusy = true;
+    try {
+      final service = ref.read(appLockServiceProvider);
+      if (enabled) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(strings.privacyRecoveryWarningDialogTitle),
+            content: Text(strings.privacyRecoveryWarningDialogBody),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child:
+                    Text(MaterialLocalizations.of(context).cancelButtonLabel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(MaterialLocalizations.of(context).okButtonLabel),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+      }
+      if (await service.hasPin()) {
+        if (!mounted) return;
+        final verified = await showPinVerifyDialog(
+          context,
+          verifyPin: service.verifyPin,
+          verifyPinAttempt: service.verifyPinAttempt,
+          verifyBiometric: _settingsBiometricVerifier(),
+        );
+        if (!mounted || !verified) return;
+      }
+      await controller.setPinRecoveryEnabled(enabled);
     } catch (_) {
       if (mounted) _message(SettingsText.saveError);
     } finally {
@@ -216,6 +262,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         final verified = await showPinVerifyDialog(
           context,
           verifyPin: service.verifyPin,
+          verifyPinAttempt: service.verifyPinAttempt,
           verifyBiometric: _settingsBiometricVerifier(),
         );
         if (!mounted || !verified) return;
@@ -867,6 +914,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onChanged: (value) =>
                     _save(() => controller.setFlagSecureEnabled(value))),
             SwitchListTile(
+                key: const Key('settings-hide-recents'),
+                contentPadding: _tilePadding,
+                secondary: _badge(Icons.layers_clear_rounded),
+                title: Text(strings.privacyHideInRecentsTitle),
+                subtitle: Text(strings.privacyHideInRecentsSubtitle),
+                value: p.hideInRecentsEnabled,
+                onChanged: (value) =>
+                    _save(() => controller.setHideInRecentsEnabled(value))),
+            SwitchListTile(
                 key: const Key('settings-app-lock'),
                 contentPadding: _tilePadding,
                 secondary: _badge(Icons.lock_outline_rounded),
@@ -892,6 +948,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     value: p.biometricUnlockEnabled,
                     onChanged: (value) => _save(
                         () => controller.setBiometricUnlockEnabled(value))),
+              Builder(builder: (context) {
+                final deviceCredAvailable = ref
+                        .watch(deviceCredentialAvailableProvider)
+                        .valueOrNull ==
+                    true;
+                return SwitchListTile(
+                  key: const Key('settings-pin-recovery'),
+                  contentPadding: _tilePadding,
+                  secondary: _badge(Icons.verified_user_outlined),
+                  title: Text(strings.privacyPinRecoveryTitle),
+                  subtitle: Text(deviceCredAvailable
+                      ? strings.privacyPinRecoverySubtitle
+                      : strings.privacyPinRecoveryUnavailableSubtitle),
+                  value: p.pinRecoveryEnabled && deviceCredAvailable,
+                  onChanged: deviceCredAvailable ? _togglePinRecovery : null,
+                );
+              }),
               _choiceTile<int>(
                   strings.privacyAutoLockTimeoutTitle,
                   Icons.timer_outlined,
@@ -904,6 +977,46 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     300: strings.privacyTimeout5m
                   },
                   controller.setAppLockTimeoutSeconds),
+              if (!p.pinRecoveryEnabled)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .secondaryContainer
+                          .withOpacity(0.45),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.info_outline_rounded,
+                          size: 18,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSecondaryContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            strings.privacyPinLossWarning,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSecondaryContainer,
+                                ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
             ],
           ]),
           _section(SettingsText.dataAndStorage, [

@@ -11,33 +11,131 @@ import 'package:kitsu/features/settings/settings.dart';
 import 'package:kitsu/l10n/generated/app_localizations.dart';
 
 class FakeLock extends AppLockService {
+  FakeLock() : super(secretStore: InMemoryPrivacySecretStore());
+
   String? pin;
+  PinStorageHealth healthOverride = PinStorageHealth.valid;
+  bool useHealthOverride = false;
+  int failedAttempts = 0;
+  DateTime? lockedUntil;
+
   @override
   Future<bool> hasPin() async => pin != null;
+
   @override
-  Future<void> setPin(String value) async {
-    pin = value;
+  Future<PinStorageHealth> checkPinHealth() async {
+    if (useHealthOverride) return healthOverride;
+    return pin != null
+        ? PinStorageHealth.valid
+        : PinStorageHealth.missingOrCorrupted;
   }
 
   @override
-  Future<bool> verifyPin(String value) async => pin == value;
+  Future<PinLockoutStatus> readLockoutStatus({DateTime? now}) async {
+    final current = (now ?? DateTime.now()).toUtc();
+    if (lockedUntil != null && lockedUntil!.isAfter(current)) {
+      return PinLockoutStatus(
+        failedAttempts: failedAttempts,
+        remaining: lockedUntil!.difference(current),
+        lockedUntil: lockedUntil,
+      );
+    }
+    return PinLockoutStatus(failedAttempts: failedAttempts);
+  }
+
+  @override
+  Future<void> clearLockout() async {
+    failedAttempts = 0;
+    lockedUntil = null;
+  }
+
+  @override
+  Future<void> setPin(String value) async {
+    pin = value;
+    useHealthOverride = false;
+    await clearLockout();
+  }
+
+  @override
+  Future<PinVerificationResult> verifyPinAttempt(String value,
+      {DateTime? now}) async {
+    final current = (now ?? DateTime.now()).toUtc();
+    final status = await readLockoutStatus(now: current);
+    if (status.isLockedOut) {
+      return PinVerificationResult(
+        status: PinVerificationStatus.lockedOut,
+        lockout: status,
+      );
+    }
+    if (pin == null) {
+      return const PinVerificationResult(
+          status: PinVerificationStatus.pinUnavailable);
+    }
+    if (pin == value) {
+      await clearLockout();
+      return const PinVerificationResult(
+          status: PinVerificationStatus.verified);
+    }
+    failedAttempts += 1;
+    final cooldown = AppLockService.lockoutDurationForAttempts(failedAttempts);
+    lockedUntil = cooldown > Duration.zero ? current.add(cooldown) : null;
+    final next = PinLockoutStatus(
+      failedAttempts: failedAttempts,
+      remaining: cooldown,
+      lockedUntil: lockedUntil,
+    );
+    return PinVerificationResult(
+      status: next.isLockedOut
+          ? PinVerificationStatus.lockedOut
+          : PinVerificationStatus.wrongPin,
+      lockout: next,
+    );
+  }
+
+  @override
+  Future<bool> verifyPin(String value, {DateTime? now}) async =>
+      (await verifyPinAttempt(value, now: now)).isVerified;
+
   @override
   Future<void> clearPin() async {
     pin = null;
+    await clearLockout();
   }
 }
 
 class FakePlatform implements PrivacyPlatformService {
+  bool biometricsAvailable = true;
+  bool deviceCredentialAvailable = true;
+  bool biometricAuthResult = true;
+  bool deviceCredentialAuthResult = true;
+  int deviceCredentialCalls = 0;
+
   @override
   Future<void> setFlagSecure(bool value) async {}
+
   @override
-  Future<bool> canCheckBiometrics() async => true;
+  Future<bool> canCheckBiometrics() async => biometricsAvailable;
+
   @override
-  Future<bool> authenticateBiometric(
-          {required String title,
-          String? subtitle,
-          required String negativeText}) async =>
-      true;
+  Future<bool> authenticateBiometric({
+    required String title,
+    String? subtitle,
+    required String negativeText,
+  }) async =>
+      biometricAuthResult;
+
+  @override
+  Future<bool> canAuthenticateDeviceCredential() async =>
+      deviceCredentialAvailable;
+
+  @override
+  Future<bool> authenticateDeviceCredential({
+    required String title,
+    String? subtitle,
+  }) async {
+    deviceCredentialCalls += 1;
+    return deviceCredentialAuthResult;
+  }
 }
 
 class FakeCache extends StorageCacheService {
@@ -49,26 +147,34 @@ void main() {
   late KitsuDatabase db;
   late ProviderContainer container;
   late FakeLock lock;
+  late FakePlatform platform;
+
   setUp(() {
     db = KitsuDatabase.forTesting(NativeDatabase.memory());
     lock = FakeLock();
+    platform = FakePlatform();
     container = ProviderContainer(overrides: [
       kitsuDatabaseProvider.overrideWithValue(db),
       appLockServiceProvider.overrideWithValue(lock),
-      privacyPlatformServiceProvider.overrideWithValue(FakePlatform()),
-      storageCacheServiceProvider.overrideWithValue(FakeCache())
+      privacyPlatformServiceProvider.overrideWithValue(platform),
+      storageCacheServiceProvider.overrideWithValue(FakeCache()),
     ]);
   });
+
   tearDown(() async {
     container.dispose();
     await db.close();
   });
+
   Widget app(Widget child) => UncontrolledProviderScope(
-      container: container,
-      child: MaterialApp(
+        container: container,
+        child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: child));
+          home: child,
+        ),
+      );
+
   Future<void> waitDb(WidgetTester tester) async {
     for (var i = 0; i < 5; i++) {
       await tester.pumpAndSettle();
@@ -87,20 +193,46 @@ void main() {
     final start = DateTime(2026, 1, 1);
     controller.onAppBackgrounded(start);
     await controller.onAppResumed(
-        now: start.add(const Duration(seconds: 29)),
-        appLockEnabled: true,
-        timeoutSeconds: 30);
+      now: start.add(const Duration(seconds: 29)),
+      appLockEnabled: true,
+      timeoutSeconds: 30,
+    );
     expect(container.read(appLockControllerProvider).isLocked, false);
     expect(container.read(appLockControllerProvider).backgroundedAt, isNull);
     controller.onAppBackgrounded(start);
     await controller.onAppResumed(
-        now: start.add(const Duration(seconds: 30)),
-        appLockEnabled: true,
-        timeoutSeconds: 30);
+      now: start.add(const Duration(seconds: 30)),
+      appLockEnabled: true,
+      timeoutSeconds: 30,
+    );
     expect(container.read(appLockControllerProvider).isLocked, true);
     await controller.initializeLockState(appLockEnabled: false);
     expect(container.read(appLockControllerProvider).isLocked, false);
   });
+
+  test('fail-closed: missing or corrupted PIN or storage error stays locked',
+      () async {
+    final controller = container.read(appLockControllerProvider.notifier);
+    // Missing PIN while appLockEnabled is true MUST NOT auto-unlock.
+    lock.pin = null;
+    await controller.initializeLockState(appLockEnabled: true);
+    expect(container.read(appLockControllerProvider).isLocked, isTrue);
+    expect(
+      container.read(appLockControllerProvider).pinHealth,
+      PinStorageHealth.missingOrCorrupted,
+    );
+
+    // Storage error while appLockEnabled is true MUST NOT auto-unlock.
+    lock.useHealthOverride = true;
+    lock.healthOverride = PinStorageHealth.storageError;
+    await controller.initializeLockState(appLockEnabled: true);
+    expect(container.read(appLockControllerProvider).isLocked, isTrue);
+    expect(
+      container.read(appLockControllerProvider).pinHealth,
+      PinStorageHealth.storageError,
+    );
+  });
+
   testWidgets('wrong PIN is rejected and correct PIN unlocks', (tester) async {
     lock.pin = '1234';
     container.read(appLockControllerProvider.notifier).lockNow();
@@ -122,6 +254,55 @@ void main() {
     expect(container.read(appLockControllerProvider).isLocked, false);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+      'corrupted PIN overlay stays locked with no bypass when recovery is disabled',
+      (tester) async {
+    await tester
+        .runAsync(() => container.read(kitsuSettingsControllerProvider.future));
+    container
+        .read(appLockControllerProvider.notifier)
+        .lockNow(pinHealth: PinStorageHealth.missingOrCorrupted);
+    await tester.pumpWidget(app(const PrivacyLockOverlay()));
+    await tester.pumpAndSettle();
+    expect(find.text('Unable to verify PIN'), findsOneWidget);
+    expect(find.byKey(const Key('privacy-pin-recovery-btn')), findsNothing);
+    expect(container.read(appLockControllerProvider).isLocked, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'recovery via Android device credential resets PIN and preserves data when pre-enabled',
+      (tester) async {
+    await tester
+        .runAsync(() => container.read(kitsuSettingsControllerProvider.future));
+    await tester.runAsync(() => container
+        .read(kitsuSettingsControllerProvider.notifier)
+        .setPinRecoveryEnabled(true));
+    lock.pin = '1234';
+    container.read(appLockControllerProvider.notifier).lockNow();
+
+    await tester.pumpWidget(app(const PrivacyLockOverlay()));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('privacy-pin-recovery-btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('privacy-pin-recovery-btn')));
+    await tester.pumpAndSettle();
+    expect(platform.deviceCredentialCalls, 1);
+
+    // User sets a new PIN in dialog
+    await tester.enterText(find.byType(TextField).last, '5678');
+    await tester.tap(find.text('OK').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '5678');
+    await tester.tap(find.text('OK').last);
+    await tester.pumpAndSettle();
+
+    expect(lock.pin, '5678');
+    expect(container.read(appLockControllerProvider).isLocked, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('biometric button unlocks when enabled', (tester) async {
     await tester
         .runAsync(() => container.read(kitsuSettingsControllerProvider.future));
@@ -136,6 +317,7 @@ void main() {
     expect(container.read(appLockControllerProvider).isLocked, false);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
   testWidgets('privacy switches and PIN dialogs persist settings',
       (tester) async {
     await tester
@@ -154,11 +336,12 @@ void main() {
     await tester.tap(find.byKey(const Key('settings-flag-secure')));
     await waitDb(tester);
     expect(
-        container
-            .read(kitsuSettingsControllerProvider)
-            .requireValue
-            .flagSecureEnabled,
-        true);
+      container
+          .read(kitsuSettingsControllerProvider)
+          .requireValue
+          .flagSecureEnabled,
+      true,
+    );
     await reveal('settings-app-lock');
     await tester.tap(find.byKey(const Key('settings-app-lock')));
     await tester.pumpAndSettle();
@@ -169,12 +352,31 @@ void main() {
     await tester.tap(find.text('OK').last);
     await waitDb(tester);
     expect(
-        container
-            .read(kitsuSettingsControllerProvider)
-            .requireValue
-            .appLockEnabled,
-        true);
+      container
+          .read(kitsuSettingsControllerProvider)
+          .requireValue
+          .appLockEnabled,
+      true,
+    );
     expect(lock.pin, '1234');
+
+    // Enable PIN recovery (confirmation dialog + PIN verify)
+    await reveal('settings-pin-recovery');
+    await tester.tap(find.byKey(const Key('settings-pin-recovery')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '1234');
+    await tester.tap(find.text('OK').last);
+    await waitDb(tester);
+    expect(
+      container
+          .read(kitsuSettingsControllerProvider)
+          .requireValue
+          .pinRecoveryEnabled,
+      true,
+    );
+
     await reveal('settings-change-pin');
     final changeChevron = find.descendant(
         of: find.byKey(const Key('settings-change-pin')),
@@ -185,6 +387,7 @@ void main() {
         of: find.byKey(const Key('settings-app-lock-timeout')),
         matching: find.byIcon(Icons.chevron_right_rounded));
     expect(tester.getRect(timeoutChevron).right, closeTo(changeRight, 0.01));
+
     await reveal('settings-app-lock');
     await tester.tap(find.byKey(const Key('settings-app-lock')));
     await tester.pumpAndSettle();
@@ -192,11 +395,19 @@ void main() {
     await tester.tap(find.text('OK').last);
     await waitDb(tester);
     expect(
-        container
-            .read(kitsuSettingsControllerProvider)
-            .requireValue
-            .appLockEnabled,
-        false);
+      container
+          .read(kitsuSettingsControllerProvider)
+          .requireValue
+          .appLockEnabled,
+      false,
+    );
+    expect(
+      container
+          .read(kitsuSettingsControllerProvider)
+          .requireValue
+          .pinRecoveryEnabled,
+      false,
+    );
     expect(lock.pin, isNull);
     final row = await tester.runAsync(db.settingsDao.getSettings);
     expect(row!.cacheSettingsJson, contains('flagSecureEnabled'));

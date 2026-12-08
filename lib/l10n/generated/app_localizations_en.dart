@@ -1482,4 +1482,131 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get privacyPinDisabled => 'App lock disabled';
+
+  @override
+  String privacyLockoutMessage(int seconds) {
+    return 'Too many failed attempts. Try again in ${seconds}s.';
+  }
+
+  @override
+  String privacyLockoutMinutesMessage(int minutes, int seconds) {
+    return 'Too many failed attempts. Try again in ${minutes}m ${seconds}s.';
+  }
+
+  @override
+  String get privacyCorruptedPinTitle => 'Unable to verify PIN';
+
+  @override
+  String get privacyCorruptedPinBody => 'Your stored PIN record is missing or damaged, or Android Keystore is unavailable. Kitsu stays locked to protect your data.';
+
+  @override
+  String get privacyStorageErrorRetry => 'Retry';
+
+  @override
+  String get privacyPinRecoveryTitle => 'PIN recovery via Android screen lock';
+
+  @override
+  String get privacyPinRecoverySubtitle => 'Allow resetting a forgotten PIN using your phone\'s system PIN, pattern, password, or biometrics';
+
+  @override
+  String get privacyPinRecoveryUnavailableSubtitle => 'Set up a system screen lock in Android settings to enable recovery';
+
+  @override
+  String get privacyPinLossWarning => 'If you forget your PIN while recovery is disabled, there is no backdoor or master password — you will need to clear Kitsu\'s app data to regain access.';
+
+  @override
+  String get privacyForgotPinAction => 'Forgot PIN? Recover via device lock';
+
+  @override
+  String get privacyRecoveryReason => 'Confirm your Android device lock to reset Kitsu PIN';
+
+  @override
+  String get privacyRecoverySuccess => 'PIN reset successfully. All local data preserved.';
+
+  @override
+  String get privacyRecoveryWarningDialogTitle => 'Enable PIN recovery?';
+
+  @override
+  String get privacyRecoveryWarningDialogBody => 'Anyone who can unlock this Android device will be able to reset your Kitsu PIN without losing profiles or bookmarks. Local PIN recovery does not affect encrypted backups.';
+
+  @override
+  String get privacyHideInRecentsTitle => 'Hide content in Recent Apps';
+
+  @override
+  String get privacyHideInRecentsSubtitle => 'Covers feed and viewer with a privacy screen when switching apps';
+
+  @override
+  String get backupEncryptTitle => 'Encrypt backup';
+
+  @override
+  String get backupEncryptSubtitle => 'Protects the entire archive (bookmarks, settings, history, tags, profiles) with Argon2id + AES-256-GCM';
+
+  @override
+  String get backupIncludeCredentialsTitle => 'Include logins, passwords & API keys';
+
+  @override
+  String get backupIncludeCredentialsSubtitle => 'Off by default. Requires authentication before export. Encryption is strongly recommended.';
+
+  @override
+  String get backupPasswordLabel => 'Backup password';
+
+  @override
+  String get backupPasswordConfirmLabel => 'Confirm backup password';
+
+  @override
+  String get backupPasswordMismatch => 'Backup passwords do not match';
+
+  @override
+  String get backupPasswordRequired => 'Enter a password to encrypt this backup';
+
+  @override
+  String get backupPasswordWeakWarning => 'Weak password: use at least 10 characters with mixed letters, digits, or symbols.';
+
+  @override
+  String get backupPasswordUnrecoverableWarning => 'Kitsu never stores this password. If you lose it, the encrypted backup cannot be recovered — Android screen lock cannot decrypt it.';
+
+  @override
+  String get backupCredentialsAuthRequiredTitle => 'Authentication required';
+
+  @override
+  String get backupCredentialsAuthReason => 'Verify your identity to export saved logins, passwords, and API keys';
+
+  @override
+  String get backupCredentialsAuthUnavailable => 'To export credentials, first enable Kitsu App Lock (PIN) or set up an Android screen lock.';
+
+  @override
+  String get backupPlaintextCredentialsTitle => 'Export credentials WITHOUT encryption?';
+
+  @override
+  String get backupPlaintextCredentialsBody => 'Your saved passwords, tokens, and API keys will be stored in plaintext inside the ZIP file. Anyone with access to this file will be able to read them. Continue anyway?';
+
+  @override
+  String get backupPlaintextCredentialsConfirm => 'Export unencrypted';
+
+  @override
+  String get backupDecryptTitle => 'Encrypted Kitsu backup';
+
+  @override
+  String get backupDecryptPrompt => 'Enter the password used when creating this backup. Your local Kitsu PIN and Android lock are separate.';
+
+  @override
+  String get backupDecryptAction => 'Decrypt';
+
+  @override
+  String get backupDecryptWrongPassword => 'Wrong password or corrupted encrypted backup. Try again.';
+
+  @override
+  String get backupFormatEncrypted => 'Encrypted Kitsu backup (.kitsu.enc)';
+
+  @override
+  String get backupFormatPlainKitsu => 'Kitsu backup (.kitsu.zip)';
+
+  @override
+  String get backupFormatBoorusama => 'Boorusama backup';
+
+  @override
+  String get backupFileTooLargeError => 'Backup file exceeds the safety size limit.';
+
+  @override
+  String get backupUnsupportedParamsError => 'Unsupported or unsafe encryption parameters in backup header.';
 }

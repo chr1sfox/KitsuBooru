@@ -1482,4 +1482,131 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get privacyPinDisabled => 'Блокировка приложения отключена';
+
+  @override
+  String privacyLockoutMessage(int seconds) {
+    return 'Слишком много неверных попыток. Повторите через $seconds с.';
+  }
+
+  @override
+  String privacyLockoutMinutesMessage(int minutes, int seconds) {
+    return 'Слишком много неверных попыток. Повторите через $minutes мин $seconds с.';
+  }
+
+  @override
+  String get privacyCorruptedPinTitle => 'Не удалось проверить PIN-код';
+
+  @override
+  String get privacyCorruptedPinBody => 'Сохранённый PIN-код повреждён или отсутствует, либо недоступен Android Keystore. Kitsu остаётся заблокированным для защиты данных.';
+
+  @override
+  String get privacyStorageErrorRetry => 'Повторить';
+
+  @override
+  String get privacyPinRecoveryTitle => 'Восстановление PIN через экран блокировки Android';
+
+  @override
+  String get privacyPinRecoverySubtitle => 'Разрешить сброс забытого PIN через системный PIN, графический ключ, пароль или биометрию Android';
+
+  @override
+  String get privacyPinRecoveryUnavailableSubtitle => 'Настройте системную блокировку экрана в Android, чтобы включить восстановление';
+
+  @override
+  String get privacyPinLossWarning => 'Если вы забудете PIN при отключённом восстановлении, скрытого обхода или мастер-пароля нет — доступ можно вернуть только сбросом данных приложения.';
+
+  @override
+  String get privacyForgotPinAction => 'Забыли PIN? Восстановить через блокировку устройства';
+
+  @override
+  String get privacyRecoveryReason => 'Подтвердите системную блокировку Android для сброса PIN Kitsu';
+
+  @override
+  String get privacyRecoverySuccess => 'PIN-код обновлён. Все локальные данные сохранены.';
+
+  @override
+  String get privacyRecoveryWarningDialogTitle => 'Включить восстановление PIN?';
+
+  @override
+  String get privacyRecoveryWarningDialogBody => 'Любой, кто может разблокировать это устройство Android, сможет сбросить PIN-код Kitsu без потери профилей и закладок. Восстановление локального PIN не влияет на зашифрованные бэкапы.';
+
+  @override
+  String get privacyHideInRecentsTitle => 'Скрывать экран в списке недавних';
+
+  @override
+  String get privacyHideInRecentsSubtitle => 'Перекрывает ленту и просмотрщик защитным экраном при сворачивании';
+
+  @override
+  String get backupEncryptTitle => 'Зашифровать резервную копию';
+
+  @override
+  String get backupEncryptSubtitle => 'Шифрует весь архив (закладки, настройки, историю, теги и профили) с помощью Argon2id + AES-256-GCM';
+
+  @override
+  String get backupIncludeCredentialsTitle => 'Включить логины, пароли и API-ключи';
+
+  @override
+  String get backupIncludeCredentialsSubtitle => 'По умолчанию выключено. Перед экспортом требуется подтверждение личности. Рекомендуется включить шифрование.';
+
+  @override
+  String get backupPasswordLabel => 'Пароль резервной копии';
+
+  @override
+  String get backupPasswordConfirmLabel => 'Повторите пароль резервной копии';
+
+  @override
+  String get backupPasswordMismatch => 'Пароли резервной копии не совпадают';
+
+  @override
+  String get backupPasswordRequired => 'Введите пароль для шифрования резервной копии';
+
+  @override
+  String get backupPasswordWeakWarning => 'Слабый пароль: рекомендуется минимум 10 символов с буквами, цифрами или спецсимволами.';
+
+  @override
+  String get backupPasswordUnrecoverableWarning => 'Kitsu не сохраняет этот пароль. При его утрате зашифрованный бэкап невозможно восстановить — системная блокировка Android его не расшифрует.';
+
+  @override
+  String get backupCredentialsAuthRequiredTitle => 'Требуется подтверждение личности';
+
+  @override
+  String get backupCredentialsAuthReason => 'Подтвердите личность для экспорта сохранённых логинов, паролей и API-ключей';
+
+  @override
+  String get backupCredentialsAuthUnavailable => 'Для экспорта учётных данных сначала включите PIN-блокировку Kitsu или системную блокировку экрана Android.';
+
+  @override
+  String get backupPlaintextCredentialsTitle => 'Экспортировать учётные данные БЕЗ шифрования?';
+
+  @override
+  String get backupPlaintextCredentialsBody => 'Сохранённые пароли, токены и API-ключи будут записаны в ZIP-файл в открытом виде. Любой, кто получит доступ к файлу, сможет их прочитать. Всё равно продолжить?';
+
+  @override
+  String get backupPlaintextCredentialsConfirm => 'Экспортировать без шифрования';
+
+  @override
+  String get backupDecryptTitle => 'Зашифрованный бэкап Kitsu';
+
+  @override
+  String get backupDecryptPrompt => 'Введите пароль, заданный при создании этого бэкапа. Локальный PIN Kitsu и блокировка Android сюда не подходят.';
+
+  @override
+  String get backupDecryptAction => 'Расшифровать';
+
+  @override
+  String get backupDecryptWrongPassword => 'Неверный пароль или повреждённый зашифрованный бэкап. Попробуйте снова.';
+
+  @override
+  String get backupFormatEncrypted => 'Зашифрованный бэкап Kitsu (.kitsu.enc)';
+
+  @override
+  String get backupFormatPlainKitsu => 'Бэкап Kitsu (.kitsu.zip)';
+
+  @override
+  String get backupFormatBoorusama => 'Бэкап Boorusama';
+
+  @override
+  String get backupFileTooLargeError => 'Размер файла бэкапа превышает безопасный лимит.';
+
+  @override
+  String get backupUnsupportedParamsError => 'Неподдерживаемые или небезопасные параметры шифрования в заголовке бэкапа.';
 }

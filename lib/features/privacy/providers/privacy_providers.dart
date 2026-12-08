@@ -1,22 +1,54 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../core/security/app_lock_service.dart';
 import '../../../core/security/privacy_platform_service.dart';
 
 final privacyPlatformServiceProvider = Provider<PrivacyPlatformService>(
     (ref) => const MethodChannelPrivacyPlatformService());
+
 final appLockServiceProvider =
     Provider<AppLockService>((ref) => AppLockService());
+
 final biometricsAvailableProvider = FutureProvider<bool>(
     (ref) => ref.watch(privacyPlatformServiceProvider).canCheckBiometrics());
 
+final deviceCredentialAvailableProvider = FutureProvider<bool>((ref) => ref
+    .watch(privacyPlatformServiceProvider)
+    .canAuthenticateDeviceCredential());
+
 @immutable
 class AppLockUiState {
-  const AppLockUiState(
-      {this.isLocked = false, this.initialized = false, this.backgroundedAt});
+  const AppLockUiState({
+    this.isLocked = false,
+    this.initialized = false,
+    this.backgroundedAt,
+    this.pinHealth = PinStorageHealth.valid,
+    this.lockout = PinLockoutStatus.none,
+  });
+
   final bool isLocked;
   final bool initialized;
   final DateTime? backgroundedAt;
+  final PinStorageHealth pinHealth;
+  final PinLockoutStatus lockout;
+
+  AppLockUiState copyWith({
+    bool? isLocked,
+    bool? initialized,
+    DateTime? backgroundedAt,
+    bool clearBackgroundedAt = false,
+    PinStorageHealth? pinHealth,
+    PinLockoutStatus? lockout,
+  }) =>
+      AppLockUiState(
+        isLocked: isLocked ?? this.isLocked,
+        initialized: initialized ?? this.initialized,
+        backgroundedAt:
+            clearBackgroundedAt ? null : (backgroundedAt ?? this.backgroundedAt),
+        pinHealth: pinHealth ?? this.pinHealth,
+        lockout: lockout ?? this.lockout,
+      );
 }
 
 final appLockControllerProvider =
@@ -24,25 +56,56 @@ final appLockControllerProvider =
 
 class AppLockController extends Notifier<AppLockUiState> {
   int _generation = 0;
-  bool _biometricInProgress = false;
+  int _externalFlowDepth = 0;
+
+  bool get isExternalSystemFlowActive => _externalFlowDepth > 0;
 
   @override
   AppLockUiState build() => const AppLockUiState();
 
+  /// Marks an external OS dialog (BiometricPrompt, Device Credential, SAF picker,
+  /// Share sheet) as active so transient lifecycle transitions do not falsely
+  /// re-lock the app.
+  Future<T> runWithoutAutoLock<T>(Future<T> Function() action) async {
+    _externalFlowDepth += 1;
+    try {
+      return await action();
+    } finally {
+      _externalFlowDepth = _externalFlowDepth > 0 ? _externalFlowDepth - 1 : 0;
+    }
+  }
+
+  /// Fail-closed initialization: when [appLockEnabled] is true, the app ALWAYS
+  /// remains locked even if the stored PIN record is missing, damaged, or
+  /// Android Keystore throws an error.
   Future<void> initializeLockState({required bool appLockEnabled}) async {
     final generation = ++_generation;
     if (!appLockEnabled) {
       state = const AppLockUiState(initialized: true);
       return;
     }
-    state =
-        AppLockUiState(isLocked: true, backgroundedAt: state.backgroundedAt);
-    final hasPin = await ref.read(appLockServiceProvider).hasPin();
+    state = state.copyWith(isLocked: true, initialized: false);
+    final service = ref.read(appLockServiceProvider);
+    final health = await service.checkPinHealth();
+    final lockout = await service.readLockoutStatus();
     if (generation == _generation) {
       state = AppLockUiState(
-          isLocked: hasPin,
-          initialized: true,
-          backgroundedAt: state.backgroundedAt);
+        isLocked: true,
+        initialized: true,
+        backgroundedAt: state.backgroundedAt,
+        pinHealth: health,
+        lockout: lockout,
+      );
+    }
+  }
+
+  Future<void> refreshPinHealthAndLockout({DateTime? now}) async {
+    final generation = _generation;
+    final service = ref.read(appLockServiceProvider);
+    final health = await service.checkPinHealth();
+    final lockout = await service.readLockoutStatus(now: now);
+    if (generation == _generation) {
+      state = state.copyWith(pinHealth: health, lockout: lockout);
     }
   }
 
@@ -51,95 +114,185 @@ class AppLockController extends Notifier<AppLockUiState> {
     bool appLockEnabled = false,
     int timeoutSeconds = 30,
   }) {
-    if (_biometricInProgress) return;
+    if (isExternalSystemFlowActive) return;
     final lockImmediately =
         appLockEnabled && timeoutSeconds == 0 && state.initialized;
-    state = AppLockUiState(
-        isLocked: state.isLocked || lockImmediately,
-        initialized: state.initialized,
-        backgroundedAt: now);
+    state = state.copyWith(
+      isLocked: state.isLocked || lockImmediately,
+      backgroundedAt: now,
+    );
   }
 
-  Future<void> onAppResumed(
-      {required DateTime now,
-      required bool appLockEnabled,
-      required int timeoutSeconds}) async {
-    if (_biometricInProgress) return;
+  Future<void> onAppResumed({
+    required DateTime now,
+    required bool appLockEnabled,
+    required int timeoutSeconds,
+  }) async {
+    if (isExternalSystemFlowActive) return;
     final backgroundedAt = state.backgroundedAt;
-    state = AppLockUiState(
-        isLocked: state.isLocked, initialized: state.initialized);
+    state = state.copyWith(clearBackgroundedAt: true);
     if (!appLockEnabled) return;
     if (state.isLocked) {
       if (!state.initialized) {
         await initializeLockState(appLockEnabled: true);
+      } else {
+        await refreshPinHealthAndLockout(now: now);
       }
       return;
     }
     if (!AppLockService.shouldLockAfterBackground(
-        backgroundedAt: backgroundedAt,
-        now: now,
-        timeoutSeconds: timeoutSeconds)) return;
+      backgroundedAt: backgroundedAt,
+      now: now,
+      timeoutSeconds: timeoutSeconds,
+    )) {
+      return;
+    }
     final generation = ++_generation;
-    state = AppLockUiState(isLocked: true, initialized: state.initialized);
-    final hasPin = await ref.read(appLockServiceProvider).hasPin();
+    state = state.copyWith(isLocked: true);
+    final service = ref.read(appLockServiceProvider);
+    final health = await service.checkPinHealth();
+    final lockout = await service.readLockoutStatus(now: now);
     if (generation == _generation) {
+      // Fail-closed: always stay locked once auto-lock triggers.
       state = AppLockUiState(
-          isLocked: hasPin,
-          initialized: true,
-          backgroundedAt: state.backgroundedAt);
-    }
-  }
-
-  Future<bool> unlockWithPin(String pin) async {
-    final generation = _generation;
-    final success = await ref.read(appLockServiceProvider).verifyPin(pin);
-    if (success && generation == _generation) {
-      unlockDirect();
-      return true;
-    }
-    return false;
-  }
-
-  Future<bool> authenticateWithBiometrics(
-      {required String title,
-      String? subtitle,
-      required String negativeText}) async {
-    if (_biometricInProgress) return false;
-    _biometricInProgress = true;
-    try {
-      return await ref
-          .read(privacyPlatformServiceProvider)
-          .authenticateBiometric(
-              title: title, subtitle: subtitle, negativeText: negativeText);
-    } finally {
-      _biometricInProgress = false;
-    }
-  }
-
-  Future<bool> unlockWithBiometrics(
-      {required String title,
-      String? subtitle,
-      required String negativeText}) async {
-    final generation = _generation;
-    final success = await authenticateWithBiometrics(
-        title: title, subtitle: subtitle, negativeText: negativeText);
-    if (success && generation == _generation) {
-      unlockDirect();
-      return true;
-    }
-    return false;
-  }
-
-  void lockNow() {
-    _generation++;
-    state = AppLockUiState(
         isLocked: true,
         initialized: true,
-        backgroundedAt: state.backgroundedAt);
+        backgroundedAt: state.backgroundedAt,
+        pinHealth: health,
+        lockout: lockout,
+      );
+    }
+  }
+
+  Future<PinVerificationResult> unlockWithPinAttempt(
+    String pin, {
+    DateTime? now,
+  }) async {
+    final generation = _generation;
+    final result = await ref
+        .read(appLockServiceProvider)
+        .verifyPinAttempt(pin, now: now);
+    if (generation != _generation) return result;
+    switch (result.status) {
+      case PinVerificationStatus.verified:
+        unlockDirect();
+      case PinVerificationStatus.wrongPin:
+      case PinVerificationStatus.lockedOut:
+        state = state.copyWith(lockout: result.lockout);
+      case PinVerificationStatus.pinUnavailable:
+        state = state.copyWith(
+          pinHealth: PinStorageHealth.missingOrCorrupted,
+          lockout: result.lockout,
+        );
+      case PinVerificationStatus.storageError:
+        state = state.copyWith(
+          pinHealth: PinStorageHealth.storageError,
+          lockout: result.lockout,
+        );
+    }
+    return result;
+  }
+
+  Future<bool> unlockWithPin(String pin, {DateTime? now}) async {
+    final result = await unlockWithPinAttempt(pin, now: now);
+    return result.isVerified;
+  }
+
+  Future<bool> authenticateWithBiometrics({
+    required String title,
+    String? subtitle,
+    required String negativeText,
+  }) async {
+    if (isExternalSystemFlowActive) return false;
+    return runWithoutAutoLock(
+      () => ref.read(privacyPlatformServiceProvider).authenticateBiometric(
+            title: title,
+            subtitle: subtitle,
+            negativeText: negativeText,
+          ),
+    );
+  }
+
+  Future<bool> authenticateWithDeviceCredential({
+    required String title,
+    String? subtitle,
+  }) async {
+    if (isExternalSystemFlowActive) return false;
+    return runWithoutAutoLock(
+      () => ref
+          .read(privacyPlatformServiceProvider)
+          .authenticateDeviceCredential(
+            title: title,
+            subtitle: subtitle,
+          ),
+    );
+  }
+
+  Future<bool> unlockWithBiometrics({
+    required String title,
+    String? subtitle,
+    required String negativeText,
+  }) async {
+    final generation = _generation;
+    final success = await authenticateWithBiometrics(
+      title: title,
+      subtitle: subtitle,
+      negativeText: negativeText,
+    );
+    if (success && generation == _generation) {
+      await ref.read(appLockServiceProvider).clearLockout();
+      unlockDirect();
+      return true;
+    }
+    return false;
+  }
+
+  /// Recovers a forgotten PIN using native Android device authentication
+  /// (ONLY callable when explicitly pre-enabled by the user in Settings).
+  /// Preserves all profiles, bookmarks, tags, history, and settings.
+  Future<bool> recoverPinWithDeviceCredential({
+    required String title,
+    String? subtitle,
+    required Future<String?> Function() promptNewPin,
+  }) async {
+    final generation = _generation;
+    final authenticated = await authenticateWithDeviceCredential(
+      title: title,
+      subtitle: subtitle,
+    );
+    if (!authenticated || generation != _generation) return false;
+    final newPin = await promptNewPin();
+    if (newPin == null || !AppLockService.isValidPinFormat(newPin)) {
+      return false;
+    }
+    await ref.read(appLockServiceProvider).setPin(newPin);
+    if (generation == _generation) {
+      unlockDirect();
+      return true;
+    }
+    return false;
+  }
+
+  void lockNow({
+    PinStorageHealth pinHealth = PinStorageHealth.valid,
+    PinLockoutStatus? lockout,
+  }) {
+    _generation++;
+    state = AppLockUiState(
+      isLocked: true,
+      initialized: true,
+      backgroundedAt: state.backgroundedAt,
+      pinHealth: pinHealth,
+      lockout: lockout ?? state.lockout,
+    );
   }
 
   void unlockDirect() {
     _generation++;
-    state = const AppLockUiState(initialized: true);
+    state = const AppLockUiState(
+      initialized: true,
+      pinHealth: PinStorageHealth.valid,
+      lockout: PinLockoutStatus.none,
+    );
   }
 }

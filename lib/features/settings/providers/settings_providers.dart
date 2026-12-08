@@ -99,10 +99,14 @@ class KitsuSettingsController extends AsyncNotifier<KitsuAppPreferences> {
 
   Future<void> setFlagSecureEnabled(bool value) =>
       updatePreferences((p) => p.copyWith(flagSecureEnabled: value));
+  Future<void> setHideInRecentsEnabled(bool value) =>
+      updatePreferences((p) => p.copyWith(hideInRecentsEnabled: value));
   Future<void> setAppLockEnabled(bool value) =>
       updatePreferences((p) => p.copyWith(appLockEnabled: value));
   Future<void> setBiometricUnlockEnabled(bool value) =>
       updatePreferences((p) => p.copyWith(biometricUnlockEnabled: value));
+  Future<void> setPinRecoveryEnabled(bool value) =>
+      updatePreferences((p) => p.copyWith(pinRecoveryEnabled: value));
   Future<void> setAppLockTimeoutSeconds(int value) {
     if (!const [0, 30, 60, 300].contains(value)) {
       return Future.error(ArgumentError.value(value));

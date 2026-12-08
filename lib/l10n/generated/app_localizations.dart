@@ -2908,6 +2908,252 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'App lock disabled'**
   String get privacyPinDisabled;
+
+  /// No description provided for @privacyLockoutMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many failed attempts. Try again in {seconds}s.'**
+  String privacyLockoutMessage(int seconds);
+
+  /// No description provided for @privacyLockoutMinutesMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many failed attempts. Try again in {minutes}m {seconds}s.'**
+  String privacyLockoutMinutesMessage(int minutes, int seconds);
+
+  /// No description provided for @privacyCorruptedPinTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to verify PIN'**
+  String get privacyCorruptedPinTitle;
+
+  /// No description provided for @privacyCorruptedPinBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Your stored PIN record is missing or damaged, or Android Keystore is unavailable. Kitsu stays locked to protect your data.'**
+  String get privacyCorruptedPinBody;
+
+  /// No description provided for @privacyStorageErrorRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get privacyStorageErrorRetry;
+
+  /// No description provided for @privacyPinRecoveryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN recovery via Android screen lock'**
+  String get privacyPinRecoveryTitle;
+
+  /// No description provided for @privacyPinRecoverySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow resetting a forgotten PIN using your phone\'s system PIN, pattern, password, or biometrics'**
+  String get privacyPinRecoverySubtitle;
+
+  /// No description provided for @privacyPinRecoveryUnavailableSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Set up a system screen lock in Android settings to enable recovery'**
+  String get privacyPinRecoveryUnavailableSubtitle;
+
+  /// No description provided for @privacyPinLossWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'If you forget your PIN while recovery is disabled, there is no backdoor or master password — you will need to clear Kitsu\'s app data to regain access.'**
+  String get privacyPinLossWarning;
+
+  /// No description provided for @privacyForgotPinAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Forgot PIN? Recover via device lock'**
+  String get privacyForgotPinAction;
+
+  /// No description provided for @privacyRecoveryReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm your Android device lock to reset Kitsu PIN'**
+  String get privacyRecoveryReason;
+
+  /// No description provided for @privacyRecoverySuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN reset successfully. All local data preserved.'**
+  String get privacyRecoverySuccess;
+
+  /// No description provided for @privacyRecoveryWarningDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable PIN recovery?'**
+  String get privacyRecoveryWarningDialogTitle;
+
+  /// No description provided for @privacyRecoveryWarningDialogBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone who can unlock this Android device will be able to reset your Kitsu PIN without losing profiles or bookmarks. Local PIN recovery does not affect encrypted backups.'**
+  String get privacyRecoveryWarningDialogBody;
+
+  /// No description provided for @privacyHideInRecentsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide content in Recent Apps'**
+  String get privacyHideInRecentsTitle;
+
+  /// No description provided for @privacyHideInRecentsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Covers feed and viewer with a privacy screen when switching apps'**
+  String get privacyHideInRecentsSubtitle;
+
+  /// No description provided for @backupEncryptTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypt backup'**
+  String get backupEncryptTitle;
+
+  /// No description provided for @backupEncryptSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Protects the entire archive (bookmarks, settings, history, tags, profiles) with Argon2id + AES-256-GCM'**
+  String get backupEncryptSubtitle;
+
+  /// No description provided for @backupIncludeCredentialsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Include logins, passwords & API keys'**
+  String get backupIncludeCredentialsTitle;
+
+  /// No description provided for @backupIncludeCredentialsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Off by default. Requires authentication before export. Encryption is strongly recommended.'**
+  String get backupIncludeCredentialsSubtitle;
+
+  /// No description provided for @backupPasswordLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup password'**
+  String get backupPasswordLabel;
+
+  /// No description provided for @backupPasswordConfirmLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm backup password'**
+  String get backupPasswordConfirmLabel;
+
+  /// No description provided for @backupPasswordMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup passwords do not match'**
+  String get backupPasswordMismatch;
+
+  /// No description provided for @backupPasswordRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a password to encrypt this backup'**
+  String get backupPasswordRequired;
+
+  /// No description provided for @backupPasswordWeakWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Weak password: use at least 10 characters with mixed letters, digits, or symbols.'**
+  String get backupPasswordWeakWarning;
+
+  /// No description provided for @backupPasswordUnrecoverableWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Kitsu never stores this password. If you lose it, the encrypted backup cannot be recovered — Android screen lock cannot decrypt it.'**
+  String get backupPasswordUnrecoverableWarning;
+
+  /// No description provided for @backupCredentialsAuthRequiredTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Authentication required'**
+  String get backupCredentialsAuthRequiredTitle;
+
+  /// No description provided for @backupCredentialsAuthReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify your identity to export saved logins, passwords, and API keys'**
+  String get backupCredentialsAuthReason;
+
+  /// No description provided for @backupCredentialsAuthUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'To export credentials, first enable Kitsu App Lock (PIN) or set up an Android screen lock.'**
+  String get backupCredentialsAuthUnavailable;
+
+  /// No description provided for @backupPlaintextCredentialsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Export credentials WITHOUT encryption?'**
+  String get backupPlaintextCredentialsTitle;
+
+  /// No description provided for @backupPlaintextCredentialsBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Your saved passwords, tokens, and API keys will be stored in plaintext inside the ZIP file. Anyone with access to this file will be able to read them. Continue anyway?'**
+  String get backupPlaintextCredentialsBody;
+
+  /// No description provided for @backupPlaintextCredentialsConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Export unencrypted'**
+  String get backupPlaintextCredentialsConfirm;
+
+  /// No description provided for @backupDecryptTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted Kitsu backup'**
+  String get backupDecryptTitle;
+
+  /// No description provided for @backupDecryptPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the password used when creating this backup. Your local Kitsu PIN and Android lock are separate.'**
+  String get backupDecryptPrompt;
+
+  /// No description provided for @backupDecryptAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Decrypt'**
+  String get backupDecryptAction;
+
+  /// No description provided for @backupDecryptWrongPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Wrong password or corrupted encrypted backup. Try again.'**
+  String get backupDecryptWrongPassword;
+
+  /// No description provided for @backupFormatEncrypted.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted Kitsu backup (.kitsu.enc)'**
+  String get backupFormatEncrypted;
+
+  /// No description provided for @backupFormatPlainKitsu.
+  ///
+  /// In en, this message translates to:
+  /// **'Kitsu backup (.kitsu.zip)'**
+  String get backupFormatPlainKitsu;
+
+  /// No description provided for @backupFormatBoorusama.
+  ///
+  /// In en, this message translates to:
+  /// **'Boorusama backup'**
+  String get backupFormatBoorusama;
+
+  /// No description provided for @backupFileTooLargeError.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup file exceeds the safety size limit.'**
+  String get backupFileTooLargeError;
+
+  /// No description provided for @backupUnsupportedParamsError.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported or unsafe encryption parameters in backup header.'**
+  String get backupUnsupportedParamsError;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
