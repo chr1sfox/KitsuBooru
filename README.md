@@ -54,7 +54,7 @@ Kitsu (`com.kitsubooru.kitsu`) is designed as a modern, reliable daily-driver An
 - **Smart Gestures:** Configurable long-press actions on feed cards & viewer, bookmark button visibility modes, and smart Home tab gestures (tap to scroll up, double-tap to reset search).
 
 ### Fullscreen Viewer & Bookmarks
-- **Smooth Media Playback:** Pinch-to-zoom, swipe navigation, Sample/Original switching, immediate GIF/video playback with loading poster and compact controls, categorized tag chips, and related posts carousel.
+- **Smooth Media Playback & Tag Navigation:** Pinch-to-zoom, swipe navigation, Sample/Original switching, immediate GIF/video playback with loading poster and compact controls, persistent server-scoped tag category cache with ±1 prefetch, instant push-based tag search preserving the full Back stack, and related posts carousel.
 - **Local SQLite Bookmarks & Folders:** Drift/SQLite collection engineered for 25,000+ bookmarks with site favicons, unified Sites & Folders sheet, scroll-preserving reloads, tag/site/folder filters, sorting, and bulk actions.
 - **Sankaku & Gelbooru Resilience:** Stable `(profileId, postId)` identity independent of expiring CDN links, automatic on-demand Sankaku media refresh + OAuth recovery, and cursor-based Gelbooru pagination that stays accurate even with heavy local blacklists.
 
@@ -62,20 +62,21 @@ Kitsu (`com.kitsubooru.kitsu`) is designed as a modern, reliable daily-driver An
 - **3-Level Local Blacklists + Site Account Layer:** `Global`, `Server`, and `Profile` local rules with text/JSON import & export, plus a separate toggleable synced **Site account blacklist** layer for authenticated Danbooru and e621 profiles.
 - **Background Downloads:** Concurrent streamed downloads kept alive in the background via native Android `DownloadForegroundService`, progress/completion notifications, Scoped Storage (`MediaStore`) or custom SAF folder picker, customizable filename templates, Wi-Fi-only policy, and optional JSON/TXT metadata sidecars.
 - **Unified Backup & Migration:**
-  - **Kitsu Native Backup (`.kitsu.zip`):** Export & restore servers, profiles, bookmarks, folders, blacklists, settings, and favorite tags — 1-tap save to `Downloads/Kitsu/Backups`, custom folder picker, or Share sheet (credentials strictly opt-in and off by default).
+  - **Kitsu Native Backup (`.kitsu.zip` & Encrypted `.kitsu.enc`):** Export & restore servers, profiles, bookmarks, folders, blacklists, settings, and favorite tags — 1-tap save to `Downloads/Kitsu/Backups`, custom folder picker, or Share sheet. Optional whole-archive **Argon2id + AES-256-GCM** encryption (zero plaintext temp files on disk), mandatory re-authentication before exporting credentials, strict ZIP CRC-32 & anti-zip-bomb validation, and automatic content-based format detection.
   - **Boorusama 4.6.3 Importer (`.zip` / `.json`):** Read-only parser with preview, transactional batched import, compensating rollback, and automatic favorite-tags merge.
 
 ### Theming, Cache & Privacy
 - **Material 3 + Material You:** Android 12+ dynamic wallpaper colors, curated fox-orange & accent palettes, **Light**, **Dark**, **System**, and true-black **AMOLED** modes with Edge-to-Edge rendering.
 - **Storage & RAM Control:** Configurable LRU **Disk cache limit** (`256 MB` – `4 GB`) with orphan-file cleanup and **RAM image cache limit** (`32 MB` – `512 MB`).
-- **On-Device Privacy:** Native Android **`FLAG_SECURE`** (hides app preview in Recents & blocks screenshots/screen recording) and optional **PIN / Biometric App Lock** with configurable auto-lock delay.
+- **On-Device Privacy:** Native Android **`FLAG_SECURE`**, dedicated **Recent Apps privacy screen** (`setRecentsScreenshotEnabled` on Android 13+), and fail-closed **PIN / Biometric App Lock** with persistent escalating attempt backoff and opt-in forgotten-PIN recovery via Android system screen lock.
 
 ---
 
 ## Privacy & Security
 
 - **Clean fresh install:** Zero preloaded personal servers, profiles, bookmarks, or tokens.
-- **Strict secret isolation:** Credentials (passwords, API keys, pass hashes, cookies, OAuth tokens) and salted PBKDF2-HMAC-SHA256 PIN hashes live **exclusively** in Android Keystore-backed `flutter_secure_storage` — never in plaintext SQLite and never in logs.
+- **Audited cryptography & strict secret isolation:** Credentials (passwords, API keys, pass hashes, cookies, OAuth tokens) and salted **Argon2id** (`19 MiB`, `t=2`, `p=1`, off-UI-isolate via `package:cryptography`) PIN hashes live **exclusively** in Android Keystore-backed `flutter_secure_storage` — never in plaintext SQLite and never in logs. Legacy PBKDF2 PIN records auto-migrate to Argon2id on unlock.
+- **Independent encrypted backups:** Optional `.kitsu.enc` archives use **Argon2id + AES-256-GCM** with header AAD authentication and unique CSPRNG salt/nonce per export; backup passwords are never stored and cannot be bypassed by local App Lock or Android device credentials.
 - **No cloud auto-backup:** `android:allowBackup="false"`, `android:fullBackupContent="false"`, and `data_extraction_rules.xml` block cloud backup and device-to-device transfer of local DB and secure storage.
 - **Domain-scoped HTTPS networking:** Cleartext traffic disabled (`cleartextTrafficPermitted="false"`), HTTPS->HTTP downgrades blocked, and credentials strictly scoped to configured hosts (never leaked to CDNs or across cross-origin redirects).
 

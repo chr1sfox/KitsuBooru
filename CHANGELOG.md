@@ -5,7 +5,7 @@ All notable changes to **Kitsu** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] - 2026-12-08
+## [1.0.0-rc.3] - 2026-12-08
 
 ### Security
 - **Audited Cryptography & Argon2id PIN Hashing (`b6046dd`):** Removed all custom SHA-256, HMAC-SHA256, and PBKDF2 code from `AppLockService` and replaced with `cryptography: ^2.7.0` (`2.9.0`). New PINs use `Argon2id` (`19 MiB`, `t=2`, `p=1`, versioned `v:2` record) off the UI isolate (`Isolate.run`) with CSPRNG 16-byte salts; legacy `v:1` PBKDF2-HMAC-SHA256 PINs verify via library `Pbkdf2(Hmac.sha256())` and auto-migrate to Argon2id on successful unlock.

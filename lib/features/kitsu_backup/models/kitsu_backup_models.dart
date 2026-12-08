@@ -6,7 +6,7 @@ class KitsuBackupManifest {
     required this.createdAt,
     required this.includesCredentials,
     required this.counts,
-    this.appVersion = '1.0.0-rc.2',
+    this.appVersion = '1.0.0-rc.3',
     this.schemaVersion = 1,
   });
 

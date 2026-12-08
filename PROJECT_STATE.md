@@ -3,7 +3,7 @@
 > **Purpose:** Single source of truth for the current implementation status so any AI agent can resume work accurately without chat history. Reconcile against actual source code and `git status` / `git log` at the start of every session.
 
 - **Last Updated:** 2026-12-08
-- **Current Release:** **`1.0.0-rc.2+2`** (+ Security Hardening, Encrypted Backups, Recent Apps Privacy, Tag Navigation Stack & Tag Category Cache milestone on `main`, awaiting user push approval).
+- **Current Release:** **`1.0.0-rc.3+3`** (Security Hardening, Audited Argon2id Cryptography, Fail-Closed PIN Lock & Android System Recovery, Optional Argon2id + AES-256-GCM Encrypted Backups, Recent Apps Privacy Screen, Push-Based Tag Navigation Stack & Persistent Tag Category Cache).
 - **Application ID / Package:** `com.kitsubooru.kitsu` (`kitsu`, Android-only)
 - **Toolchain:** Flutter `3.24.3` (stable), Dart `3.5.3`
 - **Git Remote Status:** `https://github.com/chr1sfox/KitsuBooru` (`main` branch; never `git push` without explicit user confirmation)
