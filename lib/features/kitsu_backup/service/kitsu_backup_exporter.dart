@@ -10,19 +10,38 @@ import 'package:path_provider/path_provider.dart';
 import '../../../core/database/kitsu_database.dart';
 import '../../../core/security/secure_credential_store.dart';
 import '../models/kitsu_backup_models.dart';
+import 'kitsu_backup_crypto.dart';
+import 'kitsu_backup_safety.dart';
 
 class KitsuBackupExporter {
   const KitsuBackupExporter(
       {required this.database,
       required this.credentialStore,
-      this.outputDirectory});
+      this.outputDirectory,
+      this.crypto = const KitsuBackupCrypto()});
 
   final KitsuDatabase database;
   final SecureCredentialStore credentialStore;
   final Directory? outputDirectory;
+  final KitsuBackupCrypto crypto;
 
   Future<KitsuBackupArchive> exportBackup(
-      {bool includeCredentials = false}) async {
+      {bool includeCredentials = false,
+      bool encryptBackup = false,
+      String? password,
+      Future<void> Function()? authorizeCredentials}) async {
+    if (encryptBackup && (password == null || password.isEmpty)) {
+      throw const KitsuBackupException(BackupErrorCode.passwordRequired);
+    }
+    // Fail closed even for callers bypassing the UI/controller. Authorization
+    // must finish before reading any data, in particular SecureStorage.
+    if (includeCredentials) {
+      if (authorizeCredentials == null) {
+        throw const KitsuBackupException(
+            BackupErrorCode.authenticationRequired);
+      }
+      await authorizeCredentials();
+    }
     final serverRows = await database.serversDao.getAllServers();
     final profileRows = await database.profilesDao.getAllProfiles();
     final serverById = {for (final row in serverRows) row.id: row};
@@ -46,7 +65,7 @@ class KitsuBackupExporter {
               'backupProfileKey': profileKeyById[row.id],
               'serverBaseUrl': serverById[row.serverId]?.baseUrl,
               'name': row.name,
-              'username': row.username,
+              'username': includeCredentials ? row.username : null,
               'authType': row.authType.storageKey,
               'sortOrder': row.sortOrder,
               'alwaysIncludeTagsJson': row.alwaysIncludeTagsJson,
@@ -164,7 +183,7 @@ class KitsuBackupExporter {
       'feedSettingsJson': _stripDeviceUris(setting.feedSettingsJson),
       'viewerSettingsJson': _stripDeviceUris(setting.viewerSettingsJson),
       'searchSettingsJson': _stripDeviceUris(setting.searchSettingsJson),
-      'cacheSettingsJson': _stripDeviceUris(setting.cacheSettingsJson),
+      'cacheSettingsJson': portableSettingsJson(setting.cacheSettingsJson),
       'downloadSettingsJson': _stripDeviceUris(setting.downloadSettingsJson),
       'activeBackupProfileKey': profileKeyById[setting.activeProfileId],
     };
@@ -204,40 +223,35 @@ class KitsuBackupExporter {
       settings: settings,
       credentials: credentials,
     );
-    final bytes = await Isolate.run(() => _encodeArchive(data));
-    final fileName = 'kitsu_backup_${_timestamp(DateTime.now())}.kitsu.zip';
+    final zip = await Isolate.run(() => _encodeArchive(data));
+    final bytes = encryptBackup ? await crypto.encrypt(zip, password!) : zip;
+    checkBackupFileSize(bytes.length);
+    final extension = encryptBackup ? 'enc' : 'zip';
+    final fileName =
+        'kitsu_backup_${_timestamp(DateTime.now())}_${DateTime.now().microsecondsSinceEpoch}.kitsu.$extension';
     final directory = outputDirectory ?? await getTemporaryDirectory();
     final file = File(p.join(directory.path, fileName));
-    await file.writeAsBytes(bytes, flush: true);
+    try {
+      // This is the first disk write. Encrypted exports write only ciphertext.
+      await file.writeAsBytes(bytes, flush: true);
+    } catch (_) {
+      if (await file.exists()) await file.delete();
+      rethrow;
+    }
     return KitsuBackupArchive(bytes: bytes, fileName: file.path);
   }
 
-  static String _stripDeviceUris(String value) {
-    try {
-      final decoded = jsonDecode(value);
-      dynamic clean(dynamic node) {
-        if (node is Map) {
-          return Map<String, dynamic>.fromEntries(node.entries
-              .where((e) =>
-                  e.key != 'customDownloadTreeUri' &&
-                  e.key != 'appLockEnabled' &&
-                  e.key != 'biometricUnlockEnabled')
-              .map((e) => MapEntry(e.key.toString(), clean(e.value))));
-        }
-        if (node is List) return node.map(clean).toList();
-        return node;
-      }
-
-      return jsonEncode(clean(decoded));
-    } catch (_) {
-      return value;
-    }
-  }
+  static String _stripDeviceUris(String value) => portableSettingsJson(value);
 
   static Uint8List _encodeArchive(KitsuBackupData data) {
     final archive = Archive();
+    var total = 0;
     void add(String name, Object? value) {
       final bytes = utf8.encode(jsonEncode(value));
+      total += bytes.length;
+      if (total > maxBackupPayloadBytes) {
+        throw const KitsuBackupException(BackupErrorCode.fileTooLarge);
+      }
       archive.addFile(ArchiveFile(name, bytes.length, bytes));
     }
 

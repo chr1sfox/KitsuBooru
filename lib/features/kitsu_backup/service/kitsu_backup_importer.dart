@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:isolate';
 
-import 'package:archive/archive.dart';
 import 'package:drift/drift.dart';
 
 import '../../../core/database/kitsu_database.dart';
@@ -11,16 +10,31 @@ import '../../../core/models/booru_api_type.dart';
 import '../../../core/models/profile_credentials.dart';
 import '../../../core/security/secure_credential_store.dart';
 import '../models/kitsu_backup_models.dart';
+import 'kitsu_backup_crypto.dart';
+import 'kitsu_backup_safety.dart';
 
 class KitsuBackupImporter {
   const KitsuBackupImporter(
-      {required this.database, required this.credentialStore});
+      {required this.database,
+      required this.credentialStore,
+      this.crypto = const KitsuBackupCrypto()});
 
   final KitsuDatabase database;
   final SecureCredentialStore credentialStore;
+  final KitsuBackupCrypto crypto;
+
+  Future<Uint8List> _plaintext(Uint8List bytes, String? password) async {
+    checkBackupFileSize(bytes.length);
+    if (!isEncryptedKitsuBackup(bytes)) return bytes;
+    if (password == null) {
+      throw const KitsuBackupException(BackupErrorCode.passwordRequired);
+    }
+    return crypto.decrypt(bytes, password);
+  }
 
   Future<KitsuBackupPreview> previewBytes(Uint8List bytes,
-      {bool useIsolate = true}) async {
+      {bool useIsolate = true, String? password}) async {
+    bytes = await _plaintext(bytes, password);
     final map = useIsolate
         ? await Isolate.run(() => _decodeArchive(bytes))
         : _decodeArchive(bytes);
@@ -29,7 +43,8 @@ class KitsuBackupImporter {
   }
 
   Future<KitsuBackupImportResult> importBytes(Uint8List bytes,
-      {bool useIsolate = true}) async {
+      {bool useIsolate = true, String? password}) async {
+    bytes = await _plaintext(bytes, password);
     final data = useIsolate
         ? await Isolate.run(() => _decodeArchive(bytes))
         : _decodeArchive(bytes);
@@ -250,6 +265,7 @@ class KitsuBackupImporter {
             await database.blacklistsDao.insertRulesBatchIgnore(ruleCompanions);
 
         final activeKey = _str(data.settings, 'activeBackupProfileKey');
+        final localSettings = await database.settingsDao.getSettings();
         await database.settingsDao.updateSettings(AppSettingsCompanion(
           themeMode: Value(_str(data.settings, 'themeMode') ?? 'system'),
           colorPalette:
@@ -265,8 +281,9 @@ class KitsuBackupImporter {
               _str(data.settings, 'viewerSettingsJson') ?? '{}')),
           searchSettingsJson: Value(_stripDeviceUris(
               _str(data.settings, 'searchSettingsJson') ?? '{}')),
-          cacheSettingsJson: Value(_stripDeviceUris(
-              _str(data.settings, 'cacheSettingsJson') ?? '{}')),
+          cacheSettingsJson: Value(restorePortableCacheSettings(
+              _str(data.settings, 'cacheSettingsJson') ?? '{}',
+              localSettings.cacheSettingsJson)),
           downloadSettingsJson: Value(_stripDeviceUris(
               _str(data.settings, 'downloadSettingsJson') ?? '{}')),
         ));
@@ -323,7 +340,7 @@ class KitsuBackupImporter {
   }
 
   static Map<String, dynamic> _decodeArchive(Uint8List bytes) {
-    final archive = ZipDecoder().decodeBytes(bytes);
+    final archive = decodeBackupZip(bytes);
     final entries = <String, dynamic>{};
     for (final file in archive.files.where((f) => f.isFile)) {
       final name = file.name.replaceAll('\\', '/').split('/').last;
@@ -332,6 +349,28 @@ class KitsuBackupImporter {
         entries[name] = jsonDecode(utf8.decode(file.content as List<int>));
       } catch (_) {
         throw const FormatException('Invalid Kitsu backup archive.');
+      }
+    }
+    final combined = entries['kitsu_backup.json'];
+    if (combined is Map<String, dynamic>) {
+      for (final section in const [
+        'manifest',
+        'servers',
+        'profiles',
+        'bookmarks',
+        'folders',
+        'folder_items',
+        'blacklists',
+        'blacklist_rules',
+        'settings',
+        'credentials'
+      ]) {
+        entries.putIfAbsent('$section.json',
+            () => combined['$section.json'] ?? combined[section]);
+      }
+      if (entries['manifest.json'] == null &&
+          combined['format'] == 'kitsu_backup') {
+        entries['manifest.json'] = combined;
       }
     }
     if (entries['manifest.json'] is! Map<String, dynamic>) {
@@ -420,23 +459,5 @@ class KitsuBackupImporter {
     }
   }
 
-  static String _stripDeviceUris(String value) {
-    try {
-      dynamic clean(dynamic node) {
-        if (node is Map) {
-          return Map<String, dynamic>.fromEntries(node.entries
-              .where((e) => e.key != 'customDownloadTreeUri')
-              .map((e) => MapEntry(e.key.toString(), clean(e.value))));
-        }
-        if (node is List) {
-          return node.map(clean).toList();
-        }
-        return node;
-      }
-
-      return jsonEncode(clean(jsonDecode(value)));
-    } catch (_) {
-      return value;
-    }
-  }
+  static String _stripDeviceUris(String value) => portableSettingsJson(value);
 }

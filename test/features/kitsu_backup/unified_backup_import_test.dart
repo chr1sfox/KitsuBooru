@@ -51,7 +51,7 @@ void main() {
           .exportBackup();
       final controller = container.read(kitsuBackupControllerProvider.notifier);
       await controller.inspectPickedBytes(archive.bytes,
-          sourceName: 'test.kitsu.zip');
+          sourceName: 'arbitrary.data');
       var state = container.read(kitsuBackupControllerProvider);
       expect(state.detectedKind, DetectedBackupKind.kitsu);
       expect(state.preview!.servers, 1);

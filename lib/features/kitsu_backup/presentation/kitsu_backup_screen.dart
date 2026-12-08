@@ -4,6 +4,10 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
 import '../providers/kitsu_backup_provider.dart';
+import '../service/kitsu_backup_crypto.dart';
+import '../../privacy/presentation/pin_setup_dialog.dart';
+import '../../privacy/providers/privacy_providers.dart';
+import '../../settings/providers/settings_providers.dart';
 
 class KitsuBackupScreen extends ConsumerStatefulWidget {
   const KitsuBackupScreen({super.key});
@@ -12,63 +16,244 @@ class KitsuBackupScreen extends ConsumerStatefulWidget {
   ConsumerState<KitsuBackupScreen> createState() => _KitsuBackupScreenState();
 }
 
+String backupErrorText(AppLocalizations l, Object error) {
+  if (error is! KitsuBackupException) return l.backupErrorUnexpected;
+  return switch (error.code) {
+    BackupErrorCode.fileTooLarge => l.backupFileTooLargeError,
+    BackupErrorCode.unsupportedParams => l.backupUnsupportedParamsError,
+    BackupErrorCode.wrongPassword => l.backupDecryptWrongPassword,
+    BackupErrorCode.passwordRequired => l.backupPasswordRequired,
+    BackupErrorCode.authUnavailable => l.backupCredentialsAuthUnavailable,
+    BackupErrorCode.authenticationRequired => l.backupCredentialsAuthReason,
+    BackupErrorCode.plaintextConfirmationRequired =>
+      l.backupPlaintextCredentialsBody,
+    BackupErrorCode.invalidBackup => l.backupErrorUnsupportedFormat,
+  };
+}
+
+class _BackupDecryptDialog extends ConsumerStatefulWidget {
+  const _BackupDecryptDialog();
+  @override
+  ConsumerState<_BackupDecryptDialog> createState() =>
+      _BackupDecryptDialogState();
+}
+
+class _BackupDecryptDialogState extends ConsumerState<_BackupDecryptDialog> {
+  final _input = TextEditingController();
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  Future<void> _decrypt() async {
+    await ref
+        .read(kitsuBackupControllerProvider.notifier)
+        .decryptPending(_input.text);
+    if (!mounted) return;
+    _input.clear();
+    if (!ref.read(kitsuBackupControllerProvider).needsPassword) {
+      Navigator.pop(context);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final state = ref.watch(kitsuBackupControllerProvider);
+    return PopScope(
+        canPop: !state.isBusy,
+        child: AlertDialog(
+          title: Text(l.backupDecryptTitle),
+          content: SingleChildScrollView(
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                Text(l.backupDecryptPrompt),
+                const SizedBox(height: 12),
+                TextField(
+                    key: const Key('backup-decrypt-password'),
+                    controller: _input,
+                    obscureText: true,
+                    autofocus: true,
+                    enabled: !state.isBusy,
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    decoration: InputDecoration(
+                        labelText: l.backupPasswordLabel,
+                        errorMaxLines: 4,
+                        errorText: state.error == null
+                            ? null
+                            : backupErrorText(l, state.error!)),
+                    onSubmitted: (_) {
+                      if (!state.isBusy) _decrypt();
+                    }),
+                if (state.isBusy) const LinearProgressIndicator(),
+              ])),
+          actions: [
+            TextButton(
+                onPressed: state.isBusy ? null : () => Navigator.pop(context),
+                child:
+                    Text(MaterialLocalizations.of(context).cancelButtonLabel)),
+            FilledButton(
+                onPressed: state.isBusy ? null : _decrypt,
+                child: Text(l.backupDecryptAction)),
+          ],
+        ));
+  }
+}
+
 class _KitsuBackupScreenState extends ConsumerState<KitsuBackupScreen> {
   bool _includeCredentials = false;
+  bool _encryptBackup = false;
+  bool _exporting = false;
+  final _password = TextEditingController();
+  final _confirmation = TextEditingController();
+
+  @override
+  void dispose() {
+    _password.dispose();
+    _confirmation.dispose();
+    super.dispose();
+  }
+
+  BackupExportPrompts _prompts() {
+    final l = AppLocalizations.of(context);
+    return BackupExportPrompts(
+      localizations: l,
+      verifyKitsuLock: () async {
+        final preferences =
+            await ref.read(kitsuSettingsControllerProvider.future);
+        if (!mounted) return false;
+        final service = ref.read(appLockServiceProvider);
+        final controller = ref.read(appLockControllerProvider.notifier);
+        return showPinVerifyDialog(context,
+            verifyPin: service.verifyPin,
+            verifyPinAttempt: service.verifyPinAttempt,
+            verifyBiometric: preferences.biometricUnlockEnabled
+                ? () => controller.authenticateWithBiometrics(
+                    title: l.backupCredentialsAuthRequiredTitle,
+                    subtitle: l.backupCredentialsAuthReason,
+                    negativeText:
+                        MaterialLocalizations.of(context).cancelButtonLabel)
+                : null);
+      },
+      confirmPlaintextCredentials: () async =>
+          await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(l.backupPlaintextCredentialsTitle),
+              content: Text(l.backupPlaintextCredentialsBody),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: Text(
+                        MaterialLocalizations.of(context).cancelButtonLabel)),
+                FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: Text(l.backupPlaintextCredentialsConfirm)),
+              ],
+            ),
+          ) ??
+          false,
+    );
+  }
+
+  Future<void> _export(
+      Future<void> Function(BackupExportPrompts) action) async {
+    if (_exporting) return;
+    final l = AppLocalizations.of(context);
+    if (_encryptBackup && _password.text.isEmpty) {
+      _message(l.backupPasswordRequired);
+      return;
+    }
+    if (_encryptBackup && _password.text != _confirmation.text) {
+      _message(l.backupPasswordMismatch);
+      return;
+    }
+    setState(() => _exporting = true);
+    try {
+      await action(_prompts());
+    } catch (error) {
+      if (mounted) _message(backupErrorText(l, error));
+    } finally {
+      if (mounted) {
+        _password.clear();
+        _confirmation.clear();
+        setState(() => _exporting = false);
+      }
+    }
+  }
+
+  Future<void> _pickBackup() async {
+    final controller = ref.read(kitsuBackupControllerProvider.notifier);
+    await controller.pickBackup();
+    if (!mounted || !ref.read(kitsuBackupControllerProvider).needsPassword) {
+      return;
+    }
+    await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const _BackupDecryptDialog());
+    controller.cancelDecryption();
+  }
 
   String tr(String en, String ru) =>
       Localizations.localeOf(context).languageCode == 'ru' ? ru : en;
 
   Future<void> _share() async {
     final controller = ref.read(kitsuBackupControllerProvider.notifier);
-    try {
-      final output =
-          await controller.export(includeCredentials: _includeCredentials);
-      if (!mounted) {
-        return;
+    await _export((prompts) async {
+      final output = await controller.export(
+          includeCredentials: _includeCredentials,
+          encryptBackup: _encryptBackup,
+          password: _password.text,
+          prompts: prompts);
+      try {
+        if (!mounted) {
+          return;
+        }
+        await ref.read(appLockControllerProvider.notifier).runWithoutAutoLock(
+            () => SharePlus.instance
+                .share(ShareParams(files: [XFile(output.fileName)])));
+      } finally {
+        await deleteTemporaryArchive(output);
       }
-      await SharePlus.instance
-          .share(ShareParams(files: [XFile(output.fileName)]));
-    } catch (_) {
-      if (mounted) {
-        _message(tr('Backup could not be created.',
-            'Не удалось создать резервную копию.'));
-      }
-    }
+    });
   }
 
   Future<void> _saveToBackupsFolder() async {
-    try {
+    await _export((prompts) async {
       final path = await ref
           .read(kitsuBackupControllerProvider.notifier)
-          .saveToBackupsFolder(includeCredentials: _includeCredentials);
+          .saveToBackupsFolder(
+              includeCredentials: _includeCredentials,
+              encryptBackup: _encryptBackup,
+              password: _password.text,
+              prompts: prompts);
       if (mounted && path != null) {
         _message(tr(
           'Backup saved to Downloads/Kitsu/Backups.',
           'Резервная копия сохранена в Downloads/Kitsu/Backups.',
         ));
       }
-    } catch (_) {
-      if (mounted) {
-        _message(tr('Backup could not be saved.',
-            'Не удалось сохранить резервную копию.'));
-      }
-    }
+    });
   }
 
   Future<void> _save() async {
-    try {
+    await _export((prompts) async {
       final path = await ref
           .read(kitsuBackupControllerProvider.notifier)
-          .saveToFile(includeCredentials: _includeCredentials);
+          .saveToFile(
+              includeCredentials: _includeCredentials,
+              encryptBackup: _encryptBackup,
+              password: _password.text,
+              prompts: prompts);
       if (mounted && path != null) {
         _message(tr('Backup saved.', 'Резервная копия сохранена.'));
       }
-    } catch (_) {
-      if (mounted) {
-        _message(tr('Backup could not be saved.',
-            'Не удалось сохранить резервную копию.'));
-      }
-    }
+    });
   }
 
   void _message(String value) => ScaffoldMessenger.of(context)
@@ -81,6 +266,7 @@ class _KitsuBackupScreenState extends ConsumerState<KitsuBackupScreen> {
     final l10n = AppLocalizations.of(context);
     final preview = state.preview;
     final result = state.result;
+    final busy = state.isBusy || _exporting;
     return Scaffold(
       appBar: AppBar(title: Text(l10n.settingsBackupAndImport)),
       body: ListView(
@@ -101,37 +287,85 @@ class _KitsuBackupScreenState extends ConsumerState<KitsuBackupScreen> {
                           'Save your servers, profiles, bookmarks, folders, blacklists and settings.',
                           'Сохраните серверы, профили, закладки, папки, чёрные списки и настройки.')),
                       SwitchListTile(
+                        key: const Key('backup-include-credentials'),
                         contentPadding: EdgeInsets.zero,
                         value: _includeCredentials,
-                        onChanged: state.isBusy
+                        onChanged: busy
                             ? null
-                            : (value) =>
-                                setState(() => _includeCredentials = value),
-                        title: Text(tr('Include logins & API keys',
-                            'Включить логины и API-ключи')),
-                        subtitle: Text(tr(
-                          'Off by default. When enabled, passwords and tokens are added to the ZIP. Keep it private.',
-                          'По умолчанию выключено. При включении пароли и токены попадут в ZIP. Храните файл в безопасном месте.',
-                        )),
+                            : (value) => setState(() {
+                                  _includeCredentials = value;
+                                  if (value) _encryptBackup = true;
+                                }),
+                        title: Text(l10n.backupIncludeCredentialsTitle),
+                        subtitle: Text(l10n.backupIncludeCredentialsSubtitle),
                       ),
+                      SwitchListTile(
+                        key: const Key('backup-encrypt'),
+                        contentPadding: EdgeInsets.zero,
+                        value: _encryptBackup,
+                        onChanged: busy
+                            ? null
+                            : (value) => setState(() {
+                                  _encryptBackup = value;
+                                  if (!value) {
+                                    _password.clear();
+                                    _confirmation.clear();
+                                  }
+                                }),
+                        title: Text(l10n.backupEncryptTitle),
+                        subtitle: Text(l10n.backupEncryptSubtitle),
+                      ),
+                      if (_encryptBackup) ...[
+                        TextField(
+                            key: const Key('backup-password'),
+                            controller: _password,
+                            obscureText: true,
+                            enabled: !busy,
+                            enableSuggestions: false,
+                            autocorrect: false,
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                                labelText: l10n.backupPasswordLabel)),
+                        const SizedBox(height: 12),
+                        TextField(
+                            key: const Key('backup-password-confirm'),
+                            controller: _confirmation,
+                            obscureText: true,
+                            enabled: !busy,
+                            enableSuggestions: false,
+                            autocorrect: false,
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                                labelText: l10n.backupPasswordConfirmLabel,
+                                errorText: _confirmation.text.isNotEmpty &&
+                                        _confirmation.text != _password.text
+                                    ? l10n.backupPasswordMismatch
+                                    : null)),
+                        if (_password.text.isNotEmpty &&
+                            isWeakBackupPassword(_password.text))
+                          Text(l10n.backupPasswordWeakWarning,
+                              style: TextStyle(color: scheme.error)),
+                        const SizedBox(height: 8),
+                        Text(l10n.backupPasswordUnrecoverableWarning),
+                      ],
                       const SizedBox(height: 8),
                       FilledButton.icon(
                         key: const Key('backup-save-dedicated-folder'),
-                        onPressed: state.isBusy ? null : _saveToBackupsFolder,
+                        onPressed: busy ? null : _saveToBackupsFolder,
                         icon: const Icon(Icons.folder_special_rounded),
                         label: Text(tr('Save to Kitsu/Backups',
                             'Сохранить в Kitsu/Backups')),
                       ),
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
-                        onPressed: state.isBusy ? null : _save,
+                        onPressed: busy ? null : _save,
                         icon: const Icon(Icons.save_alt),
                         label: Text(
                             tr('Choose folder…', 'Сохранить в другую папку…')),
                       ),
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
-                        onPressed: state.isBusy ? null : _share,
+                        onPressed: busy ? null : _share,
                         icon: const Icon(Icons.ios_share),
                         label: Text(tr('Create & Share Backup',
                             'Создать и отправить копию')),
@@ -151,14 +385,11 @@ class _KitsuBackupScreenState extends ConsumerState<KitsuBackupScreen> {
                           style: Theme.of(context).textTheme.titleLarge),
                       const SizedBox(height: 8),
                       Text(l10n.backupSupportsBothHint),
+                      Text(l10n.backupFormatEncrypted),
                       const SizedBox(height: 16),
                       OutlinedButton.icon(
                         key: const Key('backup-select-file'),
-                        onPressed: state.isBusy
-                            ? null
-                            : () => ref
-                                .read(kitsuBackupControllerProvider.notifier)
-                                .pickBackup(),
+                        onPressed: busy ? null : _pickBackup,
                         icon: const Icon(Icons.folder_open_rounded),
                         label: Text(l10n.backupSelectAnyFile),
                       ),
@@ -177,7 +408,9 @@ class _KitsuBackupScreenState extends ConsumerState<KitsuBackupScreen> {
                                   Chip(
                                     label: Text(state.detectedKind ==
                                             DetectedBackupKind.kitsu
-                                        ? 'Kitsu'
+                                        ? (state.isEncrypted
+                                            ? l10n.backupFormatEncrypted
+                                            : 'Kitsu')
                                         : 'Boorusama'),
                                     backgroundColor: scheme.primaryContainer,
                                     side: BorderSide.none,
@@ -235,7 +468,7 @@ class _KitsuBackupScreenState extends ConsumerState<KitsuBackupScreen> {
                       ],
                       if (state.error != null) ...[
                         const SizedBox(height: 12),
-                        Text(state.error!,
+                        Text(backupErrorText(l10n, state.error!),
                             style: TextStyle(color: scheme.error)),
                       ],
                     ]),
