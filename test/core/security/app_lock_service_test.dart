@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kitsu/core/security/app_lock_service.dart';
 
@@ -7,24 +9,34 @@ String hex(List<int> bytes) =>
     bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
 void main() {
-  test('FIPS SHA-256 and RFC HMAC-SHA256 vectors', () {
-    expect(hex(sha256(utf8.encode('abc'))),
-        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
-    expect(hex(sha256([])),
-        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
-    expect(hex(hmacSha256(List.filled(20, 0x0b), utf8.encode('Hi There'))),
-        'b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7');
+  const fastTestArgon2 = Argon2idParams(
+    memoryKiB: 1024,
+    iterations: 1,
+    parallelism: 1,
+  );
+
+  test('library PBKDF2-HMAC-SHA256 matches RFC 8018 known vectors', () async {
+    final password = utf8.encode('password');
+    final salt = utf8.encode('salt');
+    expect(
+      hex(await derivePbkdf2Sha256InIsolate(
+          secretBytes: password, salt: salt, iterations: 1)),
+      '120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b',
+    );
+    expect(
+      hex(await derivePbkdf2Sha256InIsolate(
+          secretBytes: password, salt: salt, iterations: 2)),
+      'ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43',
+    );
   });
-  test('PBKDF2-HMAC-SHA256 known vectors', () {
-    final password = utf8.encode('password'), salt = utf8.encode('salt');
-    expect(hex(pbkdf2HmacSha256(password, salt, 1)),
-        '120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b');
-    expect(hex(pbkdf2HmacSha256(password, salt, 2)),
-        'ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43');
-  });
-  test('validates, salts, verifies and clears PINs', () async {
+
+  test('validates, salts with CSPRNG, hashes with Argon2id v2, verifies and clears PINs',
+      () async {
     final store = InMemoryPrivacySecretStore();
-    final service = AppLockService(secretStore: store);
+    final service = AppLockService(
+      secretStore: store,
+      argon2Params: fastTestArgon2,
+    );
     expect(await service.hasPin(), isFalse);
     for (final pin in ['123', '1234567', '12a4', '１２３４', '1234\n']) {
       expect(AppLockService.isValidPinFormat(pin), isFalse);
@@ -37,52 +49,137 @@ void main() {
       await service.setPin(pin);
       expect(await service.verifyPin(pin), isTrue);
     }
+
     await service.setPin('1234');
     final first = await store.read(AppLockService.pinStorageKey);
     final firstJson = jsonDecode(first!) as Map<String, dynamic>;
     expect(first, isNot(contains('1234')));
-    expect(firstJson['v'], 1);
-    expect(firstJson['iter'], 20000);
+    expect(firstJson['v'], 2);
+    expect(firstJson['alg'], 'argon2id');
+    expect(firstJson['m'], fastTestArgon2.memoryKiB);
+    expect(firstJson['t'], fastTestArgon2.iterations);
+    expect(firstJson['p'], fastTestArgon2.parallelism);
     expect(base64Decode(firstJson['salt'] as String), hasLength(16));
     expect(base64Decode(firstJson['hash'] as String), hasLength(32));
+
     expect(await service.hasPin(), isTrue);
     expect(await service.verifyPin('1234'), isTrue);
     expect(await service.verifyPin('4321'), isFalse);
+
     await service.setPin('1234');
     final second = jsonDecode((await store.read(AppLockService.pinStorageKey))!)
         as Map<String, dynamic>;
     expect(second['salt'], isNot(firstJson['salt']));
     expect(second['hash'], isNot(firstJson['hash']));
+
     await service.clearPin();
     expect(await service.verifyPin('1234'), isFalse);
     expect(await service.hasPin(), isFalse);
   });
-  test('rejects malformed or unsupported stored records', () async {
+
+  test('verifies legacy v1 PBKDF2 record via library KDF and auto-migrates to Argon2id v2',
+      () async {
+    final store = InMemoryPrivacySecretStore();
+    final salt = Uint8List.fromList(List<int>.generate(16, (i) => i + 1));
+    final legacyHash = await Pbkdf2(
+      macAlgorithm: Hmac.sha256(),
+      iterations: AppLockService.legacyPbkdf2Iterations,
+      bits: 256,
+    )
+        .deriveKey(secretKey: SecretKey(utf8.encode('2468')), nonce: salt)
+        .then((k) => k.extractBytes());
+
+    await store.write(
+      AppLockService.pinStorageKey,
+      jsonEncode({
+        'v': 1,
+        'iter': AppLockService.legacyPbkdf2Iterations,
+        'salt': base64Encode(salt),
+        'hash': base64Encode(legacyHash),
+      }),
+    );
+
+    final service = AppLockService(
+      secretStore: store,
+      argon2Params: fastTestArgon2,
+    );
+    expect(await service.hasPin(), isTrue);
+    expect(await service.readRecord(), isA<LegacyPbkdf2PinRecord>());
+
+    // Wrong PIN must fail and leave legacy record untouched.
+    expect(await service.verifyPin('9999'), isFalse);
+    expect(await service.readRecord(), isA<LegacyPbkdf2PinRecord>());
+
+    // Correct PIN must succeed and auto-migrate to Argon2id v2 with a fresh salt.
+    expect(await service.verifyPin('2468'), isTrue);
+    final migrated = await service.readRecord();
+    expect(migrated, isA<Argon2idPinRecord>());
+    final rawMigrated =
+        jsonDecode((await store.read(AppLockService.pinStorageKey))!)
+            as Map<String, dynamic>;
+    expect(rawMigrated['v'], 2);
+    expect(rawMigrated['alg'], 'argon2id');
+    expect(rawMigrated['salt'], isNot(base64Encode(salt)));
+
+    // Subsequent verification uses the migrated Argon2id v2 record.
+    expect(await service.verifyPin('2468'), isTrue);
+    expect(await service.verifyPin('0000'), isFalse);
+  });
+
+  test('default production Argon2id parameters work end-to-end', () async {
     final store = InMemoryPrivacySecretStore();
     final service = AppLockService(secretStore: store);
+    await service.setPin('1357');
+    expect(await service.verifyPin('1357'), isTrue);
+    expect(await service.verifyPin('7531'), isFalse);
+  });
+
+  test('rejects malformed or out-of-bounds stored records', () async {
+    final store = InMemoryPrivacySecretStore();
+    final service = AppLockService(
+      secretStore: store,
+      argon2Params: fastTestArgon2,
+    );
+    final validSalt = base64Encode(List<int>.filled(16, 7));
+    final validHash = base64Encode(List<int>.filled(32, 9));
     for (final payload in [
       '',
       '{',
       '[]',
       '{}',
-      '{"v":1,"iter":999999999,"salt":"AA==","hash":"AA=="}'
+      '{"v":1,"iter":999999999,"salt":"$validSalt","hash":"$validHash"}',
+      '{"v":2,"alg":"scrypt","m":1024,"t":1,"p":1,"salt":"$validSalt","hash":"$validHash"}',
+      '{"v":2,"alg":"argon2id","m":999999,"t":2,"p":1,"salt":"$validSalt","hash":"$validHash"}',
+      '{"v":2,"alg":"argon2id","m":1024,"t":99,"p":1,"salt":"$validSalt","hash":"$validHash"}',
+      '{"v":2,"alg":"argon2id","m":1024,"t":1,"p":8,"salt":"$validSalt","hash":"$validHash"}',
+      '{"v":2,"alg":"argon2id","m":1024,"t":1,"p":1,"salt":"AA==","hash":"$validHash"}',
+      '{"v":99,"alg":"argon2id","m":1024,"t":1,"p":1,"salt":"$validSalt","hash":"$validHash"}',
     ]) {
       await store.write(AppLockService.pinStorageKey, payload);
       expect(await service.hasPin(), isFalse);
       expect(await service.verifyPin('1234'), isFalse);
     }
   });
+
   test('background timeout and clock skew', () {
     final now = DateTime.utc(2026, 1, 1);
     bool locks(DateTime? at, int timeout) =>
         AppLockService.shouldLockAfterBackground(
-            backgroundedAt: at, now: now, timeoutSeconds: timeout);
+          backgroundedAt: at,
+          now: now,
+          timeoutSeconds: timeout,
+        );
     expect(locks(null, 0), isFalse);
     expect(locks(now, 0), isTrue);
     for (final timeout in [30, 60, 300]) {
-      expect(locks(now.subtract(Duration(seconds: timeout - 1)), timeout),
-          isFalse);
-      expect(locks(now.subtract(Duration(seconds: timeout)), timeout), isTrue);
+      expect(
+        locks(now.subtract(Duration(seconds: timeout - 1)), timeout),
+        isFalse,
+      );
+      expect(
+        locks(now.subtract(Duration(seconds: timeout)), timeout),
+        isTrue,
+      );
     }
     expect(locks(now.add(const Duration(seconds: 10)), 0), isFalse);
   });
