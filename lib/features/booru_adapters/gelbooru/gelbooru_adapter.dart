@@ -38,7 +38,7 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
 
   static const int maxPostsPerPageLimit = 100;
   static const int tagCategoryCacheLimit = 4096;
-  static const int _maxSingleXmlTagLookupsPerCall = 8;
+  static const int _maxSingleXmlTagLookupsPerCall = 24;
   static const int _singleXmlTagLookupConcurrency = 1;
 
   final _tagCategoryCache = <String, TagCategory?>{};
@@ -138,12 +138,14 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
       }
     }
     if (missing.isEmpty || (cancelToken?.isCancelled ?? false)) return result;
-    // Known classic sites use their post sidebar directly. Other 0.2.5 sites
-    // retain the JSON batch path and learn the XML fallback after one probe.
-    final classic = _singleTagXmlLookupOnly ||
-        _isGelbooruV2 ||
+    // Known classic Gelbooru 0.2.0 sites (safebooru.org) ignore DAPI `names=`
+    // and use their post sidebar HTML directly. Rule34 and other Gelbooru V2 /
+    // 0.2.5 APIs support batch `s=tag&names=` (returning JSON or batch XML)
+    // without hitting Cloudflare HTML pages, falling back to post HTML only if
+    // the server ignores `names=`.
+    final classicHtmlFirst = _singleTagXmlLookupOnly ||
         siteContext.baseUri?.host.toLowerCase() == 'safebooru.org';
-    if (postId != null && classic) {
+    if (postId != null && classicHtmlFirst) {
       await _fetchPostPageOrSingleXml(
           postId, missing, lookupToOriginals, result,
           background: background, cancelToken: cancelToken);
@@ -180,15 +182,6 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
 
         if (response.data is String &&
             (response.data as String).trimLeft().startsWith('<')) {
-          if (postId != null) {
-            _singleTagXmlLookupOnly = true;
-            if (!background) {
-              await _fetchPostPageOrSingleXml(
-                  postId, missing, lookupToOriginals, result,
-                  cancelToken: cancelToken);
-            }
-            break;
-          }
           final parsedXml = _parseXmlTagElements(response.data as String);
           final matched = <String, TagCategory>{};
           for (final entry in parsedXml.entries) {
@@ -203,12 +196,18 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
                       matched.length * 4 < parsedXml.length));
           if (ignoredNamesParam) {
             // Classic Gelbooru 0.2.0 servers (e.g. safebooru.org) ignore
-            // `names=` and return XML tags by ID unless queried via `name=`.
+            // `names=` and return XML tags by ID unless queried via HTML or `name=`.
             _singleTagXmlLookupOnly = true;
             if (!background) {
-              await _fetchSingleXmlTagCategories(
-                  missing.sublist(start), lookupToOriginals, result,
-                  cancelToken: cancelToken);
+              if (postId != null) {
+                await _fetchPostPageOrSingleXml(
+                    postId, missing.sublist(start), lookupToOriginals, result,
+                    cancelToken: cancelToken);
+              } else {
+                await _fetchSingleXmlTagCategories(
+                    missing.sublist(start), lookupToOriginals, result,
+                    cancelToken: cancelToken);
+              }
             }
             break;
           }

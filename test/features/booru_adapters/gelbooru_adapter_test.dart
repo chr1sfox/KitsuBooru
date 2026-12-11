@@ -71,48 +71,62 @@ void main() {
     'extra_artist': TagCategory.artist,
   };
 
-  for (final site in [
-    const BooruSiteContext(
+  test('https://safebooru.org extracts all sidebar categories in one HTML request',
+      () async {
+    const site = BooruSiteContext(
         serverId: 1,
         profileId: 1,
         apiType: BooruApiType.gelbooru,
         baseUrl: 'https://safebooru.org',
-        authType: AuthType.anonymous),
-    const BooruSiteContext(
-        serverId: 1,
-        profileId: 1,
-        apiType: BooruApiType.gelbooruV2,
-        baseUrl: 'https://v2.example.test',
-        authType: AuthType.anonymous),
-    const BooruSiteContext(
+        authType: AuthType.anonymous);
+    final http = _RecordingAdapter((options) async {
+      expect(options.uri.host, 'safebooru.org');
+      expect(options.path, 'https://safebooru.org/index.php');
+      expect(options.queryParameters, {'page': 'post', 's': 'view', 'id': '42'});
+      expect(options.headers['Accept'], 'text/html');
+      return _textResponse(sidebar);
+    });
+    final dio = Dio()..httpClientAdapter = http;
+    addTearDown(dio.close);
+    final adapter = GelbooruAdapter(siteContext: site, dio: dio);
+    expect(await adapter.fetchPostTagCategories('42', ["artist's_name"]),
+        sidebarCategories);
+    expect(http.requests, hasLength(1));
+    // Tags not requested originally were cached from the same sidebar.
+    expect(await adapter.fetchTagCategories(sidebarCategories.keys.toList()),
+        sidebarCategories);
+    expect(http.requests, hasLength(1));
+  });
+
+  test(
+      'https://rule34.xxx resolves all tags in one batch DAPI XML request without hitting Cloudflare HTML',
+      () async {
+    const site = BooruSiteContext(
         serverId: 1,
         profileId: 1,
         apiType: BooruApiType.gelbooruV2,
         baseUrl: 'https://rule34.xxx',
-        authType: AuthType.anonymous),
-  ]) {
-    test('${site.baseUrl} extracts all sidebar categories in one HTML request',
-        () async {
-      final http = _RecordingAdapter((options) async {
-        expect(options.uri.host, Uri.parse(site.baseUrl).host);
-        expect(options.path, '${site.baseUrl}/index.php');
-        expect(
-            options.queryParameters, {'page': 'post', 's': 'view', 'id': '42'});
-        expect(options.headers['Accept'], 'text/html');
-        return _textResponse(sidebar);
-      });
-      final dio = Dio()..httpClientAdapter = http;
-      addTearDown(dio.close);
-      final adapter = GelbooruAdapter(siteContext: site, dio: dio);
-      expect(await adapter.fetchPostTagCategories('42', ["artist's_name"]),
-          sidebarCategories);
-      expect(http.requests, hasLength(1));
-      // Tags not requested originally were cached from the same sidebar.
-      expect(await adapter.fetchTagCategories(sidebarCategories.keys.toList()),
-          sidebarCategories);
-      expect(http.requests, hasLength(1));
+        authType: AuthType.apiKey);
+    final tags = List.generate(30, (i) => 'r34_tag_$i');
+    final xml = '<tags>'
+        '${tags.map((t) => '<tag name="$t" type="${t.endsWith('0') ? 1 : 0}"/>').join()}'
+        '</tags>';
+    final http = _RecordingAdapter((options) async {
+      expect(options.uri.host, 'api.rule34.xxx');
+      expect(options.queryParameters['page'], 'dapi');
+      expect(options.queryParameters['s'], 'tag');
+      expect(options.queryParameters['names'], tags.join(' '));
+      return _textResponse(xml);
     });
-  }
+    final dio = Dio()..httpClientAdapter = http;
+    addTearDown(dio.close);
+    final adapter = GelbooruAdapter(siteContext: site, dio: dio);
+    final result = await adapter.fetchPostTagCategories('42', tags);
+    expect(http.requests, hasLength(1));
+    expect(result, hasLength(30));
+    expect(result['r34_tag_0'], TagCategory.artist);
+    expect(result['r34_tag_1'], TagCategory.general);
+  });
 
   test('unknown classic server probes JSON once then learns HTML post lookup',
       () async {
@@ -178,15 +192,15 @@ void main() {
           siteContext: const BooruSiteContext(
               serverId: 1,
               profileId: 1,
-              apiType: BooruApiType.gelbooruV2,
-              baseUrl: 'https://v2.example.test',
+              apiType: BooruApiType.gelbooru,
+              baseUrl: 'https://safebooru.org',
               authType: AuthType.anonymous),
           dio: Dio()..httpClientAdapter = http);
       final result = await adapter.fetchPostTagCategories(
           '42', List.generate(30, (i) => 'tag_$i'),
           background: background);
-      expect(result, hasLength(background ? 0 : 8));
-      expect(http.requests, hasLength(background ? 1 : 9));
+      expect(result, hasLength(background ? 0 : 24));
+      expect(http.requests, hasLength(background ? 1 : 25));
       expect(http.requests.where((r) => r.queryParameters.containsKey('names')),
           isEmpty);
     });
