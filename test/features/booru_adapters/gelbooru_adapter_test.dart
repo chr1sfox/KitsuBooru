@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:kitsu/core/booru/booru.dart';
 import 'package:kitsu/core/models/models.dart';
 import 'package:kitsu/core/network/network.dart';
@@ -57,12 +57,160 @@ ResponseBody _textResponse(String body, {int statusCode = 200}) {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const webChannel = MethodChannel('com.kitsubooru.kitsu/site_verification');
   const rule34Site = BooruSiteContext(
       serverId: 1,
       profileId: 1,
       apiType: BooruApiType.gelbooruV2,
       baseUrl: 'https://rule34.xxx',
       authType: AuthType.anonymous);
+
+  test('public HTML uses cached OS WebView UA and browser accept headers',
+      () async {
+    var calls = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(webChannel, (call) async {
+      expect(call.method, 'getDefaultUserAgent');
+      calls++;
+      return 'Synthetic Android OS WebView/42';
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(webChannel, null));
+    final http = _RecordingAdapter((options) async => _textResponse(
+        '<ul id="tag-sidebar"><li class="tag-type-general tag"><a href="?page=wiki">?</a>'
+        '<a href="?page=post&amp;s=list&amp;tags=tag_${options.queryParameters['id']}">tag</a>'
+        '<span class="tag-count">123</span></li></ul>'));
+    final dio =
+        KitsuHttpClient.createDio(httpClientAdapter: http, maxRetries: 0);
+    addTearDown(dio.close);
+    final adapter = GelbooruAdapter(siteContext: rule34Site, dio: dio);
+    for (final id in ['42', '43']) {
+      expect(await adapter.fetchPostTagCategories(id, ['tag_$id']),
+          {'tag_$id': TagCategory.general});
+      expect(http.requests.last.headers['User-Agent'],
+          'Synthetic Android OS WebView/42');
+      expect(http.requests.last.headers['Accept'],
+          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
+      expect(http.requests.last.headers['Accept-Language'], 'en-US,en;q=0.9');
+    }
+    expect(calls, 1);
+  });
+
+  for (final redirect in [false, true]) {
+    test('one HTML page parses 160 sidebar tags (bare/www redirect: $redirect)',
+        () async {
+      final sessions = _WebSessions();
+      sessions.sessions['rule34.xxx'] = const SiteWebSession(
+          cookie: 'synthetic_clearance=verified',
+          userAgent: 'Synthetic stored WebView/42');
+      const types = ['artist', 'character', 'copyright', 'general', 'metadata'];
+      final http = _RecordingAdapter((options) async {
+        if (redirect && options.uri.host == 'rule34.xxx') {
+          return ResponseBody.fromString('', 302, headers: {
+            'location': [
+              'https://www.rule34.xxx/index.php?page=post&s=view&id=42'
+            ]
+          });
+        }
+        return _textResponse(
+            '<ul id="tag-sidebar">${List.generate(160, (i) => '<li class="tag-type-${types[i % 5]} tag"><a href="?page=wiki&amp;s=show&amp;title=tag_$i">?</a>'
+                '<a href="?page=post&amp;s=list&amp;tags=tag_$i">tag $i</a>'
+                '<span class="tag-count">999</span></li>').join()}</ul>');
+      });
+      final dio =
+          KitsuHttpClient.createDio(httpClientAdapter: http, maxRetries: 0);
+      addTearDown(dio.close);
+      final adapter = GelbooruAdapter(
+          siteContext: rule34Site, dio: dio, siteWebSessionStore: sessions);
+      final result = await adapter.fetchPostTagCategories(
+          '42', List.generate(160, (i) => 'tag_$i'));
+      expect(result, hasLength(160));
+      expect(result['tag_0'], TagCategory.artist);
+      expect(result['tag_4'], TagCategory.meta);
+      expect(result['tag_159'], TagCategory.meta);
+      expect(http.requests, hasLength(redirect ? 2 : 1)); // Zero DAPI.
+      for (final request in http.requests) {
+        expect(request.headers['User-Agent'], 'Synthetic stored WebView/42');
+        expect(request.headers['Cookie'], 'synthetic_clearance=verified');
+      }
+    });
+  }
+
+  for (final location in [
+    'https://foreign.example.test/index.php?page=post&s=view&id=42',
+    'https://rule34.xxx.evil.test/index.php?page=post&s=view&id=42',
+    'https://cdn.rule34.xxx/index.php?page=post&s=view&id=42',
+    'http://www.rule34.xxx/index.php?page=post&s=view&id=42',
+    'https://user@www.rule34.xxx/index.php?page=post&s=view&id=42',
+    'https://www.rule34.xxx:8443/index.php?page=post&s=view&id=42',
+  ]) {
+    test('HTML refuses unsafe redirect $location', () async {
+      final http = _RecordingAdapter(
+          (_) async => ResponseBody.fromString('', 302, headers: {
+                'location': [location]
+              }));
+      final dio =
+          KitsuHttpClient.createDio(httpClientAdapter: http, maxRetries: 0);
+      addTearDown(dio.close);
+      await GelbooruAdapter(siteContext: rule34Site, dio: dio)
+          .fetchPostTagCategories('42', ['tag'], background: true);
+      expect(http.requests, hasLength(1));
+    });
+  }
+
+  test('HTML follows at most two same-site redirects', () async {
+    final http = _RecordingAdapter(
+        (options) async => ResponseBody.fromString('', 302, headers: {
+              'location': [
+                'https://${options.uri.host == 'rule34.xxx' ? 'www.rule34.xxx' : 'rule34.xxx'}/index.php?page=post&s=view&id=42'
+              ]
+            }));
+    final dio =
+        KitsuHttpClient.createDio(httpClientAdapter: http, maxRetries: 0);
+    addTearDown(dio.close);
+    await GelbooruAdapter(siteContext: rule34Site, dio: dio)
+        .fetchPostTagCategories('42', ['tag'], background: true);
+    expect(http.requests, hasLength(3));
+  });
+
+  test('UA-only session omits Cookie and HTML never receives profile API keys',
+      () async {
+    const site = BooruSiteContext(
+        serverId: 1,
+        profileId: 1,
+        apiType: BooruApiType.gelbooruV2,
+        baseUrl: 'https://rule34.xxx',
+        authType: AuthType.apiKey);
+    final sessions = _WebSessions();
+    sessions.sessions['rule34.xxx'] =
+        const SiteWebSession(cookie: '', userAgent: 'Synthetic UA-only/42');
+    final http = _RecordingAdapter((options) async =>
+        options.queryParameters['page'] == 'post'
+            ? _textResponse(
+                '<li class="tag-type-general"><a href="?tags=tag">tag</a></li>')
+            : _jsonResponse([]));
+    final dio = createScopedDioForSite(
+        siteContext: site,
+        credentials:
+            const ProfileCredentials(apiKey: 'synthetic-api-key', login: '123'),
+        httpClientAdapter: http);
+    addTearDown(dio.close);
+    final adapter = GelbooruAdapter(
+        siteContext: site, dio: dio, siteWebSessionStore: sessions);
+    await adapter.fetchPostTagCategories('42', ['tag']);
+    final html = http.requests.single;
+    expect(html.headers['User-Agent'], 'Synthetic UA-only/42');
+    expect(html.headers.containsKey('Cookie'), isFalse);
+    expect(html.uri.queryParameters.containsKey('api_key'), isFalse);
+    expect(html.uri.queryParameters.containsKey('user_id'), isFalse);
+    await dio.get<dynamic>('https://api.rule34.xxx/index.php',
+        queryParameters: {'page': 'dapi', 's': 'post'});
+    expect(
+        http.requests.last.uri.queryParameters['api_key'], 'synthetic-api-key');
+    expect(http.requests.last.uri.queryParameters['user_id'], '123');
+  });
 
   test(
       'WebView cookie and exact UA augment only HTTPS HTML origin after scoped auth',
@@ -475,7 +623,8 @@ void main() {
       expect(options.path, 'https://safebooru.org/index.php');
       expect(
           options.queryParameters, {'page': 'post', 's': 'view', 'id': '42'});
-      expect(options.headers['Accept'], 'text/html');
+      expect(options.headers['Accept'],
+          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
       expect(options.headers['Referer'], 'https://safebooru.org/');
       return _textResponse(sidebar);
     });

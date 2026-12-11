@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter/services.dart';
 
 /// A manually obtained browser session. Never serialize into app backups or DB.
 class SiteWebSession {
@@ -9,7 +10,6 @@ class SiteWebSession {
   final String userAgent;
 
   bool get isValid =>
-      cookie.trim().isNotEmpty &&
       userAgent.trim().isNotEmpty &&
       !cookie.contains(RegExp(r'[\r\n\x00]')) &&
       !userAgent.contains(RegExp(r'[\r\n\x00]'));
@@ -28,7 +28,28 @@ class SiteWebSessionStore {
                     AndroidOptions(storageNamespace: 'kitsu_web_sessions'));
 
   final FlutterSecureStorage _storage;
+  Future<String?>? _defaultUserAgent;
   static const keyPrefix = 'kitsu_web_session_v1_';
+
+  /// The OS browser identity is public and cached in memory, never in the DB.
+  Future<String?> getDefaultUserAgent({
+    MethodChannel channel =
+        const MethodChannel('com.kitsubooru.kitsu/site_verification'),
+  }) =>
+      _defaultUserAgent ??= _readDefaultUserAgent(channel);
+
+  Future<String?> _readDefaultUserAgent(MethodChannel channel) async {
+    try {
+      final agent = await channel.invokeMethod<String>('getDefaultUserAgent');
+      return agent != null &&
+              SiteWebSession(cookie: '', userAgent: agent).isValid
+          ? agent
+          : null;
+    } catch (_) {
+      // Non-Android platforms or an unavailable WebView keep the app UA.
+      return null;
+    }
+  }
 
   static String normalizeHost(String host) {
     var value = host.trim().toLowerCase();

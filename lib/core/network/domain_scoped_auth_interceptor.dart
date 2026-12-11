@@ -121,6 +121,10 @@ class DomainScopedAuthInterceptor extends Interceptor {
   final Dio _dio;
   ScopedAuthConfig _config;
 
+  /// Public HTML URLs must not carry API keys or other auth query parameters.
+  /// Exact-host profile headers/cookies retain their normal scope checks.
+  static const omitAuthQueryExtraKey = 'kitsu_public_html';
+
   ScopedAuthConfig get config => _config;
 
   /// Replaces credentials for subsequent requests, including redirect/retry
@@ -201,15 +205,21 @@ class DomainScopedAuthInterceptor extends Interceptor {
 
     final isCrossOriginRedirect =
         options.extra[_crossOriginRedirectExtraKey] == true;
-    final hostAllowed = !isCrossOriginRedirect && config.isHostAllowed(uri.host);
+    final hostAllowed =
+        !isCrossOriginRedirect && config.isHostAllowed(uri.host);
 
     // 3. Attach or strip credentials strictly by exact host match.
+    final publicHtml = options.extra[omitAuthQueryExtraKey] == true;
     if (hostAllowed) {
-      _attachScopedCredentials(options);
+      _attachScopedCredentials(options, includeAuthQuery: !publicHtml);
+      if (publicHtml) {
+        _stripAllAuthFromRequest(options,
+            stripGenericSensitiveQueryParams: true, stripHeaders: false);
+      }
     } else {
       _stripAllAuthFromRequest(
         options,
-        stripGenericSensitiveQueryParams: isCrossOriginRedirect,
+        stripGenericSensitiveQueryParams: isCrossOriginRedirect || publicHtml,
       );
     }
 
@@ -232,8 +242,8 @@ class DomainScopedAuthInterceptor extends Interceptor {
     final shouldFollow =
         (requestOptions.extra[_callerFollowRedirectsExtraKey] as bool?) ?? true;
     if (!shouldFollow) {
-      final callerValidate =
-          requestOptions.extra[_callerValidateStatusExtraKey] as ValidateStatus?;
+      final callerValidate = requestOptions.extra[_callerValidateStatusExtraKey]
+          as ValidateStatus?;
       if (callerValidate != null && !callerValidate(statusCode)) {
         handler.reject(
           DioException.badResponse(
@@ -391,7 +401,8 @@ class DomainScopedAuthInterceptor extends Interceptor {
     }
   }
 
-  void _attachScopedCredentials(RequestOptions options) {
+  void _attachScopedCredentials(RequestOptions options,
+      {bool includeAuthQuery = true}) {
     for (final entry in config.authHeaders.entries) {
       _removeHeaderCaseInsensitive(options.headers, entry.key);
       options.headers[entry.key] = entry.value;
@@ -403,9 +414,8 @@ class DomainScopedAuthInterceptor extends Interceptor {
       options.headers['Cookie'] = cookie;
     }
 
-    if (config.authQueryParams.isNotEmpty) {
-      final updatedParams =
-          Map<String, dynamic>.from(options.queryParameters);
+    if (includeAuthQuery && config.authQueryParams.isNotEmpty) {
+      final updatedParams = Map<String, dynamic>.from(options.queryParameters);
       for (final entry in config.authQueryParams.entries) {
         updatedParams[entry.key] = entry.value;
       }
@@ -416,8 +426,9 @@ class DomainScopedAuthInterceptor extends Interceptor {
   void _stripAllAuthFromRequest(
     RequestOptions options, {
     required bool stripGenericSensitiveQueryParams,
+    bool stripHeaders = true,
   }) {
-    _removeAuthHeaders(options.headers);
+    if (stripHeaders) _removeAuthHeaders(options.headers);
 
     if (options.queryParameters.isNotEmpty) {
       final authParamKeysLower =
@@ -468,9 +479,8 @@ class DomainScopedAuthInterceptor extends Interceptor {
     String targetKey,
   ) {
     final targetLower = targetKey.toLowerCase();
-    final keysToRemove = headers.keys
-        .where((key) => key.toLowerCase() == targetLower)
-        .toList();
+    final keysToRemove =
+        headers.keys.where((key) => key.toLowerCase() == targetLower).toList();
     for (final key in keysToRemove) {
       headers.remove(key);
     }

@@ -75,6 +75,20 @@ void main() {
     expect(values, {'profile_credential': 'synthetic'});
   });
 
+  test('empty cookie with nonempty UA survives secure storage round trip',
+      () async {
+    const uaOnly =
+        SiteWebSession(cookie: '', userAgent: 'Synthetic WebView/42');
+    await store.saveSession('booru.example.test', uaOnly);
+    final loaded = (await store.readSession('booru.example.test'))!;
+    expect(loaded.cookie, isEmpty);
+    expect(loaded.userAgent, uaOnly.userAgent);
+    await expectLater(
+        store.saveSession('booru.example.test',
+            const SiteWebSession(cookie: '', userAgent: ' ')),
+        throwsArgumentError);
+  });
+
   test('malformed data and header injection never become usable sessions',
       () async {
     const key = '${SiteWebSessionStore.keyPrefix}a.example.test';
@@ -103,7 +117,8 @@ void main() {
   });
 
   const channel = MethodChannel('synthetic/site_verification');
-  Future<bool> verify(SiteVerificationService service, String url,
+  Future<SiteVerificationResult?> verify(
+          SiteVerificationService service, String url,
           {String host = 'booru.example.test'}) =>
       service.verifySite(url,
           expectedHost: host,
@@ -114,6 +129,51 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
+  });
+
+  test('OS WebView UA is fetched once and cached in memory', () async {
+    var calls = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'getDefaultUserAgent');
+      calls++;
+      return 'Synthetic OS WebView/42';
+    });
+    final service = SiteVerificationService(store, channel: channel);
+    expect(
+        await Future.wait(
+            [service.getDefaultUserAgent(), service.getDefaultUserAgent()]),
+        ['Synthetic OS WebView/42', 'Synthetic OS WebView/42']);
+    expect(await service.getDefaultUserAgent(), 'Synthetic OS WebView/42');
+    expect(calls, 1);
+    expect(values, isEmpty);
+  });
+
+  test('verified UA-only result returns every public category and rating',
+      () async {
+    final categories = {
+      for (var i = 0; i < 160; i++) 'tag_$i': 'general',
+      'synthetic_meta': 'metadata',
+      'unknown': 'unsupported'
+    };
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            channel,
+            (call) async => {
+                  'verified': true,
+                  'cookie': '',
+                  'userAgent': 'Synthetic OS WebView/42',
+                  'pageTagCategories': categories,
+                  'pageRating': 'explicit',
+                });
+    final result = (await verify(
+        SiteVerificationService(store, channel: channel),
+        'https://booru.example.test/index.php?page=post&s=view&id=42'))!;
+    expect(result.pageTagCategories, hasLength(161));
+    expect(result.pageRating?.name, 'explicit');
+    expect((await store.readSession('booru.example.test'))!.cookie, isEmpty);
+    final stored = jsonDecode(values.values.single) as Map;
+    expect(stored.keys, unorderedEquals(['cookie', 'userAgent']));
   });
 
   test(
@@ -141,10 +201,10 @@ void main() {
     }
     expect(calls, isEmpty);
     const url = 'https://booru.example.test/index.php?page=post&s=view&id=42';
-    expect(await verify(service, url), isFalse);
+    expect(await verify(service, url), isNull);
     expect(values, isEmpty);
     verified = true;
-    expect(await verify(service, url), isTrue);
+    expect(await verify(service, url), isA<SiteVerificationResult>());
     expect((await store.readSession('booru.example.test'))!.cookie,
         session.cookie);
     await service.clearWebCookies();

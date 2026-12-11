@@ -7,6 +7,7 @@ import '../../../core/models/models.dart';
 import '../../../core/network/network.dart';
 import '../../../core/security/site_web_session_store.dart';
 import '../../../core/security/site_web_session_interceptor.dart';
+import '../../../core/security/site_verification_service.dart';
 import 'gelbooru_cursor_paginator.dart';
 
 /// Verified API adapter for **Gelbooru 0.2.5** ([BooruApiType.gelbooru], e.g.
@@ -32,7 +33,8 @@ class GelbooruAdapter
     DateTime Function()? now,
     this.singleTagBatchDelay = const Duration(milliseconds: 80),
     Future<void> Function(Duration)? delay,
-  })  : _now = now ?? DateTime.now,
+  })  : _webSessions = siteWebSessionStore ?? SiteWebSessionStore(),
+        _now = now ?? DateTime.now,
         _delay = delay ?? Future<void>.delayed,
         assert(
           siteContext.apiType == BooruApiType.gelbooru ||
@@ -67,6 +69,7 @@ class GelbooruAdapter
   };
 
   final DateTime Function() _now;
+  final SiteWebSessionStore _webSessions;
   final Future<void> Function(Duration) _delay;
   final Duration singleTagBatchDelay;
   DateTime? _htmlRetryAfter;
@@ -338,22 +341,7 @@ class GelbooruAdapter
     if (!_htmlCoolingDown) {
       _forceHtmlReload = false;
       try {
-        final response = await KitsuHttpClient.guard(() => dio.get<String>(
-              // Rule34's API host serves DAPI; HTML lives on the web origin.
-              '$_webBaseUrl/index.php',
-              queryParameters: {'page': 'post', 's': 'view', 'id': postId},
-              options: Options(
-                  responseType: ResponseType.plain,
-                  followRedirects: false,
-                  validateStatus: (status) =>
-                      status != null &&
-                      (status < 400 || status == 403 || status == 503),
-                  headers: {
-                    'Accept': 'text/html',
-                    'Referer': '$_webBaseUrl/',
-                  }),
-              cancelToken: cancelToken,
-            ));
+        final response = await _fetchPublicPostPage(postId, cancelToken);
         final html = response.data ?? '';
         final categories = _parsePostPageTagCategories(html);
         final blocked = response.statusCode == 403 ||
@@ -407,6 +395,59 @@ class GelbooruAdapter
     if (!background) {
       await _fetchSingleXmlTagCategories(missing, lookupToOriginals, result,
           cancelToken: cancelToken);
+    }
+  }
+
+  Future<Response<String>> _fetchPublicPostPage(
+      String postId, CancelToken? cancelToken) async {
+    final origin = Uri.parse(_webBaseUrl);
+    final rootHost = origin.host.replaceFirst(RegExp(r'^www\.'), '');
+    final agent =
+        await SiteVerificationService(_webSessions).getDefaultUserAgent();
+    var target = Uri.parse('$_webBaseUrl/index.php')
+        .replace(queryParameters: {'page': 'post', 's': 'view', 'id': postId});
+    for (var hop = 0;; hop++) {
+      final response = await KitsuHttpClient.guard(() => dio.get<String>(
+            target.replace(query: '').toString().split('?').first,
+            queryParameters: target.queryParameters,
+            options: Options(
+                responseType: ResponseType.plain,
+                followRedirects: false,
+                extra: {
+                  DomainScopedAuthInterceptor.omitAuthQueryExtraKey: true
+                },
+                validateStatus: (status) =>
+                    status != null &&
+                    (status < 400 || status == 403 || status == 503),
+                headers: {
+                  if (agent != null) 'User-Agent': agent,
+                  'Accept':
+                      'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                  'Accept-Language': 'en-US,en;q=0.9',
+                  'Referer': '$_webBaseUrl/',
+                }),
+            cancelToken: cancelToken,
+          ));
+      if (!const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
+        return response;
+      }
+      final location = response.headers.value('location');
+      final next = location == null ? null : target.resolve(location);
+      if (hop >= 2 ||
+          next == null ||
+          next.scheme != 'https' ||
+          next.userInfo.isNotEmpty ||
+          next.port != origin.port ||
+          !{rootHost, 'www.$rootHost'}.contains(next.host) ||
+          next.path != target.path ||
+          next.queryParameters['page'] != 'post' ||
+          next.queryParameters['s'] != 'view' ||
+          next.queryParameters['id'] != postId) {
+        throw StateError('Blocked public page redirect');
+      }
+      // Reconstruct only public query fields; no credentials from Location.
+      target = next.replace(
+          queryParameters: {'page': 'post', 's': 'view', 'id': postId});
     }
   }
 

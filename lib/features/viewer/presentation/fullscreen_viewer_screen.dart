@@ -393,7 +393,7 @@ class _FullscreenViewerScreenState
         reloadLabel: l.viewerVerificationReload,
         doneLabel: l.viewerVerificationDone,
         closeLabel: l.actionCancel);
-    if (!verified || !mounted) return false;
+    if (verified == null || !mounted) return false;
     final pending = _inFlightCategoryLoads[post.postId];
     if (pending != null) {
       pending.token.cancel();
@@ -401,12 +401,62 @@ class _FullscreenViewerScreenState
         await pending.future;
       } catch (_) {/* Optional old lookup. */}
     }
+    if (!mounted) return false;
     aware.clearHtmlVerificationCooldown();
     if (adapter is SiteHtmlVerificationAware && !identical(adapter, aware)) {
       (adapter as SiteHtmlVerificationAware).clearHtmlVerificationCooldown();
     }
     _categoryCooldowns.remove(_categoryHost);
-    _forceHtmlReload.add(post.postId);
+    final categories = verified.pageTagCategories;
+    final merged = <String, TagCategory>{
+      ...post.tagCategories,
+      ...?_tagCategoryCache[post.postId],
+      ...categories,
+    };
+    if (categories.isNotEmpty) {
+      _tagCategoryCache[post.postId] = merged;
+      unawaited(ref
+          .read(tagCategoryCacheProvider)
+          .putAll(_serverCacheKey, categories));
+    }
+    final index =
+        widget.args.posts.indexWhere((item) => item.postId == post.postId);
+    if (index >= 0) {
+      setState(() {
+        final current = _refreshed[index] ?? widget.args.posts[index];
+        _refreshed[index] = current.copyWith(
+          tagCategories: {...current.tagCategories, ...merged},
+          rating: verified.pageRating ?? current.rating,
+        );
+      });
+      _infoRevision.value++;
+    }
+    if (_isBookmarked(post)) {
+      try {
+        await ref.read(bookmarksDaoProvider).updateBookmarkTagCategories(
+            profileId: widget.args.profileId,
+            postId: post.postId,
+            tagCategories: {
+              for (final entry in merged.entries)
+                if (entry.value != TagCategory.unknown)
+                  entry.key: entry.value.name
+            },
+            rating: verified.pageRating);
+      } catch (_) {
+        // Public metadata remains usable if optional bookmark persistence fails.
+      }
+    }
+    final known = {
+      for (final entry in merged.entries)
+        if (entry.value != TagCategory.unknown)
+          PersistentTagCategoryCache.normalizeTag(entry.key)
+    };
+    if (post.tags.any((tag) =>
+        !known.contains(PersistentTagCategoryCache.normalizeTag(tag)))) {
+      _forceHtmlReload.add(post.postId);
+    } else {
+      _forceHtmlReload.remove(post.postId);
+    }
     return true;
   }
 

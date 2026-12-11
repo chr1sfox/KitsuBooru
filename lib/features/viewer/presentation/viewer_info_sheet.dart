@@ -414,7 +414,9 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
                 ),
               ),
           ],
-          if (widget.needsSiteVerification?.call() == true &&
+          if (!_loadingCategories &&
+              groups.containsKey(TagCategory.unknown) &&
+              widget.needsSiteVerification?.call() == true &&
               widget.verifySite != null)
             Card(
               key: const Key('viewer-site-verification'),
@@ -436,7 +438,7 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
           if (_loadingCategories &&
               !_showUnsorted &&
               groups.isNotEmpty &&
-              groups.keys.every((category) => category == TagCategory.unknown))
+              groups.containsKey(TagCategory.unknown))
             Card(
               key: const Key('viewer-sorting-tags'),
               color: theme.colorScheme.surfaceContainerLow,

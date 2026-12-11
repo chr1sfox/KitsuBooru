@@ -100,6 +100,13 @@ class MainActivity: FlutterFragmentActivity() {
         MethodChannel(messenger, "com.kitsubooru.kitsu/site_verification")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getDefaultUserAgent" -> {
+                        try {
+                            result.success(android.webkit.WebSettings.getDefaultUserAgent(this))
+                        } catch (_: Exception) {
+                            result.error("WEBVIEW_UNAVAILABLE", "WebView unavailable", null)
+                        }
+                    }
                     "verifySite" -> {
                         val url = call.argument<String>("url")
                         val host = call.argument<String>("expectedHost")
@@ -339,9 +346,21 @@ class MainActivity: FlutterFragmentActivity() {
             val result = verificationResult ?: return
             verificationResult = null
             if (resultCode == RESULT_OK && data?.getBooleanExtra("verified", false) == true) {
+                val categories = mutableMapOf<String, String>()
+                try {
+                    val json = org.json.JSONObject(data.getStringExtra("pageTagCategories") ?: "{}")
+                    for (key in json.keys()) {
+                        val category = json.optString(key)
+                        if (category in setOf("artist", "character", "copyright", "general", "meta")) {
+                            categories[key] = category
+                        }
+                    }
+                } catch (_: Exception) { /* Optional public metadata. */ }
                 result.success(mapOf("verified" to true,
                     "cookie" to data.getStringExtra("cookie"),
-                    "userAgent" to data.getStringExtra("userAgent")))
+                    "userAgent" to data.getStringExtra("userAgent"),
+                    "pageTagCategories" to categories,
+                    "pageRating" to data.getStringExtra("pageRating")))
             } else result.success(mapOf("verified" to false))
             return
         }

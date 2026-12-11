@@ -8,10 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Localized tag-sorting status with **Show unsorted**; known API/cached categories appear immediately.
-- User-initiated Android WebView site verification with HTTPS/exact-host session isolation, secure cookie/User-Agent storage, immediate sorting retry, and a Settings control to clear verification sessions. Challenges are completed manually by the user.
+- Localized tag-sorting status with **Show unsorted**; fully categorized API/cached posts appear immediately.
+- User-initiated Android WebView site verification with HTTPS site-scoped sessions, secure cookie/User-Agent storage, immediate sorting retry, and a Settings control to clear verification sessions. Challenges are completed manually by the user.
 
 ### Fixed
+- Partially cached viewer tags now wait for sorting (with **Show unsorted**); site verification is hidden while loading and whenever all categories are known.
+- Android verification renders HTTPS CDN/Turnstile resources and `data:`/`blob:` assets, respects system bars/cutouts, accepts clean bare/www post pages without cookies, and returns all sidebar categories plus optional Statistics rating using read-only inspection. Challenge interaction remains entirely manual.
+- Public Gelbooru/Rule34 HTML uses the stored or OS WebView User-Agent and browser Accept/Accept-Language headers, follows at most two validated HTTPS bare/www redirects, and excludes API credentials from HTML URLs. Secure browser sessions remain scoped to that site's HTML endpoints.
+- Verified sidebar metadata immediately populates the persistent category cache, viewer post and bookmark metadata, including 160+ tags without requiring another Dart HTML request. UA-only sessions are valid and do not add an empty Cookie header.
+- Nothing Phone 2 fix checks: analysis exit `0` with no issues; requested adapter/viewer/secure-store/bookmarks tests **256/256 passed**, network-security tests **38/38 passed**, Kotlin compile and `git diff --check` exit `0`. Full suite/device rendering were not rerun; no commit or push.
 - Bookmark ratings now parse full/short codes and legacy metadata, survive Boorusama import, and recover/persist from HTML Statistics or post lookup when missing.
 - Final checks for sorting/verification/ratings: localization generation and analysis exit `0` (no issues), requested adapter/viewer/secure-store/bookmarks/import-parser tests **256/256 passed**, and `git diff --check` exit `0`.
 - Rule34 and Safebooru tag categories now use one post HTML request first instead of probing unsupported batch DAPI. Failed/challenge HTML enters a five-minute per-adapter cooldown; HTML requests include the web-origin Referer.
