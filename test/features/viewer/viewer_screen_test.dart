@@ -264,6 +264,21 @@ class _SettledCategoryAdapter extends Mock
   }
 }
 
+class _BackgroundCategoryAdapter extends Mock
+    implements BooruAdapter, PostTagCategoryResolver {
+  final calls = <({List<String> names, bool background})>[];
+  final backgroundGate = Completer<Map<String, TagCategory>>();
+  final foregroundGate = Completer<Map<String, TagCategory>>();
+
+  @override
+  Future<Map<String, TagCategory>> fetchPostTagCategories(
+      String postId, List<String> tagNames,
+      {bool background = false, CancelToken? cancelToken}) {
+    calls.add((names: List.of(tagNames), background: background));
+    return background ? backgroundGate.future : foregroundGate.future;
+  }
+}
+
 class Harness {
   Harness(
       {this.settings = const ViewerSettings(),
@@ -549,6 +564,79 @@ void main() {
     expect(find.text('Uncategorized'), findsNothing);
     expect(adapter.calls, hasLength(1));
   });
+
+  for (final partial in [false, true]) {
+    testWidgets(
+        'foreground completes an in-flight ${partial ? 'partial' : 'empty'} background category load and caches shared tags',
+        (tester) async {
+      final db = KitsuDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final adapter = _BackgroundCategoryAdapter();
+      final h = Harness(adapter: adapter, database: db);
+      const tags = ['synthetic_artist', 'synthetic_character'];
+      const baseUrl = 'https://partial-background.example.test';
+      await h.boot(
+          tester,
+          launch(
+              apiType: BooruApiType.gelbooruV2,
+              baseUrl: baseUrl,
+              posts: const [
+                BooruPost(postId: 'one', tags: tags),
+                BooruPost(postId: 'two', tags: tags),
+              ]));
+      expect(adapter.calls, hasLength(1));
+      expect(adapter.calls.single.names, tags);
+      expect(adapter.calls.single.background, isTrue);
+      await tester.tap(find.byKey(const Key('viewer-info')));
+      await frames(tester);
+      expect(
+          adapter.calls, hasLength(1)); // Await the existing background load.
+
+      adapter.backgroundGate
+          .complete(partial ? {'synthetic_artist': TagCategory.artist} : {});
+      await frames(tester);
+      expect(adapter.calls, hasLength(2));
+      expect(
+          adapter.calls.last.names, partial ? ['synthetic_character'] : tags);
+      expect(adapter.calls.last.background, isFalse);
+
+      final cache = h.container.read(tagCategoryCacheProvider);
+      final serverKey = PersistentTagCategoryCache.serverKeyFor(
+          apiType: BooruApiType.gelbooruV2, baseUrl: baseUrl);
+      // Partial background results reach the shared cache before foreground ends.
+      expect(cache.lookupSync(serverKey, tags),
+          partial ? {'synthetic_artist': TagCategory.artist} : isEmpty);
+      final foreground = {
+        if (!partial) 'synthetic_artist': TagCategory.artist,
+        'synthetic_character': TagCategory.character,
+      };
+      adapter.foregroundGate.complete(foreground);
+      await frames(tester);
+      expect(find.text('Uncategorized'), findsNothing);
+      expect(cache.lookupSync(serverKey, tags), {
+        'synthetic_artist': TagCategory.artist,
+        'synthetic_character': TagCategory.character,
+      });
+      final player = tester
+          .widget<ViewerMediaPage>(find.byKey(const ValueKey('viewer-page-0')));
+      expect(player.post.tagCategories, hasLength(2));
+
+      Navigator.of(tester.element(find.byType(ViewerInfoSheet))).pop();
+      await frames(tester);
+      await tester.tap(find.byKey(const Key('viewer-info')));
+      await frames(tester);
+      expect(find.text('Uncategorized'), findsNothing);
+      expect(adapter.calls, hasLength(2));
+      Navigator.of(tester.element(find.byType(ViewerInfoSheet))).pop();
+      await frames(tester);
+      await swipe(tester);
+      await tester.tap(find.byKey(const Key('viewer-info')));
+      await frames(tester);
+      expect(find.text('Uncategorized'), findsNothing);
+      expect(
+          adapter.calls, hasLength(2)); // Shared tags require zero new calls.
+    });
+  }
 
   testWidgets(
       'swiping and disposing cancel pending category requests and debounce',

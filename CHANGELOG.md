@@ -5,6 +5,14 @@ All notable changes to **Kitsu** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Rule34 and Safebooru tag categories now use one post HTML request first instead of probing unsupported batch DAPI. Failed/challenge HTML enters a five-minute per-adapter cooldown; HTML requests include the web-origin Referer.
+- Foreground single-tag DAPI fallback now handles up to 120 tags with five concurrent requests, replacing the sequential 24-tag limit. Background loads never launch individual tag lookups; cancellation and 429 stop further batches, retain successful cached results, and propagate rate limits to the viewer cooldown.
+- Sidebar parsing now recovers tags from visible text when href/query parsing fails, skips action/wiki/account/count links, and retains decimal/hex HTML entity decoding. Foreground viewer loading completes missing categories after partial/empty background loads and preserves earlier cached categories.
+- Synthetic adapter/viewer regressions verify 100-tag fallback, cooldown expiry, concurrency, 429/cancellation, entity decoding, and zero-request warm revisits/shared tags. Requested test selection: **120/120 passed**, exit `0`; repository-wide analysis: **no issues**, exit `0`. Real-device timing remains unverified.
+
 ## [1.0.0-rc.3] - 2026-12-08
 
 ### Security

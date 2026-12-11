@@ -2,7 +2,7 @@
 
 > **Purpose:** Single source of truth for the current implementation status so any AI agent can resume work accurately without chat history. Reconcile against actual source code and `git status` / `git log` at the start of every session.
 
-- **Last Updated:** 2026-12-08
+- **Last Updated:** 2026-12-11
 - **Current Release:** **`1.0.0-rc.3+3`** (Security Hardening, Audited Argon2id Cryptography, Fail-Closed PIN Lock & Android System Recovery, Optional Argon2id + AES-256-GCM Encrypted Backups, Recent Apps Privacy Screen, Push-Based Tag Navigation Stack & Persistent Tag Category Cache).
 - **Application ID / Package:** `com.kitsubooru.kitsu` (`kitsu`, Android-only)
 - **Toolchain:** Flutter `3.24.3` (stable), Dart `3.5.3`
@@ -105,6 +105,15 @@
 
 ## 2. Verified Implementation Inventory
 
+### Rule34 / Gelbooru V2 Tag Category Regression Fix (2026-12-11, working tree)
+
+- Reconciled against `19827e2`: Rule34 (`rule34.xxx`) and Safebooru (`safebooru.org`) ignore DAPI `names=`. Both now use one post HTML request first, including background loads, with a web-origin Referer. Other/custom hosts retain batch DAPI detection.
+- HTTP failures or HTML with no parsed tags start a per-adapter five-minute HTML cooldown with an injectable clock. Foreground fallback uses official DAPI (`api.rule34.xxx` for Rule34), at most five concurrent single-tag requests and 120 tags per call. Background calls never use single-tag DAPI. Cancellation and 429 stop later batches; successful peers remain cached, and 429 propagates to the viewer's existing 60-second background host cooldown.
+- Sidebar parsing falls back to visible tag text for missing/malformed URLs and query parameters, skips wiki/account/action/count links, and normalizes spaces. Existing one-pass decimal/hex entity decoding is covered for `&#039;`, `&#39;`, and `&#x27;` in HTML and XML.
+- Foreground info loading recomputes missing tags after awaiting a partial/empty background request. Successful partial results already enter `PersistentTagCategoryCache`; per-post merges now preserve earlier results. Tests verify immediate warm lookups and zero extra requests when reopening a post or viewing shared tags.
+- Current prefetch behavior (from `b33fb6e`, superseding the original `808be97` adjacent network prefetch): only the current post is fetched after 450 ms settled; neighbors seed existing categories locally. No adjacent network prefetch is introduced by this fix.
+- Verification: `C:\src\flutter\bin\flutter.bat analyze` exit `0`, `No issues found! (ran in 4.5s)`; `C:\src\flutter\bin\flutter.bat test test/features/booru_adapters/gelbooru_adapter_test.dart test/features/viewer/viewer_screen_test.dart` exit `0`, `00:14 +120: All tests passed!`. Full test suite and real-device timing were not run in this session. No commits or pushes.
+
 ### Stage 8.1 Favorite Tags (2026-12-07)
 
 - `FavoriteTagsController` stores up to 200 ordered, whitespace-normalized queries with case-insensitive deduplication in `AppSettings.searchSettingsJson.favoriteTags`. Serialized mutations read settings inside the transaction and preserve `recentTags` and other keys. Schema remains v1; native `.kitsu.zip` backups carry favorites in the existing settings payload.
@@ -196,8 +205,8 @@
 | Engine (`BooruApiType`) | Adapter Class | Pagination Mode | Supported Auth Types | Autocomplete | Tag Categories | Batch Lookup | Expiring URLs | Max Page / Tag Limit |
 |---|---|---|---|---|---|---|---|---|
 | `danbooru` | `DanbooruAdapter` | `idCursor` (`page=b<minId>`, 1-based page fallback) | `anonymous`, `apiKey`, `basic`, `cookie` | Yes | Yes | Yes | No | `200` / `2` anon, unlimited auth |
-| `gelbooru` (0.2.5) | `GelbooruAdapter` | `idCursor` (`id:<rawMinPostId` + `pid=0`, `pid` fallback) | `anonymous`, `apiKey`, `cookie` | Yes | No | No | No | `100` / unlimited |
-| `gelbooruV2` (Rule34) | `GelbooruAdapter` | `idCursor` (`id:<rawMinPostId` + `pid=0`, `pid` fallback) | `anonymous`, `apiKey`, `cookie` | Yes | No | No | No | `100` / unlimited |
+| `gelbooru` (0.2.5) | `GelbooruAdapter` | `idCursor` (`id:<rawMinPostId` + `pid=0`, `pid` fallback) | `anonymous`, `apiKey`, `cookie` | Yes | Yes | No | No | `100` / unlimited |
+| `gelbooruV2` (Rule34) | `GelbooruAdapter` | `idCursor` (`id:<rawMinPostId` + `pid=0`, `pid` fallback) | `anonymous`, `apiKey`, `cookie` | Yes | Yes | No | No | `100` / unlimited |
 | `moebooru` | `MoebooruAdapter` | `page` (1-based `GET /post.json`) | `anonymous`, `passHash`, `cookie` | Yes | No | No | No | `100` / unlimited |
 | `e621` | `E621Adapter` | `idCursor` (`page=b<minId>`, 1-based page fallback) | `anonymous`, `apiKey`, `basic` | Yes (3+ chars) | Yes (`species`/`lore`/`meta`) | Yes | No | `320` / `40` |
 | `zerochan` | `ZerochanAdapter` | `page` (`GET /?json`, `/<tags>?json`) | `anonymous` (mandatory descriptive UA) | No | No | No | No | `250` / unlimited |

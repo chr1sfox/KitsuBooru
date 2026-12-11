@@ -71,7 +71,8 @@ void main() {
     'extra_artist': TagCategory.artist,
   };
 
-  test('https://safebooru.org extracts all sidebar categories in one HTML request',
+  test(
+      'https://safebooru.org extracts all sidebar categories in one HTML request',
       () async {
     const site = BooruSiteContext(
         serverId: 1,
@@ -82,8 +83,10 @@ void main() {
     final http = _RecordingAdapter((options) async {
       expect(options.uri.host, 'safebooru.org');
       expect(options.path, 'https://safebooru.org/index.php');
-      expect(options.queryParameters, {'page': 'post', 's': 'view', 'id': '42'});
+      expect(
+          options.queryParameters, {'page': 'post', 's': 'view', 'id': '42'});
       expect(options.headers['Accept'], 'text/html');
+      expect(options.headers['Referer'], 'https://safebooru.org/');
       return _textResponse(sidebar);
     });
     final dio = Dio()..httpClientAdapter = http;
@@ -98,34 +101,205 @@ void main() {
     expect(http.requests, hasLength(1));
   });
 
-  test(
-      'https://rule34.xxx resolves all tags in one batch DAPI XML request without hitting Cloudflare HTML',
+  for (final background in [false, true]) {
+    test('Rule34 uses one post HTML request first (background: $background)',
+        () async {
+      const site = BooruSiteContext(
+          serverId: 1,
+          profileId: 1,
+          apiType: BooruApiType.gelbooruV2,
+          baseUrl: 'https://rule34.xxx',
+          authType: AuthType.apiKey);
+      final http = _RecordingAdapter((options) async {
+        expect(options.uri.host, 'rule34.xxx');
+        expect(
+            options.queryParameters, {'page': 'post', 's': 'view', 'id': '42'});
+        expect(options.headers['Referer'], 'https://rule34.xxx/');
+        return _textResponse(sidebar);
+      });
+      final dio = Dio()..httpClientAdapter = http;
+      addTearDown(dio.close);
+      final adapter = GelbooruAdapter(siteContext: site, dio: dio);
+      final result = await adapter.fetchPostTagCategories(
+          '42', sidebarCategories.keys.toList(),
+          background: background);
+      expect(http.requests, hasLength(1));
+      expect(result, sidebarCategories);
+    });
+  }
+
+  for (final status in [403, 503, 200]) {
+    test(
+        'Rule34 HTML $status cooldown skips HTML and resolves 100 tags at five concurrent requests',
+        () async {
+      var now = DateTime.utc(2026, 12, 11);
+      var active = 0;
+      var peak = 0;
+      final http = _RecordingAdapter((options) async {
+        if (options.queryParameters['page'] == 'post') {
+          expect(options.uri.host, 'rule34.xxx');
+          return _textResponse('<html>Synthetic challenge</html>',
+              statusCode: status);
+        }
+        expect(options.uri.host, 'api.rule34.xxx');
+        expect(options.queryParameters.containsKey('names'), isFalse);
+        expect(options.headers.containsKey('Referer'), isFalse);
+        active++;
+        if (active > peak) peak = active;
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+        active--;
+        final name = options.queryParameters['name'];
+        return _textResponse('<tags><tag name="$name" type="1"/></tags>');
+      });
+      final dio = Dio()..httpClientAdapter = http;
+      addTearDown(dio.close);
+      final adapter = GelbooruAdapter(
+          siteContext: const BooruSiteContext(
+              serverId: 1,
+              profileId: 1,
+              apiType: BooruApiType.gelbooruV2,
+              baseUrl: 'https://rule34.xxx',
+              authType: AuthType.anonymous),
+          dio: dio,
+          now: () => now);
+      final tags = List.generate(100, (i) => 'synthetic_tag_$i');
+      expect(await adapter.fetchPostTagCategories('42', tags),
+          {for (final tag in tags) tag: TagCategory.artist});
+      expect(peak, 5);
+      expect(http.requests, hasLength(101));
+      expect(await adapter.fetchPostTagCategories('43', ['next_tag']),
+          {'next_tag': TagCategory.artist});
+      expect(http.requests, hasLength(102));
+      expect(http.requests.last.uri.host, 'api.rule34.xxx');
+
+      // Swiping during the cooldown never starts a single-tag DAPI burst.
+      expect(
+          await adapter.fetchPostTagCategories('44', ['background_tag'],
+              background: true),
+          isEmpty);
+      expect(
+          await adapter.fetchTagCategories(['no_post_tag'], background: true),
+          isEmpty);
+      expect(http.requests, hasLength(102));
+      // Categories resolved on earlier posts are available without requests.
+      expect(await adapter.fetchPostTagCategories('45', tags, background: true),
+          hasLength(100));
+      expect(http.requests, hasLength(102));
+
+      now = now.add(const Duration(minutes: 5));
+      await adapter.fetchPostTagCategories('46', ['retry_html'],
+          background: true);
+      expect(http.requests, hasLength(103));
+      expect(http.requests.last.queryParameters['page'], 'post');
+    });
+  }
+
+  for (final cancel in [false, true]) {
+    test(
+        'single-tag ${cancel ? 'cancellation' : '429'} stops further batches and preserves resolved cache',
+        () async {
+      final token = CancelToken();
+      final http = _RecordingAdapter((options) async {
+        final name = options.queryParameters['name'] as String;
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+        if (name == 'tag_7') {
+          if (cancel) {
+            token.cancel();
+          } else {
+            return _textResponse('limited', statusCode: 429);
+          }
+        }
+        return _textResponse('<tags><tag name="$name" type="0"/></tags>');
+      });
+      final dio = Dio()..httpClientAdapter = http;
+      addTearDown(dio.close);
+      final adapter = GelbooruAdapter(
+          siteContext: const BooruSiteContext(
+              serverId: 1,
+              profileId: 1,
+              apiType: BooruApiType.gelbooruV2,
+              baseUrl: 'https://rule34.xxx',
+              authType: AuthType.anonymous),
+          dio: dio);
+      final load = adapter.fetchTagCategories(
+          List.generate(40, (i) => 'tag_$i'),
+          cancelToken: token);
+      if (cancel) {
+        await load;
+      } else {
+        await expectLater(
+            load,
+            throwsA(isA<KitsuNetworkException>()
+                .having((e) => e.code, 'code', NetworkErrorCode.rateLimited)));
+      }
+      expect(http.requests, hasLength(10));
+      expect(
+          await adapter.fetchTagCategories(List.generate(5, (i) => 'tag_$i'),
+              background: true),
+          {for (var i = 0; i < 5; i++) 'tag_$i': TagCategory.general});
+      expect(http.requests, hasLength(10));
+    });
+  }
+
+  test('HTML falls back to clean tag text with malformed or absent tags query',
       () async {
-    const site = BooruSiteContext(
-        serverId: 1,
-        profileId: 1,
-        apiType: BooruApiType.gelbooruV2,
-        baseUrl: 'https://rule34.xxx',
-        authType: AuthType.apiKey);
-    final tags = List.generate(30, (i) => 'r34_tag_$i');
-    final xml = '<tags>'
-        '${tags.map((t) => '<tag name="$t" type="${t.endsWith('0') ? 1 : 0}"/>').join()}'
-        '</tags>';
+    final http = _RecordingAdapter((_) async => _textResponse('''
+      <li class="tag-type-artist">
+        <a href="index.php?page=wiki&amp;search=decoy">Wiki title</a>
+        <a href="/account/profile">Account</a>
+        <a href="/wiki/title">Another wiki title</a>
+        <a href="index.php?tags=+ignored">+</a><a>-</a><a>?</a><a>12345</a>
+        <a href="http://[invalid">Artist&#039;s <span>Name</span></a>
+      </li>
+      <li class="tag-type-character"><a href="index.php?tags=%FF">Hero&#x27;s Name</a></li>
+      <li class="tag-type-copyright"><a href="/search">Series&#39;s Name</a></li>
+      <li class="tag-type-general"><a href="index.php?page=post&amp;s=list&amp;tags=unencoded name">unencoded name</a></li>
+      <li class="tag-type-general"><a href="index.php?page=post&amp;s=list&amp;tags=wiki">wiki</a></li>
+      '''));
+    final dio = Dio()..httpClientAdapter = http;
+    addTearDown(dio.close);
+    final adapter = GelbooruAdapter(
+        siteContext: const BooruSiteContext(
+            serverId: 1,
+            profileId: 1,
+            apiType: BooruApiType.gelbooruV2,
+            baseUrl: 'https://rule34.xxx',
+            authType: AuthType.anonymous),
+        dio: dio);
+    expect(await adapter.fetchPostTagCategories('42', ["artist's_name"]), {
+      "artist's_name": TagCategory.artist,
+      "hero's_name": TagCategory.character,
+      "series's_name": TagCategory.copyright,
+      'unencoded_name': TagCategory.general,
+      'wiki': TagCategory.general,
+    });
+    expect(http.requests, hasLength(1));
+  });
+
+  test('single-tag XML decodes decimal and hex apostrophes', () async {
+    final entities = {
+      "decimal's": '&#039;',
+      "short's": '&#39;',
+      "hex's": '&#x27;'
+    };
     final http = _RecordingAdapter((options) async {
-      expect(options.uri.host, 'api.rule34.xxx');
-      expect(options.queryParameters['page'], 'dapi');
-      expect(options.queryParameters['s'], 'tag');
-      expect(options.queryParameters['names'], tags.join(' '));
-      return _textResponse(xml);
+      final name = options.queryParameters['name'] as String;
+      final encoded = name.replaceAll("'", entities[name]!);
+      return _textResponse('<tags><tag name="$encoded" type="4"/></tags>');
     });
     final dio = Dio()..httpClientAdapter = http;
     addTearDown(dio.close);
-    final adapter = GelbooruAdapter(siteContext: site, dio: dio);
-    final result = await adapter.fetchPostTagCategories('42', tags);
-    expect(http.requests, hasLength(1));
-    expect(result, hasLength(30));
-    expect(result['r34_tag_0'], TagCategory.artist);
-    expect(result['r34_tag_1'], TagCategory.general);
+    final adapter = GelbooruAdapter(
+        siteContext: const BooruSiteContext(
+            serverId: 1,
+            profileId: 1,
+            apiType: BooruApiType.gelbooruV2,
+            baseUrl: 'https://rule34.xxx',
+            authType: AuthType.anonymous),
+        dio: dio);
+    expect(await adapter.fetchTagCategories(entities.keys.toList()),
+        {for (final name in entities.keys) name: TagCategory.character});
+    expect(http.requests, hasLength(3));
   });
 
   test('unknown classic server probes JSON once then learns HTML post lookup',
@@ -199,8 +373,8 @@ void main() {
       final result = await adapter.fetchPostTagCategories(
           '42', List.generate(30, (i) => 'tag_$i'),
           background: background);
-      expect(result, hasLength(background ? 0 : 24));
-      expect(http.requests, hasLength(background ? 1 : 25));
+      expect(result, hasLength(background ? 0 : 30));
+      expect(http.requests, hasLength(background ? 1 : 31));
       expect(http.requests.where((r) => r.queryParameters.containsKey('names')),
           isEmpty);
     });
@@ -338,7 +512,7 @@ void main() {
         apiType: apiType,
         baseUrl: apiType == BooruApiType.gelbooru
             ? 'https://gelbooru.example.test'
-            : 'https://rule34.xxx',
+            : 'https://gelbooru-v2.example.test',
         authType: AuthType.anonymous,
       );
 
@@ -375,7 +549,7 @@ void main() {
               options.uri.host,
               apiType == BooruApiType.gelbooru
                   ? 'gelbooru.example.test'
-                  : 'api.rule34.xxx');
+                  : 'gelbooru-v2.example.test');
           expect(options.queryParameters, {
             'page': 'dapi',
             's': 'tag',

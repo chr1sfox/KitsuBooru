@@ -401,7 +401,7 @@ class _FullscreenViewerScreenState
       ...post.tagCategories,
     };
 
-    final stillMissing = tagNames
+    var stillMissing = tagNames
         .toSet()
         .where(
             (tag) => (known[tag] ?? TagCategory.unknown) == TagCategory.unknown)
@@ -414,9 +414,14 @@ class _FullscreenViewerScreenState
     if (existingInFlight != null && !existingInFlight.token.isCancelled) {
       final resolved = await existingInFlight.future;
       if (cancelToken?.isCancelled ?? false) return {};
-      if (resolved.isNotEmpty) {
-        return <String, TagCategory>{...known, ...resolved};
-      }
+      known.addAll(resolved);
+      stillMissing = stillMissing
+          .where((tag) =>
+              (known[tag] ?? TagCategory.unknown) == TagCategory.unknown)
+          .toList(growable: false);
+      // A background request may deliberately skip single-tag DAPI fallback.
+      // Foreground info must finish its missing tags after coalescing with it.
+      if (background || stillMissing.isEmpty) return known;
     }
 
     final effectiveToken = cancelToken ?? CancelToken();
@@ -503,6 +508,7 @@ class _FullscreenViewerScreenState
       unawaited(persistent.putAll(serverKey, categories));
       final merged = <String, TagCategory>{
         ...post.tagCategories,
+        ...?_tagCategoryCache[post.postId],
         ...categories,
       };
       _tagCategoryCache[post.postId] = merged;

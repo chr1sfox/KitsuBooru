@@ -22,7 +22,9 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
   GelbooruAdapter({
     required this.siteContext,
     required this.dio,
-  }) : assert(
+    DateTime Function()? now,
+  })  : _now = now ?? DateTime.now,
+        assert(
           siteContext.apiType == BooruApiType.gelbooru ||
               siteContext.apiType == BooruApiType.gelbooruV2,
           'GelbooruAdapter only supports gelbooru and gelbooruV2 API types',
@@ -38,11 +40,22 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
 
   static const int maxPostsPerPageLimit = 100;
   static const int tagCategoryCacheLimit = 4096;
-  static const int _maxSingleXmlTagLookupsPerCall = 24;
-  static const int _singleXmlTagLookupConcurrency = 1;
+  static const int _maxSingleXmlTagLookupsPerCall = 120;
+  static const int _singleXmlTagLookupConcurrency = 5;
+  static const _htmlFailureCooldown = Duration(minutes: 5);
 
+  final DateTime Function() _now;
+  DateTime? _htmlRetryAfter;
   final _tagCategoryCache = <String, TagCategory?>{};
   bool _singleTagXmlLookupOnly = false;
+
+  bool get _htmlCoolingDown =>
+      _htmlRetryAfter != null && _now().isBefore(_htmlRetryAfter!);
+
+  bool get _usesSingleTagXml =>
+      _singleTagXmlLookupOnly ||
+      const {'safebooru.org', 'rule34.xxx'}
+          .contains(siteContext.baseUri?.host.toLowerCase());
 
   static const BooruCapabilities _gelbooru025Capabilities = BooruCapabilities(
     supportedAuthTypes: <AuthType>{
@@ -138,20 +151,15 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
       }
     }
     if (missing.isEmpty || (cancelToken?.isCancelled ?? false)) return result;
-    // Known classic Gelbooru 0.2.0 sites (safebooru.org) ignore DAPI `names=`
-    // and use their post sidebar HTML directly. Rule34 and other Gelbooru V2 /
-    // 0.2.5 APIs support batch `s=tag&names=` (returning JSON or batch XML)
-    // without hitting Cloudflare HTML pages, falling back to post HTML only if
-    // the server ignores `names=`.
-    final classicHtmlFirst = _singleTagXmlLookupOnly ||
-        siteContext.baseUri?.host.toLowerCase() == 'safebooru.org';
-    if (postId != null && classicHtmlFirst) {
+    // Classic 0.2.0 hosts ignore `names=`. One post sidebar request resolves
+    // all categories; blocked HTML falls back to bounded foreground DAPI only.
+    if (postId != null && _usesSingleTagXml) {
       await _fetchPostPageOrSingleXml(
           postId, missing, lookupToOriginals, result,
           background: background, cancelToken: cancelToken);
       return result;
     }
-    if (_singleTagXmlLookupOnly) {
+    if (_usesSingleTagXml) {
       if (!background) {
         await _fetchSingleXmlTagCategories(missing, lookupToOriginals, result,
             cancelToken: cancelToken);
@@ -269,32 +277,39 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
     CancelToken? cancelToken,
   }) async {
     if (cancelToken?.isCancelled ?? false) return;
-    try {
-      final response = await KitsuHttpClient.guard(() => dio.get<String>(
-            // Rule34's API host serves DAPI; HTML lives on the web origin.
-            '$_normalizedBaseUrl/index.php',
-            queryParameters: {'page': 'post', 's': 'view', 'id': postId},
-            options: Options(
-                responseType: ResponseType.plain,
-                headers: {'Accept': 'text/html'}),
-            cancelToken: cancelToken,
-          ));
-      final categories = _parsePostPageTagCategories(response.data ?? '');
-      if (categories.isNotEmpty) {
-        // Cache every sidebar tag, including those not requested by this call.
-        _cacheTagCategoryChunk(categories.keys, categories);
-        result.addAll(categories);
-        for (final entry in categories.entries) {
-          for (final original in lookupToOriginals[entry.key] ?? const []) {
-            result[original] = entry.value;
+    if (!_htmlCoolingDown) {
+      try {
+        final response = await KitsuHttpClient.guard(() => dio.get<String>(
+              // Rule34's API host serves DAPI; HTML lives on the web origin.
+              '$_normalizedBaseUrl/index.php',
+              queryParameters: {'page': 'post', 's': 'view', 'id': postId},
+              options: Options(responseType: ResponseType.plain, headers: {
+                'Accept': 'text/html',
+                'Referer': '$_normalizedBaseUrl/',
+              }),
+              cancelToken: cancelToken,
+            ));
+        final categories = _parsePostPageTagCategories(response.data ?? '');
+        if (categories.isNotEmpty) {
+          // Cache every sidebar tag, including those not requested by this call.
+          _cacheTagCategoryChunk(categories.keys, categories);
+          result.addAll(categories);
+          for (final entry in categories.entries) {
+            for (final original in lookupToOriginals[entry.key] ?? const []) {
+              result[original] = entry.value;
+            }
           }
+          return;
         }
-        return;
+        _htmlRetryAfter = _now().add(_htmlFailureCooldown);
+      } catch (error) {
+        if (error is KitsuNetworkException &&
+            error.code == NetworkErrorCode.rateLimited) rethrow;
+        // Never retry a blocked/challenge page for every post, or log it.
+        if (!(cancelToken?.isCancelled ?? false)) {
+          _htmlRetryAfter = _now().add(_htmlFailureCooldown);
+        }
       }
-    } catch (error) {
-      if (error is KitsuNetworkException &&
-          error.code == NetworkErrorCode.rateLimited) rethrow;
-      // Optional HTML enrichment is retryable; never cache a challenge page.
     }
     if (!background) {
       await _fetchSingleXmlTagCategories(missing, lookupToOriginals, result,
@@ -327,25 +342,25 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
         final attrs = attributes(anchor.group(1)!);
         final href = _decodeHtmlEntities(attrs['href'] ?? '');
         final uri = Uri.tryParse(href);
+        final text = _decodeHtmlEntities(
+                anchor.group(2)!.replaceAll(RegExp(r'<[^>]*>'), ''))
+            .trim();
+        if (const ['?', '+', '-'].contains(text) ||
+            RegExp(r'^\d+$').hasMatch(text)) continue;
         String? name;
+        Map<String, String> query = const {};
         try {
-          name = uri?.queryParameters['tags'];
+          query = uri?.queryParameters ?? const {};
+          name = query['tags'];
         } on FormatException {
-          continue;
+          // Malformed/unencoded hrefs still have usable visible tag text.
         }
-        // Sidebar links without query parameters may display the raw tag.
-        // Skip wiki, +/- search modifiers and count/action links.
-        if (name == null &&
-            (href.isEmpty ||
-                (uri?.queryParameters['page'] == 'post' &&
-                    uri?.queryParameters['s'] == 'list'))) {
-          name = _decodeHtmlEntities(
-                  anchor.group(2)!.replaceAll(RegExp(r'<[^>]*>'), ''))
-              .trim();
-        }
-        if (name == null ||
-            name.isEmpty ||
-            const ['?', '+', '-'].contains(name)) {
+        if (const {'wiki', 'account', 'user'}
+                .contains(query['page']?.toLowerCase()) ||
+            RegExp(r'(?:^|/)(wiki|account|user)(?:/|$)', caseSensitive: false)
+                .hasMatch(uri?.path ?? href.split('?').first)) continue;
+        name ??= text;
+        if (name.isEmpty || const ['?', '+', '-'].contains(name)) {
           continue;
         }
         categories[name.trim().replaceAll(' ', '_').toLowerCase()] =
@@ -382,6 +397,8 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
         i,
         (i + _singleXmlTagLookupConcurrency).clamp(0, toFetch.length),
       );
+      // Finish only this bounded batch on failure so successful peers reach
+      // the cache. A 429 propagates from Future.wait before any next batch.
       await Future.wait<void>(
         batch.map((lookup) async {
           if (cancelToken?.isCancelled ?? false) return;
