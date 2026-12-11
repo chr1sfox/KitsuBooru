@@ -308,7 +308,8 @@ class _FullscreenViewerScreenState
       tagCategories: <String, TagCategory>{
         ...warm,
         if (local != null) ...local,
-        ...post.tagCategories,
+        for (final entry in post.tagCategories.entries)
+          if (entry.value != TagCategory.unknown) entry.key: entry.value,
       },
     );
   }
@@ -398,27 +399,38 @@ class _FullscreenViewerScreenState
     final known = <String, TagCategory>{
       ...fromPersistent,
       if (localCached != null) ...localCached,
-      ...post.tagCategories,
+      for (final entry in post.tagCategories.entries)
+        if (entry.value != TagCategory.unknown) entry.key: entry.value,
     };
 
-    var stillMissing = tagNames
-        .toSet()
-        .where(
-            (tag) => (known[tag] ?? TagCategory.unknown) == TagCategory.unknown)
-        .toList(growable: false);
+    List<String> missingTags() {
+      final normalized = {
+        for (final entry in known.entries)
+          if (entry.value != TagCategory.unknown)
+            PersistentTagCategoryCache.normalizeTag(entry.key): entry.value,
+      };
+      return tagNames
+          .toSet()
+          .where((tag) => !normalized
+              .containsKey(PersistentTagCategoryCache.normalizeTag(tag)))
+          .toList(growable: false);
+    }
+
+    var stillMissing = missingTags();
     if (stillMissing.isEmpty) {
       return known;
     }
 
     final existingInFlight = _inFlightCategoryLoads[post.postId];
     if (existingInFlight != null && !existingInFlight.token.isCancelled) {
-      final resolved = await existingInFlight.future;
+      try {
+        known.addAll(await existingInFlight.future);
+      } catch (_) {
+        // A failed/cancelled prefetch must not abort an explicit info lookup.
+        if (background) return known;
+      }
       if (cancelToken?.isCancelled ?? false) return {};
-      known.addAll(resolved);
-      stillMissing = stillMissing
-          .where((tag) =>
-              (known[tag] ?? TagCategory.unknown) == TagCategory.unknown)
-          .toList(growable: false);
+      stillMissing = missingTags();
       // A background request may deliberately skip single-tag DAPI fallback.
       // Foreground info must finish its missing tags after coalescing with it.
       if (background || stillMissing.isEmpty) return known;
@@ -438,6 +450,10 @@ class _FullscreenViewerScreenState
     try {
       final fetched = await future;
       return <String, TagCategory>{...known, ...fetched};
+    } catch (_) {
+      // Keep warm/earlier categories visible even if the remaining lookup fails.
+      if (!background) return known;
+      rethrow;
     } finally {
       if (identical(_inFlightCategoryLoads[post.postId]?.future, future)) {
         _inFlightCategoryLoads.remove(post.postId);
@@ -465,12 +481,13 @@ class _FullscreenViewerScreenState
       cancelToken: cancelToken,
       background: background,
     );
-    if (cancelToken?.isCancelled ?? false) return {};
 
     // If an imported/anonymous bookmark profile cannot fetch categories (e.g.
     // Gelbooru/Rule34 DAPI auth), retry with an authenticated sibling profile
     // on the exact same serverId so credentials never cross servers.
-    if (!background && resolved.categories.isEmpty) {
+    if (!background &&
+        !(cancelToken?.isCancelled ?? false) &&
+        resolved.categories.isEmpty) {
       try {
         final profilesDao = ref.read(profilesDaoProvider);
         final currentProfile =
@@ -502,7 +519,6 @@ class _FullscreenViewerScreenState
       }
     }
 
-    if (cancelToken?.isCancelled ?? false) return {};
     final categories = resolved.categories;
     if (categories.isNotEmpty) {
       unawaited(persistent.putAll(serverKey, categories));
@@ -526,7 +542,7 @@ class _FullscreenViewerScreenState
           );
         });
       }
-      if (_isBookmarked(post)) {
+      if (mounted && _isBookmarked(post)) {
         final encoded = <String, String>{
           for (final entry in merged.entries)
             if (entry.value != TagCategory.unknown) entry.key: entry.value.name,

@@ -23,7 +23,10 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
     required this.siteContext,
     required this.dio,
     DateTime Function()? now,
+    this.singleTagBatchDelay = const Duration(milliseconds: 80),
+    Future<void> Function(Duration)? delay,
   })  : _now = now ?? DateTime.now,
+        _delay = delay ?? Future<void>.delayed,
         assert(
           siteContext.apiType == BooruApiType.gelbooru ||
               siteContext.apiType == BooruApiType.gelbooruV2,
@@ -41,11 +44,20 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
   static const int maxPostsPerPageLimit = 100;
   static const int tagCategoryCacheLimit = 4096;
   static const int _maxSingleXmlTagLookupsPerCall = 120;
-  static const int _singleXmlTagLookupConcurrency = 5;
+  static const int _singleXmlTagLookupConcurrency = 3;
   static const _htmlFailureCooldown = Duration(minutes: 5);
+  static const _singleTagRateLimitCooldown = Duration(seconds: 60);
+  static const _rule34Hosts = {
+    'rule34.xxx',
+    'www.rule34.xxx',
+    'api.rule34.xxx',
+  };
 
   final DateTime Function() _now;
+  final Future<void> Function(Duration) _delay;
+  final Duration singleTagBatchDelay;
   DateTime? _htmlRetryAfter;
+  DateTime? _singleXmlRetryAfter;
   final _tagCategoryCache = <String, TagCategory?>{};
   bool _singleTagXmlLookupOnly = false;
 
@@ -54,7 +66,7 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
 
   bool get _usesSingleTagXml =>
       _singleTagXmlLookupOnly ||
-      const {'safebooru.org', 'rule34.xxx'}
+      const {'safebooru.org', ..._rule34Hosts}
           .contains(siteContext.baseUri?.host.toLowerCase());
 
   static const BooruCapabilities _gelbooru025Capabilities = BooruCapabilities(
@@ -198,6 +210,13 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
               matched[lookup] = entry.value;
             }
           }
+          for (final entry in matched.entries) {
+            for (final original in lookupToOriginals[entry.key] ?? const []) {
+              result[original] = entry.value;
+            }
+          }
+          // Unrecognized/error XML must not permanently cache missing tags.
+          _cacheTagCategoryChunk(matched.keys, matched);
           final ignoredNamesParam = parsedXml.isNotEmpty &&
               (matched.isEmpty ||
                   (parsedXml.length >= 25 &&
@@ -206,25 +225,23 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
             // Classic Gelbooru 0.2.0 servers (e.g. safebooru.org) ignore
             // `names=` and return XML tags by ID unless queried via HTML or `name=`.
             _singleTagXmlLookupOnly = true;
+            final unresolved = missing
+                .sublist(start)
+                .where((tag) => !matched.containsKey(tag))
+                .toList();
             if (!background) {
               if (postId != null) {
                 await _fetchPostPageOrSingleXml(
-                    postId, missing.sublist(start), lookupToOriginals, result,
+                    postId, unresolved, lookupToOriginals, result,
                     cancelToken: cancelToken);
               } else {
                 await _fetchSingleXmlTagCategories(
-                    missing.sublist(start), lookupToOriginals, result,
+                    unresolved, lookupToOriginals, result,
                     cancelToken: cancelToken);
               }
             }
             break;
           }
-          for (final entry in matched.entries) {
-            for (final original in lookupToOriginals[entry.key] ?? const []) {
-              result[original] = entry.value;
-            }
-          }
-          _cacheTagCategoryChunk(chunk, matched);
           continue;
         }
 
@@ -260,7 +277,10 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
         _cacheTagCategoryChunk(chunk, categories);
       } catch (error) {
         if (error is KitsuNetworkException &&
-            error.code == NetworkErrorCode.rateLimited) rethrow;
+            error.code == NetworkErrorCode.rateLimited) {
+          if (result.isEmpty) rethrow;
+          break;
+        }
         // Optional enrichment must not prevent viewing tags. Never log the
         // response or exception: auth query parameters may contain credentials.
       }
@@ -281,11 +301,11 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
       try {
         final response = await KitsuHttpClient.guard(() => dio.get<String>(
               // Rule34's API host serves DAPI; HTML lives on the web origin.
-              '$_normalizedBaseUrl/index.php',
+              '$_webBaseUrl/index.php',
               queryParameters: {'page': 'post', 's': 'view', 'id': postId},
               options: Options(responseType: ResponseType.plain, headers: {
                 'Accept': 'text/html',
-                'Referer': '$_normalizedBaseUrl/',
+                'Referer': '$_webBaseUrl/',
               }),
               cancelToken: cancelToken,
             ));
@@ -299,16 +319,22 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
               result[original] = entry.value;
             }
           }
-          return;
+          missing =
+              missing.where((tag) => !categories.containsKey(tag)).toList();
+          if (missing.isEmpty || background) return;
+        } else {
+          _htmlRetryAfter = _now().add(_htmlFailureCooldown);
         }
-        _htmlRetryAfter = _now().add(_htmlFailureCooldown);
       } catch (error) {
-        if (error is KitsuNetworkException &&
-            error.code == NetworkErrorCode.rateLimited) rethrow;
-        // Never retry a blocked/challenge page for every post, or log it.
         if (!(cancelToken?.isCancelled ?? false)) {
           _htmlRetryAfter = _now().add(_htmlFailureCooldown);
         }
+        if (error is KitsuNetworkException &&
+            error.code == NetworkErrorCode.rateLimited) {
+          if (result.isEmpty) rethrow;
+          return;
+        }
+        // Never retry a blocked/challenge page for every post, or log it.
       }
     }
     if (!background) {
@@ -390,15 +416,24 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
     Map<String, TagCategory> result, {
     CancelToken? cancelToken,
   }) async {
+    if (_singleXmlRetryAfter != null &&
+        _now().isBefore(_singleXmlRetryAfter!)) {
+      return;
+    }
     final toFetch = tagNames.take(_maxSingleXmlTagLookupsPerCall).toList();
     for (var i = 0; i < toFetch.length; i += _singleXmlTagLookupConcurrency) {
+      if (i > 0 && singleTagBatchDelay > Duration.zero) {
+        await _delay(singleTagBatchDelay);
+      }
       if (cancelToken?.isCancelled ?? false) break;
+      if (_singleXmlRetryAfter != null &&
+          _now().isBefore(_singleXmlRetryAfter!)) break;
       final batch = toFetch.sublist(
         i,
         (i + _singleXmlTagLookupConcurrency).clamp(0, toFetch.length),
       );
-      // Finish only this bounded batch on failure so successful peers reach
-      // the cache. A 429 propagates from Future.wait before any next batch.
+      // Let successful peers finish, then stop on 429 without losing results.
+      KitsuNetworkException? rateLimit;
       await Future.wait<void>(
         batch.map((lookup) async {
           if (cancelToken?.isCancelled ?? false) return;
@@ -415,34 +450,54 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
                 cancelToken: cancelToken,
               ),
             );
-            final raw = response.data?.toString() ?? '';
-            if (!raw.trimLeft().startsWith('<')) return;
-            final parsed = _parseXmlTagElements(raw);
+            final data = response.data;
+            final Map<String, TagCategory> parsed;
+            if (data is String && data.trimLeft().startsWith('<')) {
+              parsed = _parseXmlTagElements(data);
+            } else {
+              final decoded = _decodeJsonIfString(data);
+              if (decoded is Map && decoded['success'] == false) return;
+              final field = decoded is Map ? decoded['tag'] : decoded;
+              final items = field is List ? field : [field];
+              parsed = {};
+              for (final item in items) {
+                if (item is! Map || item['name'] is! String) continue;
+                final type = _parseInt(item['type']);
+                if (type == null) continue;
+                parsed[_decodeHtmlEntities(item['name'] as String)] =
+                    _categoryFromCode(type);
+              }
+            }
             TagCategory? category;
             for (final entry in parsed.entries) {
-              if (entry.key.toLowerCase() == lookup) {
+              if (entry.key.trim().replaceAll(' ', '_').toLowerCase() ==
+                  lookup) {
                 category = entry.value;
                 break;
               }
             }
-            if (category != null) {
+            if (category != null && category != TagCategory.unknown) {
               for (final original in lookupToOriginals[lookup] ?? const []) {
                 result[original] = category;
               }
+              _cacheTagCategoryChunk([lookup], {lookup: category});
             }
-            _cacheTagCategoryChunk(
-              <String>[lookup],
-              category != null
-                  ? <String, TagCategory>{lookup: category}
-                  : const {},
-            );
+            // Single-tag misses are retryable, including HTTP-200 auth errors,
+            // empty responses and formats that we cannot parse.
           } catch (error) {
             if (error is KitsuNetworkException &&
-                error.code == NetworkErrorCode.rateLimited) rethrow;
+                error.code == NetworkErrorCode.rateLimited) {
+              _singleXmlRetryAfter = _now().add(_singleTagRateLimitCooldown);
+              rateLimit = error;
+            }
             // Optional single-tag enrichment must not block viewing tags.
           }
         }),
       );
+      if (rateLimit != null) {
+        if (result.isEmpty) throw rateLimit!;
+        break;
+      }
     }
   }
 
@@ -451,7 +506,7 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
     caseSensitive: false,
   );
   static final RegExp _xmlAttrPattern = RegExp(
-    r'([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*"([^"]*)"',
+    r'''([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')''',
   );
 
   static Map<String, TagCategory> _parseXmlTagElements(String xml) {
@@ -463,7 +518,7 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
       int? type;
       for (final attr in _xmlAttrPattern.allMatches(attrsRaw)) {
         final key = attr.group(1)?.toLowerCase();
-        final value = attr.group(2);
+        final value = attr.group(2) ?? attr.group(3);
         if (key == 'name' && value != null) {
           name = _decodeHtmlEntities(value).trim();
         } else if (key == 'type' && value != null) {
@@ -480,6 +535,11 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
   bool get _isGelbooruV2 => siteContext.apiType == BooruApiType.gelbooruV2;
 
   String get _normalizedBaseUrl => _stripTrailingSlash(siteContext.baseUrl);
+
+  String get _webBaseUrl =>
+      _rule34Hosts.contains(siteContext.baseUri?.host.toLowerCase())
+          ? 'https://rule34.xxx'
+          : _normalizedBaseUrl;
 
   String get _apiBaseUrl => resolveApiBaseUrl(siteContext);
 
@@ -502,7 +562,7 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
     final baseUri = siteContext.baseUri;
     final host = baseUri?.host.trim().toLowerCase();
     if (siteContext.apiType == BooruApiType.gelbooruV2 &&
-        host == 'rule34.xxx') {
+        _rule34Hosts.contains(host)) {
       return 'https://api.rule34.xxx';
     }
     return _stripTrailingSlash(siteContext.baseUrl);
@@ -860,7 +920,7 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
   @override
   String buildPostPageUrl(String postId) {
     final encoded = Uri.encodeQueryComponent(postId.trim());
-    return '$_normalizedBaseUrl/index.php?page=post&s=view&id=$encoded';
+    return '$_webBaseUrl/index.php?page=post&s=view&id=$encoded';
   }
 
   String _resolveV2AutocompleteUrl() {

@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,9 +12,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kitsu/core/booru/booru.dart';
 import 'package:kitsu/core/database/kitsu_database.dart';
 import 'package:kitsu/core/models/booru_api_type.dart';
+import 'package:kitsu/core/models/auth_type.dart';
 import 'package:kitsu/core/network/network.dart';
 import 'package:kitsu/core/providers/core_providers.dart';
 import 'package:kitsu/features/booru_adapters/providers/booru_adapter_providers.dart';
+import 'package:kitsu/features/booru_adapters/gelbooru/gelbooru_adapter.dart';
 import 'package:kitsu/features/booru_adapters/sankaku/sankaku_media_refresh_service.dart';
 import 'package:kitsu/features/booru_adapters/sankaku/sankaku_url_utils.dart';
 import 'package:kitsu/features/feed/feed.dart';
@@ -440,6 +444,160 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(useNoIoMediaCache);
 
+  for (final code in [
+    NetworkErrorCode.rateLimited,
+    NetworkErrorCode.cancelled
+  ]) {
+    testWidgets('foreground recovers from in-flight background $code',
+        (tester) async {
+      final db = KitsuDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final adapter = _BackgroundCategoryAdapter();
+      final h = Harness(adapter: adapter, database: db);
+      await h.boot(
+          tester,
+          launch(
+              baseUrl: 'https://${code.name}-background.example.test',
+              posts: const [
+                BooruPost(postId: '42', tags: ['artist_demo'])
+              ]));
+      expect(adapter.calls.single.background, isTrue);
+      await tester.tap(find.byKey(const Key('viewer-info')));
+      await frames(tester);
+      expect(adapter.calls, hasLength(1));
+      adapter.backgroundGate.completeError(KitsuNetworkException(
+          code: code, message: 'synthetic background failure'));
+      await frames(tester);
+      expect(adapter.calls, hasLength(2));
+      expect(adapter.calls.last.background, isFalse);
+      adapter.foregroundGate.complete({'artist_demo': TagCategory.artist});
+      await frames(tester);
+      expect(find.text('Artist'), findsOneWidget);
+      expect(find.text('Uncategorized'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+      'Rule34 partial 429 results render and persist to cache and bookmark',
+      (tester) async {
+    final db = KitsuDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final tags = List.generate(12, (i) => 'tag_$i');
+    await tester.runAsync(() async {
+      final server = await db.serversDao.insertServer(ServersCompanion.insert(
+          name: 'Synthetic server',
+          apiType: BooruApiType.gelbooruV2,
+          baseUrl: 'https://rule34.xxx'));
+      await db.profilesDao.insertProfile(ProfilesCompanion.insert(
+          id: const Value(7),
+          serverId: server,
+          name: 'Synthetic bookmark profile'));
+      await db.bookmarksDao.insertBookmark(BookmarksCompanion.insert(
+          profileId: 7,
+          postId: '42',
+          tagsJson: Value(jsonEncode(tags)),
+          metadataJson: const Value('{"score":12}')));
+    });
+    var requests = 0;
+    var now = DateTime.utc(2026, 12, 11);
+    var limited = true;
+    final dio = Dio();
+    addTearDown(dio.close);
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      requests++;
+      final name = options.queryParameters['name'];
+      final response = Response<String>(
+          requestOptions: options,
+          statusCode: name == 'tag_7' && limited ? 429 : 200,
+          data: name == null
+              ? '<html>Synthetic challenge</html>'
+              : '<tags><tag name="$name" type="1"/></tags>');
+      if (response.statusCode == 429) {
+        handler.reject(DioException.badResponse(
+            statusCode: 429, requestOptions: options, response: response));
+      } else {
+        handler.resolve(response);
+      }
+    }));
+    final adapter = GelbooruAdapter(
+        siteContext: const BooruSiteContext(
+            serverId: 1,
+            profileId: 7,
+            apiType: BooruApiType.gelbooruV2,
+            baseUrl: 'https://rule34.xxx',
+            authType: AuthType.anonymous),
+        dio: dio,
+        now: () => now,
+        singleTagBatchDelay: Duration.zero);
+    final h = Harness(adapter: adapter, database: db);
+    await h.boot(
+        tester,
+        launch(
+            apiType: BooruApiType.gelbooruV2,
+            baseUrl: 'https://rule34.xxx',
+            posts: [BooruPost(postId: '42', tags: tags)],
+            isBookmarked: (_) => true));
+    expect(requests, 1); // Background HTML only.
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(requests, 10); // HTML + three batches; the last contains a 429.
+    expect(find.text('Artist'), findsOneWidget);
+    expect(find.text('Uncategorized'), findsOneWidget);
+    final cache = h.container.read(tagCategoryCacheProvider);
+    final serverKey = PersistentTagCategoryCache.serverKeyFor(
+        apiType: BooruApiType.gelbooruV2, baseUrl: 'https://rule34.xxx');
+    expect(cache.lookupSync(serverKey, tags), hasLength(8));
+    final player = tester
+        .widget<ViewerMediaPage>(find.byKey(const ValueKey('viewer-page-0')));
+    expect(player.post.tagCategories, hasLength(8));
+    final saved = (await tester.runAsync(
+        () => db.bookmarksDao.getBookmarkByProfileAndPostId(7, '42')))!;
+    final metadata = jsonDecode(saved.metadataJson!) as Map;
+    expect(metadata['tagCategories'], hasLength(8));
+    expect(metadata['score'], 12);
+
+    Navigator.of(tester.element(find.byType(ViewerInfoSheet))).pop();
+    await frames(tester);
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(requests, 10); // Foreground also respects the adapter cooldown.
+    expect(find.text('Artist'), findsOneWidget);
+    Navigator.of(tester.element(find.byType(ViewerInfoSheet))).pop();
+    await frames(tester);
+    limited = false;
+    now = now.add(const Duration(seconds: 60));
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(requests, 14); // Only the four still-missing tags retry.
+    expect(find.text('Uncategorized'), findsNothing);
+    expect(cache.lookupSync(serverKey, tags), hasLength(12));
+    final completed = (await tester.runAsync(
+        () => db.bookmarksDao.getBookmarkByProfileAndPostId(7, '42')))!;
+    expect((jsonDecode(completed.metadataJson!) as Map)['tagCategories'],
+        hasLength(12));
+  });
+
+  testWidgets(
+      'case/space-normalized bookmark categories need no network lookup',
+      (tester) async {
+    final adapter = _SettledCategoryAdapter();
+    final h = Harness(adapter: adapter);
+    await h.boot(
+        tester,
+        launch(posts: const [
+          BooruPost(
+              postId: '42',
+              tags: [' ARTIST_DEMO '],
+              tagCategories: {'artist demo': TagCategory.artist})
+        ]));
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(find.text('Artist'), findsOneWidget);
+    expect(find.text('Uncategorized'), findsNothing);
+    expect(adapter.calls, isEmpty);
+  });
+
   testWidgets(
       'info and tag sheets preserve video and category updates do not restart it',
       (tester) async {
@@ -666,6 +824,13 @@ void main() {
     adapter.gate!.complete({'one': TagCategory.artist});
     await frames(tester);
     expect(adapter.calls, hasLength(1));
+    final serverKey = PersistentTagCategoryCache.serverKeyFor(
+        apiType: BooruApiType.danbooru, baseUrl: BooruApiType.danbooru.name);
+    expect(
+        h.container
+            .read(tagCategoryCacheProvider)
+            .lookupSync(serverKey, ['one']),
+        {'one': TagCategory.artist});
     expect(tester.takeException(), isNull);
   });
 

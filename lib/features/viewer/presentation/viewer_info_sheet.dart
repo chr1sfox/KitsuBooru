@@ -66,11 +66,15 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
   Future<void> _loadCategories() async {
     final loader = widget.loadTagCategories ?? widget.args.loadTagCategories;
     if (loader == null) return;
+    final known = {
+      for (final entry in widget.post.tagCategories.entries)
+        if (entry.value != TagCategory.unknown)
+          PersistentTagCategoryCache.normalizeTag(entry.key),
+    };
     final missing = widget.post.tags
         .toSet()
         .where((tag) =>
-            !widget.post.tagCategories.containsKey(tag) ||
-            widget.post.tagCategories[tag] == TagCategory.unknown)
+            !known.contains(PersistentTagCategoryCache.normalizeTag(tag)))
         .toList();
     if (missing.isEmpty) return;
     try {
@@ -268,13 +272,11 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
 
     final groups = <TagCategory, List<String>>{};
     for (final tag in post.tags.toSet()) {
-      final lower = tag.toLowerCase();
-      final underscored = lower.replaceAll(' ', '_');
+      final normalized = PersistentTagCategoryCache.normalizeTag(tag);
       groups
           .putIfAbsent(
               normalizedCategories[tag] ??
-                  normalizedCategories[lower] ??
-                  normalizedCategories[underscored] ??
+                  normalizedCategories[normalized] ??
                   TagCategory.unknown,
               () => [])
           .add(tag);
