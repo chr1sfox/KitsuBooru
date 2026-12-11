@@ -240,6 +240,7 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
             apiType: args.profile.server.apiType,
             baseUrl: args.profile.server.baseUrl,
             showMediaBadges: config.showMediaBadges,
+            columnCount: config.columnCount,
             thumbnailQuality:
                 viewerSettings?.defaultQuality == ViewerQuality.original
                     ? GridThumbnailQuality.high
@@ -340,7 +341,9 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
                   SliverFillRemaining(
                       hasScrollBody: false,
                       child: Center(child: Text(l.feedEmpty))),
-                if (state.hasMore &&
+                if (posts.isNotEmpty &&
+                    state.error == null &&
+                    state.hasMore &&
                     !state.isLoadingInitial &&
                     !state.isLoadingMore)
                   SliverToBoxAdapter(

@@ -14,6 +14,7 @@ typedef RetryDelayCallback = Future<void> Function(Duration duration);
 /// Retries:
 /// - `connectionTimeout`, `receiveTimeout`, `sendTimeout`, `connectionError`
 /// - HTTP `429`, `500`, `502`, `503`, `504`
+/// - HTTP `429` gets at most one retry, only for absent/short `Retry-After`.
 ///
 /// NEVER retries:
 /// - HTTP `400`, `401`, `403`, `404`, `422`
@@ -40,6 +41,7 @@ class RetryInterceptor extends Interceptor {
   static const int defaultMaxRetries = 3;
   static const Duration defaultBaseDelay = Duration(milliseconds: 500);
   static const Duration defaultMaxDelay = Duration(seconds: 30);
+  static const Duration _maxRateLimitRetryAfter = Duration(seconds: 3);
 
   static const Set<int> retryableStatusCodes = <int>{
     429,
@@ -58,6 +60,7 @@ class RetryInterceptor extends Interceptor {
   };
 
   static const String _retryAttemptExtraKey = '_kitsu_retry_attempt';
+  static const String _rateLimitRetryExtraKey = '_kitsu_rate_limit_retry';
 
   final Dio _dio;
   final int maxRetries;
@@ -74,8 +77,13 @@ class RetryInterceptor extends Interceptor {
   ) async {
     final requestOptions = err.requestOptions;
     final attempt = (requestOptions.extra[_retryAttemptExtraKey] as int?) ?? 0;
+    final rateLimitAttempt =
+        (requestOptions.extra[_rateLimitRetryExtraKey] as int?) ?? 0;
+    final isRateLimited = err.response?.statusCode == 429;
 
-    if (attempt >= maxRetries || !_shouldRetry(err)) {
+    if (attempt >= maxRetries ||
+        (isRateLimited && rateLimitAttempt >= 1) ||
+        !_shouldRetry(err)) {
       handler.reject(_wrapWithKitsuException(err));
       return;
     }
@@ -97,6 +105,9 @@ class RetryInterceptor extends Interceptor {
 
     final nextExtra = Map<String, dynamic>.from(requestOptions.extra)
       ..[_retryAttemptExtraKey] = nextAttempt;
+    if (isRateLimited) {
+      nextExtra[_rateLimitRetryExtraKey] = rateLimitAttempt + 1;
+    }
     final retryOptions = requestOptions.copyWith(extra: nextExtra);
 
     try {
@@ -115,6 +126,16 @@ class RetryInterceptor extends Interceptor {
     if (err.type == DioExceptionType.cancel ||
         err.requestOptions.cancelToken?.isCancelled == true) {
       return false;
+    }
+
+    if (err.response?.statusCode == 429) {
+      final retryAfter = parseRetryAfterHeader(
+        err.response?.headers.value('retry-after'),
+        now: _now(),
+      );
+      if (retryAfter != null && retryAfter > _maxRateLimitRetryAfter) {
+        return false;
+      }
     }
 
     final innerError = err.error;

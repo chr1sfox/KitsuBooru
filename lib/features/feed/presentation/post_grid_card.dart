@@ -33,6 +33,7 @@ class PostGridCard extends StatelessWidget {
       this.baseUrl,
       this.showMediaBadges = true,
       this.thumbnailQuality = GridThumbnailQuality.medium,
+      this.columnCount = 2,
       this.maxThumbnailDecodePx = 720,
       this.blurred = false,
       this.bookmarkButtonMode = FeedBookmarkButtonMode.always,
@@ -47,6 +48,7 @@ class PostGridCard extends StatelessWidget {
   final String? baseUrl;
   final bool showMediaBadges;
   final GridThumbnailQuality thumbnailQuality;
+  final int columnCount;
   final int maxThumbnailDecodePx;
   final bool blurred;
   final FeedBookmarkButtonMode bookmarkButtonMode;
@@ -90,11 +92,19 @@ class PostGridCard extends StatelessWidget {
       }
     }
 
-    if (thumbnailQuality != GridThumbnailQuality.low) {
+    // Small previews need a sample in wider cards. Engines with crisp
+    // thumbnails and denser grids can avoid downloading viewer-sized samples.
+    final preferSample = thumbnailQuality != GridThumbnailQuality.low &&
+        columnCount == 2 &&
+        const {
+          BooruApiType.gelbooru,
+          BooruApiType.gelbooruV2,
+          BooruApiType.e621,
+          BooruApiType.moebooru,
+          BooruApiType.shimmie2,
+        }.contains(apiType);
+    if (preferSample) {
       add(post.sampleUrl, MediaVariant.sample);
-    }
-    if (thumbnailQuality == GridThumbnailQuality.high) {
-      add(post.originalUrl, MediaVariant.original);
     }
     add(post.thumbnailUrl, MediaVariant.thumbnail);
     add(post.sampleUrl, MediaVariant.sample);

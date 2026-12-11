@@ -52,21 +52,43 @@ final tagSearchFeedProvider = StateNotifierProvider.autoDispose
       profileId: id,
       sessionsDao: ref.read(feedSessionsDaoProvider),
       adapterResolver: () async {
-        // Fail closed until blacklist dependencies are ready. These reads are
-        // only started by the screen after its first frame.
-        final engine = await ref.read(effectiveBlacklistProvider(id).future);
+        // Reuse warm dependencies synchronously and start all cold reads
+        // together. Still fail closed until the blacklist is ready.
+        var engine = ref.read(effectiveBlacklistProvider(id)).valueOrNull;
+        var config = ref.read(effectiveFeedConfigProvider(id)).valueOrNull;
+        var preferences =
+            ref.read(kitsuSettingsControllerProvider).valueOrNull;
+        var adapter = ref.read(booruAdapterForProfileProvider(id)).valueOrNull;
+        if (engine == null ||
+            config == null ||
+            preferences == null ||
+            adapter == null) {
+          await Future.wait<void>([
+            if (engine == null)
+              ref.read(effectiveBlacklistProvider(id).future).then((value) {
+                engine = value;
+              }),
+            if (config == null)
+              ref.read(effectiveFeedConfigProvider(id).future).then((value) {
+                config = value;
+              }),
+            if (preferences == null)
+              ref.read(kitsuSettingsControllerProvider.future).then((value) {
+                preferences = value;
+              }),
+            if (adapter == null)
+              ref.read(booruAdapterForProfileProvider(id).future).then((value) {
+                adapter = value;
+              }),
+          ]);
+        }
         if (disposed) throw StateError('Tag feed disposed');
-        applyBlacklist(engine);
-        final config = await ref.read(effectiveFeedConfigProvider(id).future);
-        if (disposed) throw StateError('Tag feed disposed');
-        controller.setHideBookmarked(config.hideBookmarked);
-        controller.setHideViewed(config.hideViewed);
-        final preferences =
-            await ref.read(kitsuSettingsControllerProvider.future);
-        if (disposed) throw StateError('Tag feed disposed');
+        applyBlacklist(engine!);
+        controller.setHideBookmarked(config!.hideBookmarked);
+        controller.setHideViewed(config!.hideViewed);
         controller
-            .setPostLimit(preferences.ramBudgetConfig.maxRetainedFeedPosts);
-        return ref.read(booruAdapterForProfileProvider(id).future);
+            .setPostLimit(preferences!.ramBudgetConfig.maxRetainedFeedPosts);
+        return adapter!;
       },
       maxPosts: math.max(
           1,

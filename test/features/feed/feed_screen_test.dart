@@ -24,9 +24,71 @@ import 'package:kitsu/core/models/booru_api_type.dart';
 import 'package:kitsu/core/network/network.dart';
 import 'package:kitsu/features/blacklist/blacklist.dart';
 import 'package:kitsu/features/feed/presentation/post_grid_card.dart';
+import 'package:kitsu/l10n/generated/app_localizations.dart';
 import 'feed_test_support.dart';
 
 void main() {
+  testWidgets('grid image priority respects engine, density and quality',
+      (tester) async {
+    useNoIoMediaCache();
+    const thumb = 'https://cdn.example.test/thumb.jpg';
+    const sample = 'https://cdn.example.test/sample.jpg';
+    const original = 'https://cdn.example.test/original.png';
+    const twoColumnMediumUrls = {
+      BooruApiType.danbooru: thumb,
+      BooruApiType.zerochan: thumb,
+      BooruApiType.sankaku: thumb,
+      BooruApiType.gelbooru: sample,
+      BooruApiType.gelbooruV2: sample,
+      BooruApiType.e621: sample,
+      BooruApiType.moebooru: sample,
+      BooruApiType.shimmie2: sample,
+    };
+    for (final entry in twoColumnMediumUrls.entries) {
+      for (final (quality, columns, firstUrl) in [
+        (GridThumbnailQuality.low, 2, thumb),
+        (GridThumbnailQuality.medium, 2, entry.value),
+        (GridThumbnailQuality.high, 2, entry.value),
+        (GridThumbnailQuality.medium, 3, thumb),
+        (GridThumbnailQuality.high, 4, thumb),
+      ]) {
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: SizedBox(
+            width: 200,
+            height: 200,
+            child: PostGridCard(
+              post: const BooruPost(postId: '1', thumbnailUrl: thumb,
+                  sampleUrl: sample, originalUrl: original),
+              profileId: 1,
+              apiType: entry.key,
+              thumbnailQuality: quality,
+              columnCount: columns,
+              bookmarked: false,
+              selected: false,
+              onTap: () {},
+              onLongPress: () {},
+              onBookmark: () {},
+            ),
+          ),
+        ));
+        final image = tester.widget<CachedNetworkImage>(
+            find.byType(CachedNetworkImage));
+        final reason = '${entry.key} $quality $columns columns';
+        expect(image.imageUrl, firstUrl, reason: reason);
+        final context = tester.element(find.byType(CachedNetworkImage));
+        final fallback = image.errorWidget!(context, firstUrl, Exception())
+            as CachedNetworkImage;
+        expect(fallback.imageUrl, firstUrl == thumb ? sample : thumb,
+            reason: reason);
+        final last = fallback.errorWidget!(
+            context, fallback.imageUrl, Exception()) as CachedNetworkImage;
+        expect(last.imageUrl, original, reason: reason);
+      }
+    }
+  });
+
   Future<FeedTestApp> boot(WidgetTester tester,
       {WidgetTestAdapter? adapter,
       String language = 'en',

@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/booru/booru.dart';
 import '../../../core/models/models.dart';
+import '../../../core/network/network.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../booru_adapters/providers/booru_adapter_providers.dart';
@@ -50,9 +51,11 @@ class _FullscreenViewerScreenState
   final _quality = <int, ViewerQuality>{};
   final _refreshed = <int, BooruPost>{};
   final _tagCategoryCache = <String, Map<String, TagCategory>>{};
-  final _inFlightCategoryLoads =
-      <String, ({Future<Map<String, TagCategory>> future, CancelToken token})>{};
+  final _inFlightCategoryLoads = <String,
+      ({Future<Map<String, TagCategory>> future, CancelToken token})>{};
   CancelToken _prefetchCancel = CancelToken();
+  Timer? _categorySettleTimer;
+  static final _categoryCooldowns = <String, DateTime>{};
   final _bookmarks = <String, bool>{};
   final _bookmarkPending = <String>{};
 
@@ -62,6 +65,19 @@ class _FullscreenViewerScreenState
         apiType: widget.args.apiType,
         baseUrl: widget.args.baseUrl ?? widget.args.apiType.name,
       );
+
+  String get _categoryHost {
+    final host = Uri.tryParse(widget.args.baseUrl ?? '')?.host.toLowerCase();
+    return host == null || host.isEmpty ? _serverCacheKey : host;
+  }
+
+  bool get _categoryHostCoolingDown {
+    final until = _categoryCooldowns[_categoryHost];
+    if (until == null) return false;
+    if (DateTime.now().isBefore(until)) return true;
+    _categoryCooldowns.remove(_categoryHost);
+    return false;
+  }
 
   @override
   void initState() {
@@ -85,6 +101,7 @@ class _FullscreenViewerScreenState
 
   @override
   void dispose() {
+    _categorySettleTimer?.cancel();
     _prefetchCancel.cancel();
     unawaited(_videos.close());
     _pages.dispose();
@@ -227,6 +244,7 @@ class _FullscreenViewerScreenState
       }.contains(widget.args.apiType);
 
   Future<void> _scheduleCategoryPrefetch(int centerIndex) async {
+    _categorySettleTimer?.cancel();
     _prefetchCancel.cancel();
     final cancel = CancelToken();
     _prefetchCancel = cancel;
@@ -236,7 +254,7 @@ class _FullscreenViewerScreenState
     await persistent.hydrate(serverKey);
     if (!mounted || cancel.isCancelled) return;
 
-    // Candidate window: current post first, then immediate ±1 neighbors only.
+    // Neighbors only seed the local cache; they never trigger network traffic.
     final indices = <int>[
       centerIndex,
       if (centerIndex + 1 < widget.args.posts.length) centerIndex + 1,
@@ -262,27 +280,23 @@ class _FullscreenViewerScreenState
       return;
     }
 
-    // Bounded sequential prefetch (max 1 in-flight request at a time) for current ±1.
-    for (final i in indices) {
-      if (!mounted || cancel.isCancelled) return;
-      if (i < 0 || i >= widget.args.posts.length) continue;
-      final post = _refreshed[i] ?? widget.args.posts[i];
-      if (post.tags.isEmpty) continue;
-      final warm = persistent.lookupSync(serverKey, post.tags);
-      final missing = post.tags
-          .toSet()
-          .where((tag) =>
-              (post.tagCategories[tag] ?? TagCategory.unknown) ==
-                  TagCategory.unknown &&
-              !warm.containsKey(tag))
-          .toList(growable: false);
-      if (missing.isEmpty) continue;
-      try {
-        await _loadTagCategories(post, missing, cancelToken: cancel);
-      } catch (_) {
-        // Prefetch is strictly best-effort and must never disturb viewing.
-      }
-    }
+    _categorySettleTimer = Timer(const Duration(milliseconds: 450), () {
+      unawaited(() async {
+        if (!mounted ||
+            cancel.isCancelled ||
+            centerIndex != _index ||
+            !TickerMode.of(context) ||
+            _categoryHostCoolingDown) return;
+        final post = _refreshed[centerIndex] ?? widget.args.posts[centerIndex];
+        if (post.tags.isEmpty) return;
+        try {
+          await _loadTagCategories(post, post.tags,
+              cancelToken: cancel, background: true);
+        } catch (_) {
+          // Prefetch is best-effort. Rate limits are recorded by the resolver.
+        }
+      }());
+    });
   }
 
   BooruPost _enrichPostWithWarmCategories(BooruPost post) {
@@ -300,6 +314,7 @@ class _FullscreenViewerScreenState
   }
 
   Future<void> _info(BooruPost post) async {
+    _categorySettleTimer?.cancel();
     final index = _index;
     if (_needsPostPageResolution(post)) {
       await _resolvePostPageUrl(post);
@@ -334,24 +349,45 @@ class _FullscreenViewerScreenState
     BooruPost post,
     List<String> tagNames, {
     CancelToken? cancelToken,
+    bool background = false,
   }) async {
-    if (adapter is TagCategoryResolver) {
-      final resolved = await (adapter as TagCategoryResolver)
-          .fetchTagCategories(tagNames, cancelToken: cancelToken);
-      return (categories: resolved, realSourceUrl: null);
+    try {
+      if (adapter is PostTagCategoryResolver) {
+        final resolved = await (adapter as PostTagCategoryResolver)
+            .fetchPostTagCategories(post.postId, tagNames,
+                background: background, cancelToken: cancelToken);
+        return (categories: resolved, realSourceUrl: null);
+      }
+      if (adapter is TagCategoryResolver) {
+        final resolved = await (adapter as TagCategoryResolver)
+            .fetchTagCategories(
+                background ? tagNames.take(100).toList() : tagNames,
+                cancelToken: cancelToken);
+        return (categories: resolved, realSourceUrl: null);
+      }
+      if (background) {
+        return (categories: const <String, TagCategory>{}, realSourceUrl: null);
+      }
+      final fetched =
+          await adapter.fetchPostById(post.postId, cancelToken: cancelToken);
+      return (
+        categories: fetched?.tagCategories ?? const <String, TagCategory>{},
+        realSourceUrl: fetched?.realSourceUrl,
+      );
+    } on KitsuNetworkException catch (error) {
+      if (error.code == NetworkErrorCode.rateLimited) {
+        _categoryCooldowns[_categoryHost] =
+            DateTime.now().add(const Duration(seconds: 60));
+      }
+      rethrow;
     }
-    final fetched =
-        await adapter.fetchPostById(post.postId, cancelToken: cancelToken);
-    return (
-      categories: fetched?.tagCategories ?? const <String, TagCategory>{},
-      realSourceUrl: fetched?.realSourceUrl,
-    );
   }
 
   Future<Map<String, TagCategory>> _loadTagCategories(
     BooruPost post,
     List<String> tagNames, {
     CancelToken? cancelToken,
+    bool background = false,
   }) async {
     final persistent = ref.read(tagCategoryCacheProvider);
     final serverKey = _serverCacheKey;
@@ -367,7 +403,8 @@ class _FullscreenViewerScreenState
 
     final stillMissing = tagNames
         .toSet()
-        .where((tag) => (known[tag] ?? TagCategory.unknown) == TagCategory.unknown)
+        .where(
+            (tag) => (known[tag] ?? TagCategory.unknown) == TagCategory.unknown)
         .toList(growable: false);
     if (stillMissing.isEmpty) {
       return known;
@@ -389,6 +426,7 @@ class _FullscreenViewerScreenState
       serverKey: serverKey,
       persistent: persistent,
       cancelToken: effectiveToken,
+      background: background,
     );
     final entry = (future: future, token: effectiveToken);
     _inFlightCategoryLoads[post.postId] = entry;
@@ -408,23 +446,26 @@ class _FullscreenViewerScreenState
     required String serverKey,
     required PersistentTagCategoryCache persistent,
     CancelToken? cancelToken,
+    bool background = false,
   }) async {
     final adapter = await ref
         .read(booruAdapterForProfileProvider(widget.args.profileId).future);
     if (cancelToken?.isCancelled ?? false) return {};
+    if (background && _categoryHostCoolingDown) return {};
 
     var resolved = await _resolveCategoriesFromAdapter(
       adapter,
       post,
       missingTagNames,
       cancelToken: cancelToken,
+      background: background,
     );
     if (cancelToken?.isCancelled ?? false) return {};
 
     // If an imported/anonymous bookmark profile cannot fetch categories (e.g.
     // Gelbooru/Rule34 DAPI auth), retry with an authenticated sibling profile
     // on the exact same serverId so credentials never cross servers.
-    if (resolved.categories.isEmpty) {
+    if (!background && resolved.categories.isEmpty) {
       try {
         final profilesDao = ref.read(profilesDaoProvider);
         final currentProfile =
@@ -565,6 +606,7 @@ class _FullscreenViewerScreenState
       _settingsInitialized = true;
     }
     final colors = Theme.of(context).colorScheme;
+    final routeCovered = !TickerMode.of(context);
     final quality = _quality[_index] ?? settings.defaultQuality;
     final post = _post;
     final source = post.sourceUrl;
@@ -604,7 +646,6 @@ class _FullscreenViewerScreenState
                 unawaited(_scheduleCategoryPrefetch(index));
               },
               itemBuilder: (_, index) {
-                final isRouteActive = ModalRoute.of(context)?.isCurrent ?? true;
                 return ViewerMediaPage(
                   key: ValueKey('viewer-page-$index'),
                   post: _refreshed[index] ?? widget.args.posts[index],
@@ -614,7 +655,8 @@ class _FullscreenViewerScreenState
                   quality: index == _index
                       ? _quality[index] ?? settings.defaultQuality
                       : ViewerQuality.sample,
-                  active: index == _index && isRouteActive,
+                  active: index == _index,
+                  routeCovered: routeCovered,
                   settings: settings,
                   labels: widget.labels,
                   videoLifecycle: _videos,

@@ -25,6 +25,7 @@ class ViewerMediaPage extends ConsumerStatefulWidget {
     this.baseUrl,
     required this.quality,
     required this.active,
+    this.routeCovered = false,
     required this.settings,
     required this.videoLifecycle,
     required this.onToggleOverlay,
@@ -39,6 +40,7 @@ class ViewerMediaPage extends ConsumerStatefulWidget {
   final String? baseUrl;
   final ViewerQuality quality;
   final bool active;
+  final bool routeCovered;
   final ViewerSettings settings;
   final ViewerVideoControllerLifecycle videoLifecycle;
   final VoidCallback onToggleOverlay;
@@ -60,6 +62,8 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
   bool _zoomed = false;
   bool _refreshing = false;
   int _retry = 0;
+  Duration? _lastVideoPosition;
+  bool _videoPlaybackStarted = false;
   SankakuMediaResolutionStatus? _status;
   String? _diagnostic;
 
@@ -74,6 +78,10 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
   @override
   void didUpdateWidget(ViewerMediaPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.postId != widget.post.postId) {
+      _lastVideoPosition = null;
+      _videoPlaybackStarted = false;
+    }
     if (oldWidget.active && !widget.active) {
       _cancel?.cancel();
       _transform.value = Matrix4.identity();
@@ -254,6 +262,7 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
     final url = source.url;
     final expired = widget.apiType == BooruApiType.sankaku &&
         url != null &&
+        !(source.isVideo && _videoPlaybackStarted) &&
         isUrlExpiredOrExpiring(url);
     final poster = ViewerMediaSource.posterUrlForPost(_post);
     final posterUrl =
@@ -295,6 +304,12 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
               baseUrl: widget.baseUrl,
               posterUrl: posterUrl,
               lifecycle: widget.videoLifecycle,
+              routeCovered: widget.routeCovered,
+              initialPosition: _lastVideoPosition,
+              onPositionChanged: (position) {
+                _lastVideoPosition = position;
+                _videoPlaybackStarted = true;
+              },
               settings: widget.settings,
               labels: widget.labels,
               onMediaError: () => _mediaError(source.variant, url, null))

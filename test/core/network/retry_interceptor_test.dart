@@ -56,7 +56,7 @@ void main() {
           return _response(
             429,
             headers: const <String, List<String>>{
-              'retry-after': <String>['7'],
+              'retry-after': <String>['3'],
             },
           );
         }
@@ -74,30 +74,21 @@ void main() {
 
       expect(result.statusCode, 200);
       expect(adapter.callCount, 2);
-      expect(recordedDelays, <Duration>[const Duration(seconds: 7)]);
+      expect(recordedDelays, <Duration>[const Duration(seconds: 3)]);
     });
 
-    test('retries HTTP 429 respecting Retry-After HTTP-date header and caps at maxDelay',
+    test('retries HTTP 429 respecting a short Retry-After HTTP-date header',
         () async {
       final fixedNow = DateTime.utc(2026, 12, 4, 12, 0, 0);
       final recordedDelays = <Duration>[];
 
       final adapter = _SequencedHttpClientAdapter((options, attempt) async {
         if (attempt == 1) {
-          // 12 seconds after fixedNow
+          // Two seconds after fixedNow.
           return _response(
             429,
             headers: const <String, List<String>>{
-              'retry-after': <String>['Fri, 04 Dec 2026 12:00:12 GMT'],
-            },
-          );
-        }
-        if (attempt == 2) {
-          // 5 minutes after fixedNow -> must be capped at 30s maxRetryDelay
-          return _response(
-            429,
-            headers: const <String, List<String>>{
-              'retry-after': <String>['Fri, 04 Dec 2026 12:05:00 GMT'],
+              'retry-after': <String>['Fri, 04 Dec 2026 12:00:02 GMT'],
             },
           );
         }
@@ -116,11 +107,110 @@ void main() {
       );
 
       expect(result.statusCode, 200);
-      expect(adapter.callCount, 3);
+      expect(adapter.callCount, 2);
       expect(recordedDelays, <Duration>[
-        const Duration(seconds: 12),
-        const Duration(seconds: 30),
+        const Duration(seconds: 2),
       ]);
+    });
+
+    for (final header in <String?>[null, '0', '1.5', '3']) {
+      test('HTTP 429 retries at most once with Retry-After $header', () async {
+        final recordedDelays = <Duration>[];
+        final adapter = _SequencedHttpClientAdapter((_, __) async => _response(
+              429,
+              headers: header == null ? null : {'retry-after': [header]},
+            ));
+        final dio = KitsuHttpClient.createDio(
+          retryDelay: (d) async => recordedDelays.add(d),
+          httpClientAdapter: adapter,
+        );
+
+        await expectLater(
+          () => KitsuHttpClient.guard(
+              () => dio.get<dynamic>('https://booru.example.test/posts.json')),
+          throwsA(isA<KitsuNetworkException>()
+              .having((e) => e.code, 'code', NetworkErrorCode.rateLimited)
+              .having((e) => e.statusCode, 'statusCode', 429)
+              .having((e) => e.retryAfter, 'retryAfter',
+                  parseRetryAfterHeader(header))),
+        );
+        expect(adapter.callCount, 2);
+        expect(recordedDelays, hasLength(1));
+        if (header != null) {
+          expect(recordedDelays.single, parseRetryAfterHeader(header));
+        }
+      });
+    }
+
+    for (final (header, expectedDelay) in <(String, Duration)>[
+      ('3.001', const Duration(milliseconds: 3001)),
+      ('7', const Duration(seconds: 7)),
+      ('Fri, 04 Dec 2026 12:05:00 GMT', const Duration(minutes: 5)),
+    ]) {
+      test('HTTP 429 fails fast and preserves long Retry-After $header',
+          () async {
+        final recordedDelays = <Duration>[];
+        final adapter = _SequencedHttpClientAdapter((_, __) async => _response(
+              429,
+              headers: {'retry-after': [header]},
+            ));
+        final dio = KitsuHttpClient.createDio(
+          now: () => DateTime.utc(2026, 12, 4, 12),
+          // The decision must use the server's value before clamping delay.
+          maxRetryDelay: const Duration(seconds: 1),
+          retryDelay: (d) async => recordedDelays.add(d),
+          httpClientAdapter: adapter,
+        );
+
+        await expectLater(
+          () => KitsuHttpClient.guard(
+              () => dio.get<dynamic>('https://booru.example.test/posts.json')),
+          throwsA(isA<KitsuNetworkException>()
+              .having((e) => e.code, 'code', NetworkErrorCode.rateLimited)
+              .having((e) => e.statusCode, 'statusCode', 429)
+              .having((e) => e.retryAfter, 'retryAfter', expectedDelay)),
+        );
+        expect(adapter.callCount, 1);
+        expect(recordedDelays, isEmpty);
+      });
+    }
+
+    test('HTTP 429 respects disabled retries', () async {
+      final recordedDelays = <Duration>[];
+      final adapter = _SequencedHttpClientAdapter(
+          (_, __) async => _response(429));
+      final dio = KitsuHttpClient.createDio(
+        maxRetries: 0,
+        retryDelay: (d) async => recordedDelays.add(d),
+        httpClientAdapter: adapter,
+      );
+      await expectLater(
+        () => KitsuHttpClient.guard(
+            () => dio.get<dynamic>('https://booru.example.test/posts.json')),
+        throwsA(isA<KitsuNetworkException>()
+            .having((e) => e.code, 'code', NetworkErrorCode.rateLimited)),
+      );
+      expect(adapter.callCount, 1);
+      expect(recordedDelays, isEmpty);
+    });
+
+    test('mixed transient failures cannot reset the HTTP 429 retry budget',
+        () async {
+      final recordedDelays = <Duration>[];
+      final adapter = _SequencedHttpClientAdapter((_, attempt) async =>
+          _response(attempt == 2 ? 503 : 429));
+      final dio = KitsuHttpClient.createDio(
+        retryDelay: (d) async => recordedDelays.add(d),
+        httpClientAdapter: adapter,
+      );
+      await expectLater(
+        () => KitsuHttpClient.guard(
+            () => dio.get<dynamic>('https://booru.example.test/posts.json')),
+        throwsA(isA<KitsuNetworkException>()
+            .having((e) => e.code, 'code', NetworkErrorCode.rateLimited)),
+      );
+      expect(adapter.callCount, 3);
+      expect(recordedDelays, hasLength(2));
     });
 
     test(

@@ -671,11 +671,12 @@ class DanbooruAdapter
 
     final postId = numericId.toString();
 
-    // Parse media_asset variants as fallback when top-level URLs are omitted.
+    // Use bounded, crisp variants for grids; keep the larger sample for viewers.
     final variantUrls = _extractMediaAssetVariants(map['media_asset']);
     final previewUrl = _normalizeUrl(
-      _nonEmptyString(map['preview_file_url']) ??
+      variantUrls['720x720'] ??
           variantUrls['360x360'] ??
+          _nonEmptyString(map['preview_file_url']) ??
           variantUrls['180x180'],
     );
     final sampleUrl = _normalizeUrl(

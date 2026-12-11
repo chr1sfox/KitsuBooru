@@ -25,7 +25,7 @@ class E621Adapter
         BooruAdapter,
         AccountBlacklistResolver,
         PoolCapableAdapter,
-        TagCategoryResolver {
+        PostTagCategoryResolver {
   E621Adapter({
     required this.siteContext,
     required this.dio,
@@ -377,8 +377,7 @@ class E621Adapter
         cancelToken: cancelToken,
       );
       final decoded = _decodeJsonIfString(postResponse.data);
-      final rawPost =
-          decoded is Map ? _extractSinglePostMap(decoded) : null;
+      final rawPost = decoded is Map ? _extractSinglePostMap(decoded) : null;
       if (rawPost == null) {
         throw const KitsuNetworkException(
           code: NetworkErrorCode.invalidResponse,
@@ -550,9 +549,20 @@ class E621Adapter
   /// adapter instance in a bounded LRU cache so categories and credentials
   /// never cross sites or profiles.
   @override
+  Future<Map<String, TagCategory>> fetchPostTagCategories(
+    String postId,
+    List<String> tagNames, {
+    bool background = false,
+    CancelToken? cancelToken,
+  }) =>
+      fetchTagCategories(tagNames,
+          background: background, cancelToken: cancelToken);
+
+  @override
   Future<Map<String, TagCategory>> fetchTagCategories(
     List<String> tagNames, {
     CancelToken? cancelToken,
+    bool background = false,
   }) async {
     final result = <String, TagCategory>{};
     final lookupToOriginals = <String, List<String>>{};
@@ -575,7 +585,9 @@ class E621Adapter
 
     // e621 splits `search[name]` on commas, so only batch comma-free tag names.
     final batchable = missing.where((t) => !t.contains(',')).toList();
-    for (var start = 0; start < batchable.length; start += batchLookupChunkSize) {
+    for (var start = 0;
+        start < batchable.length && (!background || start == 0);
+        start += batchLookupChunkSize) {
       if (cancelToken?.isCancelled ?? false) break;
       final end = (start + batchLookupChunkSize < batchable.length)
           ? start + batchLookupChunkSize
@@ -621,7 +633,9 @@ class E621Adapter
             _tagCategoryCache.remove(_tagCategoryCache.keys.first);
           }
         }
-      } catch (_) {
+      } catch (error) {
+        if (error is KitsuNetworkException &&
+            error.code == NetworkErrorCode.rateLimited) rethrow;
         // Optional enrichment must never block viewing tags or leak secrets.
       }
     }

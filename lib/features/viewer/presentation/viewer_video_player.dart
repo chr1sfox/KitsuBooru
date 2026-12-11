@@ -20,6 +20,9 @@ class ViewerVideoPlayer extends StatefulWidget {
     this.baseUrl,
     this.posterUrl,
     required this.lifecycle,
+    this.routeCovered = false,
+    this.initialPosition,
+    this.onPositionChanged,
     required this.settings,
     required this.labels,
     this.onMediaError,
@@ -30,6 +33,9 @@ class ViewerVideoPlayer extends StatefulWidget {
   final String? baseUrl;
   final String? posterUrl;
   final ViewerVideoControllerLifecycle lifecycle;
+  final bool routeCovered;
+  final Duration? initialPosition;
+  final ValueChanged<Duration>? onPositionChanged;
   final ViewerSettings settings;
   final ViewerLabels labels;
   final VoidCallback? onMediaError;
@@ -45,6 +51,7 @@ class _ViewerVideoPlayerState extends State<ViewerVideoPlayer>
   bool _ready = false;
   bool _failed = false;
   bool _reportedError = false;
+  bool _wasPlayingBeforeRouteCover = false;
   Duration? _scrubPosition;
 
   @override
@@ -63,8 +70,24 @@ class _ViewerVideoPlayerState extends State<ViewerVideoPlayer>
         oldWidget.lifecycle != widget.lifecycle) {
       _release(oldWidget.lifecycle);
       unawaited(_start());
+    } else if (oldWidget.routeCovered != widget.routeCovered) {
+      final controller = _controller;
+      if (widget.routeCovered) {
+        _wasPlayingBeforeRouteCover = controller?.value.isPlaying ?? false;
+        if (controller != null) unawaited(_run(controller.pause));
+      } else {
+        final resume = _wasPlayingBeforeRouteCover;
+        _wasPlayingBeforeRouteCover = false;
+        if (resume && controller != null && _appIsResumed) {
+          unawaited(_run(controller.play));
+        }
+      }
     }
   }
+
+  bool get _appIsResumed =>
+      WidgetsBinding.instance.lifecycleState == null ||
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   Future<void> _start() async {
     final generation = ++_generation;
@@ -72,6 +95,7 @@ class _ViewerVideoPlayerState extends State<ViewerVideoPlayer>
     _ready = false;
     _failed = false;
     _reportedError = false;
+    _wasPlayingBeforeRouteCover = false;
     try {
       final lifecycle = widget.lifecycle;
       final controller = await lifecycle.acquire(Uri.parse(widget.url), current,
@@ -88,15 +112,28 @@ class _ViewerVideoPlayerState extends State<ViewerVideoPlayer>
       controller.addListener(_listen);
       await controller.initialize();
       if (!current()) return;
+      final resumePos = widget.initialPosition;
+      final duration = controller.value.duration;
+      if (resumePos != null &&
+          resumePos > Duration.zero &&
+          (duration == Duration.zero || resumePos < duration)) {
+        await controller.seekTo(resumePos);
+        if (!current()) return;
+      }
       await controller.setVolume(widget.settings.muteVideoByDefault ? 0 : 1);
       if (!current()) return;
       await controller.setLooping(true);
       if (!current()) return;
-      if (widget.settings.autoplayVideo &&
-          (WidgetsBinding.instance.lifecycleState == null ||
-              WidgetsBinding.instance.lifecycleState ==
-                  AppLifecycleState.resumed)) {
-        await controller.play();
+      if (widget.settings.autoplayVideo && _appIsResumed) {
+        if (widget.routeCovered) {
+          _wasPlayingBeforeRouteCover = true;
+        } else {
+          await controller.play();
+          if (current() && widget.routeCovered) {
+            _wasPlayingBeforeRouteCover = true;
+            await controller.pause();
+          }
+        }
       }
       if (current()) setState(() => _ready = true);
     } catch (_) {
@@ -105,7 +142,16 @@ class _ViewerVideoPlayerState extends State<ViewerVideoPlayer>
   }
 
   void _listen() {
-    if (_controller?.value.hasError ?? false) _fail();
+    final controller = _controller;
+    if (controller == null) return;
+    if (controller.value.hasError) {
+      _fail();
+      return;
+    }
+    if (controller.value.isInitialized &&
+        controller.value.position > Duration.zero) {
+      widget.onPositionChanged?.call(controller.value.position);
+    }
   }
 
   void _fail() {
@@ -132,6 +178,7 @@ class _ViewerVideoPlayerState extends State<ViewerVideoPlayer>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final controller = _controller;
     if (state != AppLifecycleState.resumed && controller != null) {
+      _wasPlayingBeforeRouteCover = false;
       unawaited(_run(controller.pause));
     }
   }
@@ -288,9 +335,13 @@ class _ViewerVideoPlayerState extends State<ViewerVideoPlayer>
                                       : (position) {
                                           final target = Duration(
                                               milliseconds: position.round());
-                                          setState(() => _scrubPosition = null);
-                                          unawaited(_run(
-                                              () => controller.seekTo(target)));
+                                          unawaited(_run(() async {
+                                            await controller.seekTo(target);
+                                            if (mounted) {
+                                              setState(
+                                                  () => _scrubPosition = null);
+                                            }
+                                          }));
                                         },
                                 ),
                               ),

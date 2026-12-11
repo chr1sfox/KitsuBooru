@@ -8,6 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kitsu/app/router/app_router.dart';
 import 'package:kitsu/core/booru/booru.dart';
 import 'package:kitsu/core/database/database.dart';
+import 'package:kitsu/core/network/network.dart';
+import 'package:kitsu/core/providers/core_providers.dart';
+import 'package:kitsu/features/blacklist/blacklist.dart';
+import 'package:kitsu/features/booru_adapters/booru_adapters.dart';
 import 'package:kitsu/features/bookmarks/bookmarks.dart';
 import 'package:kitsu/features/feed/feed.dart';
 import 'package:kitsu/features/feed/presentation/post_grid_card.dart';
@@ -79,6 +83,62 @@ Future<void> waitForRequest(
 
 void main() {
   setUp(useNoIoMediaCache);
+
+  test('cold tag-feed dependencies start together and wait for blacklist',
+      () async {
+    final app = await FeedTestApp.create(waitForFeed: false);
+    addTearDown(app.close);
+    final profile = app.container.read(activeProfileProvider).requireValue!;
+    final blacklist = Completer<EffectiveBlacklistEngine>();
+    final config = Completer<FeedViewConfig>();
+    final preferences = Completer<KitsuAppPreferences>();
+    final adapter = Completer<BooruAdapter>();
+    final started = <String>{};
+    final container = ProviderContainer(overrides: [
+      kitsuDatabaseProvider.overrideWithValue(app.db),
+      effectiveBlacklistProvider(app.profileId).overrideWith((_) {
+        started.add('blacklist');
+        return blacklist.future;
+      }),
+      effectiveFeedConfigProvider(app.profileId).overrideWith((_) {
+        started.add('config');
+        return config.future;
+      }),
+      kitsuSettingsControllerProvider.overrideWith(() =>
+          _PendingSettingsController(preferences.future,
+              () => started.add('preferences'))),
+      booruAdapterForProfileProvider(app.profileId).overrideWith((_) {
+        started.add('adapter');
+        return adapter.future;
+      }),
+    ]);
+    addTearDown(container.dispose);
+    final args = TagFeedLaunchArgs(profile: profile, initialQuery: 'cold_tag');
+    container.listen(tagSearchFeedProvider(args), (_, __) {});
+    final controller = container.read(tagSearchFeedProvider(args).notifier);
+    final search = controller.search(['cold_tag']);
+    expect(started, {'blacklist', 'config', 'preferences', 'adapter'});
+    adapter.complete(app.adapter);
+    config.complete(const FeedViewConfig(hideViewed: true));
+    preferences.complete(const KitsuAppPreferences(
+        ramBudgetConfig: RamBudgetConfig(maxRetainedFeedPosts: 5)));
+    await container.pump();
+    expect(app.adapter.requests, isEmpty);
+    blacklist.complete(EffectiveBlacklistEngine.compile(
+        profileId: app.profileId,
+        serverId: app.serverId,
+        blacklists: [],
+        rules: [],
+        extraRuleExpressions: ['blocked_tag']));
+    await search;
+    final state = container.read(tagSearchFeedProvider(args));
+    expect(app.adapter.requests, hasLength(1));
+    expect(state.error, isNull);
+    expect(state.hideViewed, isTrue);
+    expect(controller.maxPosts, 5);
+    expect(state.uniqueHiddenCount, 1);
+    expect(state.visiblePosts.any((p) => p.tags.contains('blocked_tag')), isFalse);
+  });
 
   test(
       'family sessions are lazy, independent and auto-disposed with their listeners',
@@ -304,6 +364,59 @@ void main() {
     expect(networkFinished, isTrue);
     expect(find.byKey(const Key('tag-feed-loading')), findsNothing);
     expect(find.byType(PostGridCard), findsNWidgets(2));
+  });
+
+  testWidgets('empty rate-limited tag feed shows only Retry and recovers',
+      (tester) async {
+    final app = await boot(tester);
+    await openViewer(tester);
+    app.adapter.fetch = (_) async => throw const KitsuNetworkException(
+        code: NetworkErrorCode.rateLimited,
+        statusCode: 429,
+        retryAfter: Duration(seconds: 10));
+    await viewer(tester).args.onSearchTag!('rate_limited_tag');
+    await flushUi(tester);
+    final args = tagArgs(tester);
+    expect(app.container.read(tagSearchFeedProvider(args)).error!.code,
+        NetworkErrorCode.rateLimited);
+    expect(find.text('Retry').hitTestable(), findsOneWidget);
+    expect(find.text('Load more'), findsNothing);
+    app.adapter.fetch = (_) async => FeedPageResult(
+        posts: syntheticPosts(2)
+            .map((post) => post.copyWith(width: 400, height: 100))
+            .toList(),
+        hasMore: true,
+        rawPostCount: 2,
+        nextPage: 2);
+    await tester.tap(find.text('Retry'));
+    await flushUi(tester);
+    expect(find.byType(PostGridCard), findsNWidgets(2));
+    expect(find.text('Retry'), findsNothing);
+    expect(find.text('Load more'), findsOneWidget);
+    app.adapter.fetch = (_) async => throw const KitsuNetworkException(
+        code: NetworkErrorCode.rateLimited, statusCode: 429);
+    await tester.runAsync(() =>
+        app.container.read(tagSearchFeedProvider(args).notifier).loadMore());
+    await flushUi(tester);
+    expect(find.byType(PostGridCard), findsNWidgets(2));
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('Load more'), findsNothing);
+  });
+
+  testWidgets('tag feed passes configured column count to grid cards',
+      (tester) async {
+    final app = await boot(tester);
+    await tester.runAsync(() => app.container
+        .read(kitsuSettingsControllerProvider.notifier)
+        .setFeedConfig(const FeedViewConfig(columnCount: 4)));
+    await flushUi(tester);
+    expect(tester.widgetList<PostGridCard>(find.byType(PostGridCard))
+        .every((card) => card.columnCount == 4), isTrue);
+    await openViewer(tester);
+    await viewer(tester).args.onSearchTag!('dense_grid_tag');
+    await flushUi(tester);
+    expect(tester.widgetList<PostGridCard>(find.byType(PostGridCard))
+        .every((card) => card.columnCount == 4), isTrue);
   });
 
   testWidgets('fast Back cancels HTTP, disposes state and ignores late success',
@@ -548,6 +661,18 @@ void main() {
     expect(app.container.read(tagSearchFeedProvider(third).notifier),
         isNot(same(app.container.read(tagSearchFeedProvider(first).notifier))));
   });
+}
+
+class _PendingSettingsController extends KitsuSettingsController {
+  _PendingSettingsController(this.pending, this.onBuild);
+  final Future<KitsuAppPreferences> pending;
+  final VoidCallback onBuild;
+
+  @override
+  Future<KitsuAppPreferences> build() {
+    onBuild();
+    return pending;
+  }
 }
 
 class _PoolAdapter extends WidgetTestAdapter implements PoolCapableAdapter {

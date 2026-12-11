@@ -44,6 +44,19 @@ abstract interface class TagCategoryResolver {
   });
 }
 
+/// Optional post-page lookup for flat-tag engines. Background lookups must use
+/// at most one request and must never fall back to individual tag requests.
+/// Kept separate so existing resolvers and callers remain source-compatible.
+abstract interface class PostTagCategoryResolver
+    implements TagCategoryResolver {
+  Future<Map<String, TagCategory>> fetchPostTagCategories(
+    String postId,
+    List<String> tagNames, {
+    bool background = false,
+    CancelToken? cancelToken,
+  });
+}
+
 /// Common contract implemented by every Booru engine API adapter (Danbooru,
 /// Gelbooru, Gelbooru V2 / Rule34, Moebooru, e621, Zerochan, Sankaku, Shimmie2).
 ///

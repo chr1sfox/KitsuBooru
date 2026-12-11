@@ -195,6 +195,40 @@ void main() {
       expect(p2.isAnimated, isTrue);
     });
 
+    test('prefers crisp grid variants while preserving the viewer sample',
+        () async {
+      for (final variantTypes in <List<String>>[
+        ['180x180', '360x360', '720x720', 'sample'],
+        ['180x180', '360x360', 'sample'],
+        ['180x180', 'sample'],
+        [],
+      ]) {
+        final mockHttp = _RecordingAdapter((_) async => _jsonResponse({
+              'id': 42,
+              'preview_file_url': '//cdn.example.test/preview.jpg',
+              'large_file_url': '//cdn.example.test/viewer.jpg',
+              'file_url': '//cdn.example.test/original.png',
+              'media_asset': {
+                'variants': [
+                  for (final type in variantTypes)
+                    {'type': type, 'url': '//cdn.example.test/$type.webp'},
+                ],
+              },
+            }));
+        final dio = KitsuHttpClient.createDio(httpClientAdapter: mockHttp);
+        final adapter = DanbooruAdapter(siteContext: context, dio: dio);
+        final post = (await adapter.fetchPostById('42'))!;
+        final expectedThumbnail = variantTypes.contains('720x720')
+            ? '720x720.webp'
+            : variantTypes.contains('360x360')
+                ? '360x360.webp'
+                : 'preview.jpg';
+        expect(post.thumbnailUrl, 'https://cdn.example.test/$expectedThumbnail');
+        expect(post.sampleUrl, 'https://cdn.example.test/viewer.jpg');
+        expect(post.originalUrl, 'https://cdn.example.test/original.png');
+      }
+    });
+
     test('supports batch lookup fetchPostsByIds preserving order and fetchPostById 404 -> null', () async {
       final mockHttp = _RecordingAdapter((options) async {
         if (options.uri.path == '/posts/404.json') {

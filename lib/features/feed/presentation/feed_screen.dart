@@ -669,6 +669,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
               baseUrl: widget.profile.server.baseUrl,
               showMediaBadges: config.showMediaBadges,
               thumbnailQuality: preferredGridQuality,
+              columnCount: config.columnCount,
               maxThumbnailDecodePx: maxDecodePx,
               blurred: shouldBlurPostRating(post.rating, blurMode),
               bookmarked: bookmarks.contains(post.postId),

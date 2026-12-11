@@ -11,6 +11,7 @@ import 'package:kitsu/core/booru/booru.dart';
 import 'package:kitsu/core/database/kitsu_database.dart';
 import 'package:kitsu/core/models/booru_api_type.dart';
 import 'package:kitsu/core/network/network.dart';
+import 'package:kitsu/core/providers/core_providers.dart';
 import 'package:kitsu/features/booru_adapters/providers/booru_adapter_providers.dart';
 import 'package:kitsu/features/booru_adapters/sankaku/sankaku_media_refresh_service.dart';
 import 'package:kitsu/features/booru_adapters/sankaku/sankaku_url_utils.dart';
@@ -81,6 +82,8 @@ class FakeVideo extends ValueNotifier<VideoPlayerValue>
   Completer<void>? initializeGate;
   Completer<void>? disposeGate;
   int callsAfterDispose = 0;
+  int playCalls = 0;
+  int pauseCalls = 0;
   void _check() {
     if (disposed) ++callsAfterDispose;
   }
@@ -97,12 +100,14 @@ class FakeVideo extends ValueNotifier<VideoPlayerValue>
 
   @override
   Future<void> play() async {
+    ++playCalls;
     _check();
     value = value.copyWith(isPlaying: true);
   }
 
   @override
   Future<void> pause() async {
+    ++pauseCalls;
     _check();
     value = value.copyWith(isPlaying: false);
   }
@@ -241,11 +246,30 @@ class _CategoryAdapter extends Mock
   }
 }
 
+class _SettledCategoryAdapter extends Mock
+    implements BooruAdapter, TagCategoryResolver {
+  final calls = <List<String>>[];
+  final tokens = <CancelToken?>[];
+  KitsuNetworkException? failure;
+  Completer<Map<String, TagCategory>>? gate;
+
+  @override
+  Future<Map<String, TagCategory>> fetchTagCategories(List<String> names,
+      {CancelToken? cancelToken}) async {
+    calls.add(List.of(names));
+    tokens.add(cancelToken);
+    if (failure != null) throw failure!;
+    if (gate != null) return gate!.future;
+    return {for (final name in names) name: TagCategory.artist};
+  }
+}
+
 class Harness {
   Harness(
       {this.settings = const ViewerSettings(),
       this.language = 'en',
       this.adapter,
+      this.database,
       SankakuMediaRefreshService? refreshService,
       this.labels = const ViewerLabels(
           sample: "Sample",
@@ -269,6 +293,8 @@ class Harness {
   final ViewerSettings settings;
   final String language;
   final BooruAdapter? adapter;
+  final KitsuDatabase? database;
+  final tickerEnabled = ValueNotifier(true);
   final ViewerLabels labels;
   final actions = RecordingActions();
   final videos = VideoFactory();
@@ -279,7 +305,8 @@ class Harness {
   final systemUi = <String>[];
   late ProviderContainer container;
 
-  Future<void> boot(WidgetTester tester, ViewerLaunchArgs args) async {
+  Future<void> boot(WidgetTester tester, ViewerLaunchArgs args,
+      {bool settle = true}) async {
     tester.binding.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'SystemChrome.setEnabledSystemUIMode') {
@@ -288,6 +315,7 @@ class Harness {
       return null;
     });
     container = ProviderContainer(overrides: [
+      if (database != null) kitsuDatabaseProvider.overrideWithValue(database!),
       if (adapter != null)
         booruAdapterForProfileProvider
             .overrideWith((ref, id) async => adapter!),
@@ -307,7 +335,9 @@ class Harness {
       }),
     ]);
     container.read(viewerSettingsProvider.notifier).update(settings);
+    if (database != null) container.read(kitsuDatabaseProvider);
     addTearDown(container.dispose);
+    addTearDown(tickerEnabled.dispose);
     await tester.pumpWidget(UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
@@ -321,14 +351,23 @@ class Harness {
                       onPressed: () => Navigator.push(
                           context,
                           MaterialPageRoute<void>(
-                              builder: (_) => FullscreenViewerScreen(
-                                  args: args, labels: labels))),
+                              builder: (_) => ValueListenableBuilder<bool>(
+                                  valueListenable: tickerEnabled,
+                                  builder: (_, enabled, child) => TickerMode(
+                                      enabled: enabled, child: child!),
+                                  child: FullscreenViewerScreen(
+                                      args: args, labels: labels)))),
                       child: const Text('Synthetic host')),
                 )),
       ),
     ));
     await tester.tap(find.byKey(const Key('launch')));
-    await frames(tester);
+    if (settle) {
+      await frames(tester);
+    } else {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
   }
 }
 
@@ -385,6 +424,220 @@ Future<void> doubleTap(WidgetTester tester) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(useNoIoMediaCache);
+
+  testWidgets(
+      'info and tag sheets preserve video and category updates do not restart it',
+      (tester) async {
+    final adapter = _SettledCategoryAdapter()
+      ..gate = Completer<Map<String, TagCategory>>();
+    final h = Harness(adapter: adapter);
+    await h.boot(
+        tester,
+        launch(posts: [
+          movie.copyWith(tags: ['artist_demo'])
+        ]));
+    final video = h.videos.videos.single;
+    await video.seekTo(const Duration(seconds: 23));
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(h.videos.videos, [video]);
+    expect(video.disposed, isFalse);
+    expect(video.value.isPlaying, isTrue);
+    expect(video.pauseCalls, 0);
+
+    adapter.gate!.complete({'artist_demo': TagCategory.artist});
+    await frames(tester);
+    final player = tester
+        .widget<ViewerMediaPage>(find.byKey(const ValueKey('viewer-page-0')));
+    expect(player.post.tagCategories['artist_demo'], TagCategory.artist);
+    await tester.longPress(find.byKey(const Key('viewer-tag-artist_demo')));
+    await frames(tester);
+    expect(video.value.isPlaying, isTrue);
+    Navigator.of(tester.element(find.byKey(const Key('tag-action-copy'))))
+        .pop();
+    await frames(tester);
+    Navigator.of(tester.element(find.byType(ViewerInfoSheet))).pop();
+    await frames(tester);
+    expect(h.videos.videos, [video]);
+    expect(video.disposed, isFalse);
+    expect(video.value.position, const Duration(seconds: 23));
+    expect(video.playCalls, 1);
+    expect(video.pauseCalls, 0);
+  });
+
+  testWidgets('TickerMode route coverage pauses and resumes the same timestamp',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch(posts: [movie]));
+    final video = h.videos.videos.single;
+    await video.seekTo(const Duration(seconds: 29));
+    h.tickerEnabled.value = false;
+    await frames(tester);
+    expect(video.value.isPlaying, isFalse);
+    expect(video.disposed, isFalse);
+    expect(h.videos.videos, [video]);
+    expect(video.value.position, const Duration(seconds: 29));
+    h.tickerEnabled.value = true;
+    await frames(tester);
+    expect(video.value.isPlaying, isTrue);
+    expect(video.value.position, const Duration(seconds: 29));
+    expect(h.videos.videos, [video]);
+
+    await video.pause();
+    h.tickerEnabled.value = false;
+    await frames(tester);
+    h.tickerEnabled.value = true;
+    await frames(tester);
+    expect(video.value.isPlaying, isFalse); // Respect a manual pause.
+    expect(h.videos.videos, [video]);
+  });
+
+  testWidgets(
+      'an opaque pushed route pauses video without releasing its controller',
+      (tester) async {
+    final h = Harness();
+    await h.boot(tester, launch(posts: [movie]));
+    final video = h.videos.videos.single;
+    await video.seekTo(const Duration(seconds: 17));
+    final navigator =
+        Navigator.of(tester.element(find.byType(FullscreenViewerScreen)));
+    unawaited(navigator.push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Synthetic tag feed')))));
+    await frames(tester);
+    expect(video.value.isPlaying, isFalse);
+    expect(video.disposed, isFalse);
+    expect(h.videos.videos, [video]);
+    navigator.pop();
+    await frames(tester);
+    expect(video.value.isPlaying, isTrue);
+    expect(video.value.position, const Duration(seconds: 17));
+    expect(h.videos.videos, [video]);
+  });
+
+  testWidgets(
+      'rapid page changes make no requests; only the settled current post loads',
+      (tester) async {
+    final db = KitsuDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final adapter = _SettledCategoryAdapter();
+    final h = Harness(adapter: adapter, database: db);
+    final posts = List.generate(
+        5, (i) => BooruPost(postId: '$i', tags: ['synthetic_tag_$i']));
+    await h.boot(tester, launch(posts: posts), settle: false);
+    final pages =
+        tester.widget<PageView>(find.byKey(const Key('viewer-pages')));
+    for (final index in [1, 2, 3]) {
+      pages.controller!.jumpToPage(index);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(adapter.calls, isEmpty);
+    }
+    await tester.pump(const Duration(milliseconds: 349));
+    expect(adapter.calls, isEmpty);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
+    expect(adapter.calls, [
+      ['synthetic_tag_3']
+    ]);
+    await frames(tester);
+    expect(adapter.calls, hasLength(1));
+
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await tester.pump();
+    final sheet = tester.widget<ViewerInfoSheet>(find.byType(ViewerInfoSheet));
+    expect(sheet.post.tagCategories['synthetic_tag_3'], TagCategory.artist);
+    expect(find.text('Uncategorized'), findsNothing);
+    expect(adapter.calls, hasLength(1));
+  });
+
+  testWidgets(
+      'swiping and disposing cancel pending category requests and debounce',
+      (tester) async {
+    final db = KitsuDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final adapter = _SettledCategoryAdapter()
+      ..gate = Completer<Map<String, TagCategory>>();
+    final h = Harness(adapter: adapter, database: db);
+    await h.boot(
+        tester,
+        launch(posts: const [
+          BooruPost(postId: 'one', tags: ['one']),
+          BooruPost(postId: 'two', tags: ['two']),
+        ]));
+    expect(adapter.calls, [
+      ['one']
+    ]);
+    tester
+        .widget<PageView>(find.byKey(const Key('viewer-pages')))
+        .controller!
+        .jumpToPage(1);
+    await tester.pump();
+    expect(adapter.tokens.single!.isCancelled, isTrue);
+    await tester.tap(find.byKey(const Key('viewer-close')));
+    await frames(tester);
+    adapter.gate!.complete({'one': TagCategory.artist});
+    await frames(tester);
+    expect(adapter.calls, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'category 429 cools down the host across swipes and viewer instances',
+      (tester) async {
+    final db = KitsuDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final adapter = _SettledCategoryAdapter()
+      ..failure = const KitsuNetworkException(
+          code: NetworkErrorCode.rateLimited, message: 'synthetic rate limit');
+    final h = Harness(adapter: adapter, database: db);
+    final args = launch(baseUrl: 'https://cooldown.example.test', posts: const [
+      BooruPost(postId: 'one', tags: ['one']),
+      BooruPost(postId: 'two', tags: ['two']),
+    ]);
+    await h.boot(tester, args);
+    expect(adapter.calls, [
+      ['one']
+    ]);
+    await swipe(tester);
+    await tester.pump(const Duration(seconds: 2));
+    expect(adapter.calls, hasLength(1));
+    await tester.tap(find.byKey(const Key('viewer-close')));
+    await frames(tester);
+    await tester.tap(find.byKey(const Key('launch')));
+    await frames(tester);
+    expect(adapter.calls, hasLength(1));
+
+    // Explicit user actions can still fetch categories during background cooldown.
+    adapter.failure = null;
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(adapter.calls, [
+      ['one'],
+      ['one']
+    ]);
+  });
+
+  testWidgets(
+      'non-resolver adapters only fetch post categories when info opens',
+      (tester) async {
+    final db = KitsuDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final adapter = _PostPageAdapter((id) async => BooruPost(
+        postId: id, tagCategories: const {'artist': TagCategory.artist}));
+    final h = Harness(adapter: adapter, database: db);
+    await h.boot(
+        tester,
+        launch(apiType: BooruApiType.sankaku, posts: const [
+          BooruPost(
+              postId: 'hash',
+              sourceUrl: 'https://sankaku.example.test/posts/hash',
+              tags: ['artist']),
+        ]));
+    expect(adapter.requestedIds, isEmpty);
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(adapter.requestedIds, ['hash']);
+  });
 
   test('video candidates exclude still previews and respect quality', () {
     for (final extension in ['mp4', 'webm', 'm4v', 'mov', 'mkv', 'avi']) {
@@ -1976,7 +2229,8 @@ void main() {
     expect(find.text('Uncategorized'), findsNothing);
 
     // Close and re-open info sheet -> uses cached categories with 0 extra calls.
-    Navigator.of(tester.element(find.byKey(const Key('viewer-tag-artist_demo'))))
+    Navigator.of(
+            tester.element(find.byKey(const Key('viewer-tag-artist_demo'))))
         .pop();
     await frames(tester);
     await tester.tap(find.byKey(const Key('viewer-info')));
