@@ -797,6 +797,7 @@
   "viewerVerifySite": "Пройти проверку",
   "viewerVerificationReload": "Обновить",
   "viewerVerificationDone": "Готово",
+  "viewerVerificationError": "Не удалось завершить проверку. Перезагрузите страницу или нажмите «Готово» ещё раз.",
   "settingsClearSiteSessions": "Очистить сеансы проверки сайтов",
   "settingsSiteSessionsCleared": "Сеансы проверки сайтов очищены.",
   "settingsSiteSessionsClearError": "Не удалось очистить сеансы проверки сайтов."

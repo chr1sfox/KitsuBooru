@@ -796,6 +796,7 @@
   "viewerVerifySite": "Verify site",
   "viewerVerificationReload": "Reload",
   "viewerVerificationDone": "Done",
+  "viewerVerificationError": "Could not complete verification. Reload the page or try Done again.",
   "settingsClearSiteSessions": "Clear site verification sessions",
   "settingsSiteSessionsCleared": "Site verification sessions cleared.",
   "settingsSiteSessionsClearError": "Unable to clear site verification sessions."

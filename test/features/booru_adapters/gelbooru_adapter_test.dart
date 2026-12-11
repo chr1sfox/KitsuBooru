@@ -66,6 +66,41 @@ void main() {
       baseUrl: 'https://rule34.xxx',
       authType: AuthType.anonymous);
 
+  test(
+      'verification retry re-reads secure session and accepts footer Turnstile',
+      () async {
+    final sessions = _WebSessions();
+    final http = _RecordingAdapter((options) async {
+      if (options.headers['Cookie'] != 'synthetic_clearance=fresh') {
+        return _textResponse('<title>Just a moment</title>', statusCode: 403);
+      }
+      return _textResponse('<ul id="tag-sidebar">'
+          '<li class="tag-type-artist"><a href="?tags=synthetic_artist">synthetic artist</a></li></ul>'
+          '<div id="stats">Rating: Explicit</div>'
+          '<footer><div class="cf-turnstile"></div>'
+          '<iframe src="https://challenges.cloudflare.com/"></iframe></footer>');
+    });
+    final dio =
+        KitsuHttpClient.createDio(httpClientAdapter: http, maxRetries: 0);
+    addTearDown(dio.close);
+    final adapter = GelbooruAdapter(
+        siteContext: rule34Site, dio: dio, siteWebSessionStore: sessions);
+    await adapter.fetchPostTagCategories('42', ['synthetic_artist'],
+        background: true);
+    expect(adapter.needsHtmlVerification, isTrue);
+    sessions.sessions['rule34.xxx'] = const SiteWebSession(
+        cookie: 'synthetic_clearance=fresh',
+        userAgent: 'Synthetic exact WebView/42');
+    adapter.clearHtmlVerificationCooldown();
+    expect(await adapter.fetchPostTagCategories('42', ['synthetic_artist']),
+        {'synthetic_artist': TagCategory.artist});
+    expect(http.requests, hasLength(2));
+    expect(
+        http.requests.last.headers['User-Agent'], 'Synthetic exact WebView/42');
+    expect(adapter.needsHtmlVerification, isFalse);
+    expect(adapter.htmlRatingForPost('42'), PostRating.explicit);
+  });
+
   test('public HTML uses cached OS WebView UA and browser accept headers',
       () async {
     var calls = 0;

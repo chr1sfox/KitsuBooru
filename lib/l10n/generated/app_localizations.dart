@@ -3191,6 +3191,12 @@ abstract class AppLocalizations {
   /// **'Done'**
   String get viewerVerificationDone;
 
+  /// No description provided for @viewerVerificationError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not complete verification. Reload the page or try Done again.'**
+  String get viewerVerificationError;
+
   /// No description provided for @settingsClearSiteSessions.
   ///
   /// In en, this message translates to:

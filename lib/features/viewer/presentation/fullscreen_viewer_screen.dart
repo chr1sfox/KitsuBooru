@@ -379,7 +379,6 @@ class _FullscreenViewerScreenState
             : null);
     final base = aware?.htmlVerificationBaseUrl;
     if (!mounted || aware == null || base == null) return false;
-    final l = AppLocalizations.of(context);
     final uri = Uri.parse(base);
     final url = '${base.replaceFirst(RegExp(r"/$"), "")}/index.php?'
         '${Uri(queryParameters: {
@@ -387,12 +386,9 @@ class _FullscreenViewerScreenState
           's': 'view',
           'id': post.postId
         }).query}';
-    final verified = await ref.read(siteVerificationServiceProvider).verifySite(
-        url,
-        expectedHost: uri.host,
-        reloadLabel: l.viewerVerificationReload,
-        doneLabel: l.viewerVerificationDone,
-        closeLabel: l.actionCancel);
+    final verified = await ref
+        .read(siteVerificationServiceProvider)
+        .verifySite(context, url, expectedHost: uri.host);
     if (verified == null || !mounted) return false;
     final pending = _inFlightCategoryLoads[post.postId];
     if (pending != null) {
@@ -618,11 +614,12 @@ class _FullscreenViewerScreenState
     }
 
     var stillMissing = missingTags();
-    if (_forceHtmlReload.remove(post.postId)) {
-      stillMissing = post.tags;
-    } else if (stillMissing.isEmpty) {
+    final forceHtmlReload = _forceHtmlReload.remove(post.postId);
+    if (stillMissing.isEmpty && !forceHtmlReload) {
       return known;
     }
+    // Verification may already have supplied part of the sidebar. Retry HTML
+    // for unresolved tags without overwriting freshly verified categories.
 
     final existingInFlight = _inFlightCategoryLoads[post.postId];
     if (existingInFlight != null && !existingInFlight.token.isCancelled) {

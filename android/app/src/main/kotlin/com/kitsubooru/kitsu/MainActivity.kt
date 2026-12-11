@@ -43,8 +43,6 @@ class MainActivity: FlutterFragmentActivity() {
     private val channelName = "com.kitsubooru.kitsu/media_store"
     private val folderRequestCode = 8322
     private var folderResult: MethodChannel.Result? = null
-    private val verificationRequestCode = 8323
-    private var verificationResult: MethodChannel.Result? = null
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,31 +105,35 @@ class MainActivity: FlutterFragmentActivity() {
                             result.error("WEBVIEW_UNAVAILABLE", "WebView unavailable", null)
                         }
                     }
-                    "verifySite" -> {
-                        val url = call.argument<String>("url")
-                        val host = call.argument<String>("expectedHost")
-                        if (!SiteVerificationActivity.validTarget(url, host)) {
-                            result.error("INVALID_SITE", "Invalid verification URL", null)
-                        } else if (verificationResult != null) {
-                            result.success(mapOf("verified" to false))
-                        } else {
-                            verificationResult = result
-                            try {
-                                val intent = Intent(this, SiteVerificationActivity::class.java)
-                                    .putExtra("url", url).putExtra("expectedHost", host)
-                                for (key in listOf("reloadLabel", "doneLabel", "closeLabel")) {
-                                    intent.putExtra(key, call.argument<String>(key))
+                    "getCookies" -> {
+                        try {
+                            val urls = call.argument<List<String>>("urls")
+                            require(!urls.isNullOrEmpty())
+                            val targets = urls.map { url ->
+                                Uri.parse(url).also { uri ->
+                                    require(uri.scheme == "https" && !uri.host.isNullOrBlank() &&
+                                        uri.userInfo == null && (uri.port == -1 || uri.port == 443))
                                 }
-                                @Suppress("DEPRECATION")
-                                startActivityForResult(intent, verificationRequestCode)
-                            } catch (_: Exception) {
-                                verificationResult = null
-                                result.error("VERIFICATION_UNAVAILABLE", "Site verification unavailable", null)
                             }
+                            val manager = android.webkit.CookieManager.getInstance()
+                            manager.flush()
+                            // Native getCookie includes HttpOnly cookies. Never log the jar.
+                            val merged = linkedMapOf<String, String>()
+                            for (uri in targets) {
+                                for (part in (manager.getCookie(uri.toString()) ?: "").split(';')) {
+                                    val pair = part.trim()
+                                    val separator = pair.indexOf('=')
+                                    if (separator > 0) merged.putIfAbsent(pair.substring(0, separator), pair)
+                                }
+                            }
+                            result.success(merged.values.joinToString("; "))
+                        } catch (_: Exception) {
+                            result.error("COOKIE_READ_FAILED", "Unable to read site cookies", null)
                         }
                     }
                     "clearWebCookies" -> android.webkit.CookieManager.getInstance().removeAllCookies {
                         android.webkit.WebStorage.getInstance().deleteAllData()
+                        android.webkit.CookieManager.getInstance().flush()
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -342,28 +344,6 @@ class MainActivity: FlutterFragmentActivity() {
     @Deprecated("Required by FlutterActivity's activity result forwarding")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == verificationRequestCode) {
-            val result = verificationResult ?: return
-            verificationResult = null
-            if (resultCode == RESULT_OK && data?.getBooleanExtra("verified", false) == true) {
-                val categories = mutableMapOf<String, String>()
-                try {
-                    val json = org.json.JSONObject(data.getStringExtra("pageTagCategories") ?: "{}")
-                    for (key in json.keys()) {
-                        val category = json.optString(key)
-                        if (category in setOf("artist", "character", "copyright", "general", "meta")) {
-                            categories[key] = category
-                        }
-                    }
-                } catch (_: Exception) { /* Optional public metadata. */ }
-                result.success(mapOf("verified" to true,
-                    "cookie" to data.getStringExtra("cookie"),
-                    "userAgent" to data.getStringExtra("userAgent"),
-                    "pageTagCategories" to categories,
-                    "pageRating" to data.getStringExtra("pageRating")))
-            } else result.success(mapOf("verified" to false))
-            return
-        }
         if (requestCode != folderRequestCode) return
         val result = folderResult ?: return
         folderResult = null

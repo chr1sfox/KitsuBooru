@@ -16,6 +16,7 @@ import 'package:kitsu/core/models/auth_type.dart';
 import 'package:kitsu/core/network/network.dart';
 import 'package:kitsu/core/providers/core_providers.dart';
 import 'package:kitsu/core/security/site_verification_service.dart';
+import 'package:kitsu/core/security/site_web_session_store.dart';
 import 'package:kitsu/features/booru_adapters/providers/booru_adapter_providers.dart';
 import 'package:kitsu/features/booru_adapters/gelbooru/gelbooru_adapter.dart';
 import 'package:kitsu/features/booru_adapters/sankaku/sankaku_media_refresh_service.dart';
@@ -286,6 +287,8 @@ class _BackgroundCategoryAdapter extends Mock
 
 class _VerificationService extends Mock implements SiteVerificationService {}
 
+class _BuildContext extends Fake implements BuildContext {}
+
 class _VerificationAdapter extends Mock
     implements
         BooruAdapter,
@@ -295,6 +298,7 @@ class _VerificationAdapter extends Mock
   int loads = 0;
   int resets = 0;
   int ratingFetches = 0;
+  final requestedNames = <List<String>>[];
   final ratingGate = Completer<BooruPost?>();
   Completer<Map<String, TagCategory>>? categoryGate;
   @override
@@ -317,6 +321,7 @@ class _VerificationAdapter extends Mock
       String id, List<String> names,
       {bool background = false, CancelToken? cancelToken}) async {
     loads++;
+    requestedNames.add(List.of(names));
     if (categoryGate != null) return categoryGate!.future;
     return verified ? {for (final name in names) name: TagCategory.artist} : {};
   }
@@ -491,6 +496,7 @@ Future<void> doubleTap(WidgetTester tester) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => registerFallbackValue(_BuildContext()));
   setUp(useNoIoMediaCache);
   const webChannel = MethodChannel('com.kitsubooru.kitsu/site_verification');
   setUp(() {
@@ -597,13 +603,10 @@ void main() {
     final adapter = _VerificationAdapter();
     final service = _VerificationService();
     var launches = 0;
-    when(() => service.verifySite(any(),
-        expectedHost: any(named: 'expectedHost'),
-        reloadLabel: any(named: 'reloadLabel'),
-        doneLabel: any(named: 'doneLabel'),
-        closeLabel: any(named: 'closeLabel'))).thenAnswer((call) async {
+    when(() => service.verifySite(any(), any(),
+        expectedHost: any(named: 'expectedHost'))).thenAnswer((call) async {
       launches++;
-      expect(call.positionalArguments.single,
+      expect(call.positionalArguments[1],
           'https://verification.example.test/index.php?page=post&s=view&id=42');
       return const SiteVerificationResult();
     });
@@ -627,6 +630,57 @@ void main() {
     expect(find.text('Artist'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final verified in [false, true]) {
+    testWidgets('injected sheet outcome $verified retries only unresolved tags',
+        (tester) async {
+      final adapter = _VerificationAdapter();
+      var presentations = 0;
+      final service = SiteVerificationService(SiteWebSessionStore(), presenter:
+          (context,
+              {required targetUrl,
+              required expectedHost,
+              required store,
+              required channel}) async {
+        presentations++;
+        expect(context.mounted, isTrue);
+        expect(expectedHost, 'verification.example.test');
+        return SiteVerificationOutcome(
+            verified: verified,
+            pageTagCategories: const {
+              'synthetic_artist': TagCategory.copyright
+            },
+            pageRating: PostRating.explicit);
+      });
+      final h = Harness(adapter: adapter, verification: service);
+      await h.boot(
+          tester,
+          launch(baseUrl: 'https://verification.example.test', posts: const [
+            BooruPost(
+                postId: '42', tags: ['synthetic_artist', 'unresolved_tag'])
+          ]));
+      await tester.tap(find.byKey(const Key('viewer-info')));
+      await frames(tester);
+      final before = adapter.loads;
+      await tester.tap(find.text('Verify site'));
+      await frames(tester);
+      expect(presentations, 1);
+      expect(adapter.resets, verified ? 1 : 0);
+      expect(adapter.loads, verified ? before + 1 : before);
+      if (verified) {
+        expect(adapter.requestedNames.last, ['unresolved_tag']);
+        expect(find.text('Copyright'), findsOneWidget);
+        expect(find.text('Artist'), findsOneWidget);
+        expect(find.textContaining('Explicit'), findsOneWidget);
+        expect(find.byKey(const Key('viewer-site-verification')), findsNothing);
+      } else {
+        expect(
+            find.byKey(const Key('viewer-site-verification')), findsOneWidget);
+        expect(find.text('Copyright'), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final allKnown in [false, true]) {
     testWidgets(
@@ -693,11 +747,8 @@ void main() {
     final categories = {for (final tag in tags) tag: TagCategory.general};
     final adapter = _VerificationAdapter();
     final service = _VerificationService();
-    when(() => service.verifySite(any(),
-            expectedHost: any(named: 'expectedHost'),
-            reloadLabel: any(named: 'reloadLabel'),
-            doneLabel: any(named: 'doneLabel'),
-            closeLabel: any(named: 'closeLabel')))
+    when(() => service.verifySite(any(), any(),
+            expectedHost: any(named: 'expectedHost')))
         .thenAnswer((_) async => SiteVerificationResult(
             pageTagCategories: categories, pageRating: PostRating.explicit));
     final h = Harness(adapter: adapter, verification: service, database: db);

@@ -1629,6 +1629,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get viewerVerificationDone => 'Done';
 
   @override
+  String get viewerVerificationError => 'Could not complete verification. Reload the page or try Done again.';
+
+  @override
   String get settingsClearSiteSessions => 'Clear site verification sessions';
 
   @override

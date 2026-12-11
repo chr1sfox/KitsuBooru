@@ -1629,6 +1629,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get viewerVerificationDone => 'Готово';
 
   @override
+  String get viewerVerificationError => 'Не удалось завершить проверку. Перезагрузите страницу или нажмите «Готово» ещё раз.';
+
+  @override
   String get settingsClearSiteSessions => 'Очистить сеансы проверки сайтов';
 
   @override
