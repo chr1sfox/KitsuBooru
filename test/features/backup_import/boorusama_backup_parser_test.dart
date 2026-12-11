@@ -403,6 +403,30 @@ void main() {
       expect(preview.hasSettings, isTrue);
     });
 
+    test(
+        'retains explicit bookmark ratings and leaves missing legacy ratings unknown',
+        () {
+      final data =
+          jsonDecode(SyntheticBoorusamaFixtures.buildBookmarksJsonString())
+              as Map<String, dynamic>;
+      final rows = data['data'] as List;
+      (rows[0] as Map)['rating'] = 'q';
+      (rows[1] as Map)['postRating'] = 'explicit';
+      (rows[2] as Map)['rawMetadata'] = {
+        'rating': 'safe',
+        'cookie': 'synthetic-not-imported'
+      };
+      final bundle = parser.parseStandaloneJsonDocuments([
+        NamedBackupBytes(
+            fileName: 'boorusama_bookmarks_synthetic.json',
+            bytes: Uint8List.fromList(utf8.encode(jsonEncode(data))))
+      ]);
+      expect(bundle.bookmarks[0].metadata, {'score': 42, 'rating': 'q'});
+      expect(bundle.bookmarks[1].metadata?['postRating'], 'explicit');
+      expect(bundle.bookmarks[2].metadata?['rawMetadata'], {'rating': 'safe'});
+      expect(bundle.bookmarks[3].metadata?['rating'], isNull);
+    });
+
     test('parses standalone JSON files including structure-only detection', () {
       final profilesBytes = Uint8List.fromList(
         utf8.encode(

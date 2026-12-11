@@ -15,6 +15,7 @@ import 'package:kitsu/core/models/booru_api_type.dart';
 import 'package:kitsu/core/models/auth_type.dart';
 import 'package:kitsu/core/network/network.dart';
 import 'package:kitsu/core/providers/core_providers.dart';
+import 'package:kitsu/core/security/site_verification_service.dart';
 import 'package:kitsu/features/booru_adapters/providers/booru_adapter_providers.dart';
 import 'package:kitsu/features/booru_adapters/gelbooru/gelbooru_adapter.dart';
 import 'package:kitsu/features/booru_adapters/sankaku/sankaku_media_refresh_service.dart';
@@ -283,12 +284,55 @@ class _BackgroundCategoryAdapter extends Mock
   }
 }
 
+class _VerificationService extends Mock implements SiteVerificationService {}
+
+class _VerificationAdapter extends Mock
+    implements
+        BooruAdapter,
+        PostTagCategoryResolver,
+        SiteHtmlVerificationAware {
+  bool verified = false;
+  int loads = 0;
+  int resets = 0;
+  int ratingFetches = 0;
+  final ratingGate = Completer<BooruPost?>();
+  @override
+  bool get needsHtmlVerification => !verified;
+  @override
+  bool get isMetadataRateLimited => false;
+  @override
+  String? get htmlVerificationBaseUrl => 'https://verification.example.test';
+  @override
+  void clearHtmlVerificationCooldown() {
+    resets++;
+    verified = true;
+  }
+
+  @override
+  PostRating? htmlRatingForPost(String postId) =>
+      verified ? PostRating.explicit : null;
+  @override
+  Future<Map<String, TagCategory>> fetchPostTagCategories(
+      String id, List<String> names,
+      {bool background = false, CancelToken? cancelToken}) async {
+    loads++;
+    return verified ? {for (final name in names) name: TagCategory.artist} : {};
+  }
+
+  @override
+  Future<BooruPost?> fetchPostById(String id, {CancelToken? cancelToken}) {
+    ratingFetches++;
+    return ratingGate.future;
+  }
+}
+
 class Harness {
   Harness(
       {this.settings = const ViewerSettings(),
       this.language = 'en',
       this.adapter,
       this.database,
+      this.verification,
       SankakuMediaRefreshService? refreshService,
       this.labels = const ViewerLabels(
           sample: "Sample",
@@ -313,6 +357,7 @@ class Harness {
   final String language;
   final BooruAdapter? adapter;
   final KitsuDatabase? database;
+  final SiteVerificationService? verification;
   final tickerEnabled = ValueNotifier(true);
   final ViewerLabels labels;
   final actions = RecordingActions();
@@ -335,6 +380,8 @@ class Harness {
     });
     container = ProviderContainer(overrides: [
       if (database != null) kitsuDatabaseProvider.overrideWithValue(database!),
+      if (verification != null)
+        siteVerificationServiceProvider.overrideWithValue(verification!),
       if (adapter != null)
         booruAdapterForProfileProvider
             .overrideWith((ref, id) async => adapter!),
@@ -443,6 +490,178 @@ Future<void> doubleTap(WidgetTester tester) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(useNoIoMediaCache);
+
+  for (final language in ['en', 'ru']) {
+    testWidgets('sorting state on frame zero and Show unsorted ($language)',
+        (tester) async {
+      final gate = Completer<Map<String, TagCategory>>();
+      final h = Harness(language: language);
+      await h.boot(
+          tester,
+          launch(posts: const [
+            BooruPost(postId: '42', tags: ['synthetic_artist', 'fox_ears'])
+          ], loadTagCategories: (_, {cancelToken}) => gate.future));
+      await tester.tap(find.byKey(const Key('viewer-info')));
+      await tester.pump();
+      expect(find.byKey(const Key('viewer-sorting-tags')), findsOneWidget);
+      expect(
+          find.byKey(const Key('viewer-tag-synthetic_artist')), findsNothing);
+      await frames(tester);
+      final l =
+          AppLocalizations.of(tester.element(find.byType(ViewerInfoSheet)));
+      expect(find.text(l.viewerSortingTags), findsOneWidget);
+      await tester.tap(find.text(l.viewerShowUnsorted));
+      await tester.pump();
+      expect(find.byKey(const Key('viewer-sorting-tags')), findsNothing);
+      expect(
+          find.byKey(const Key('viewer-tag-synthetic_artist')), findsOneWidget);
+      gate.complete({
+        'synthetic_artist': TagCategory.artist,
+        'fox_ears': TagCategory.character
+      });
+      await frames(tester);
+      expect(find.text(l.categoryArtist), findsOneWidget);
+      expect(find.text(l.categoryCharacter), findsOneWidget);
+      expect(find.text(l.categoryUnknown), findsNothing);
+    });
+  }
+
+  for (final fail in [false, true]) {
+    testWidgets('sorting finishes automatically with fallback=$fail',
+        (tester) async {
+      final gate = Completer<Map<String, TagCategory>>();
+      final h = Harness();
+      await h.boot(
+          tester,
+          launch(posts: const [
+            BooruPost(postId: '42', tags: ['synthetic_artist'])
+          ], loadTagCategories: (_, {cancelToken}) => gate.future));
+      await tester.tap(find.byKey(const Key('viewer-info')));
+      await frames(tester);
+      expect(find.byKey(const Key('viewer-sorting-tags')), findsOneWidget);
+      if (fail) {
+        gate.completeError(StateError('synthetic unavailable'));
+      } else {
+        gate.complete({'synthetic_artist': TagCategory.artist});
+      }
+      await frames(tester);
+      expect(find.byKey(const Key('viewer-sorting-tags')), findsNothing);
+      expect(
+          find.byKey(const Key('viewer-tag-synthetic_artist')), findsOneWidget);
+      expect(find.text(fail ? 'Uncategorized' : 'Artist'), findsOneWidget);
+    });
+  }
+
+  testWidgets(
+      'partial API categories render frame zero without sorting spinner',
+      (tester) async {
+    final gate = Completer<Map<String, TagCategory>>();
+    final h = Harness();
+    await h.boot(
+        tester,
+        launch(posts: const [
+          BooruPost(
+              postId: '42',
+              tags: ['known', 'missing'],
+              tagCategories: {'known': TagCategory.artist})
+        ], loadTagCategories: (_, {cancelToken}) => gate.future));
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await tester.pump();
+    expect(find.byKey(const Key('viewer-sorting-tags')), findsNothing);
+    expect(find.byKey(const Key('viewer-tag-known')), findsOneWidget);
+    gate.complete({});
+    await frames(tester);
+  });
+
+  testWidgets('manual verification banner retries sorting only after user taps',
+      (tester) async {
+    final adapter = _VerificationAdapter();
+    final service = _VerificationService();
+    var launches = 0;
+    when(() => service.verifySite(any(),
+        expectedHost: any(named: 'expectedHost'),
+        reloadLabel: any(named: 'reloadLabel'),
+        doneLabel: any(named: 'doneLabel'),
+        closeLabel: any(named: 'closeLabel'))).thenAnswer((call) async {
+      launches++;
+      expect(call.positionalArguments.single,
+          'https://verification.example.test/index.php?page=post&s=view&id=42');
+      return true;
+    });
+    final h = Harness(adapter: adapter, verification: service);
+    await h.boot(
+        tester,
+        launch(baseUrl: 'https://verification.example.test', posts: const [
+          BooruPost(postId: '42', tags: ['synthetic_artist'])
+        ]));
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(find.byKey(const Key('viewer-site-verification')), findsOneWidget);
+    expect(launches, 0);
+    final before = adapter.loads;
+    await tester.tap(find.text('Verify site'));
+    await frames(tester);
+    expect(launches, 1);
+    expect(adapter.resets, 1);
+    expect(adapter.loads, before + 1);
+    expect(find.byKey(const Key('viewer-site-verification')), findsNothing);
+    expect(find.text('Artist'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'warm bookmark categories still resolve and permanently store missing rating',
+      (tester) async {
+    final db = KitsuDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    await tester.runAsync(() async {
+      final server = await db.serversDao.insertServer(ServersCompanion.insert(
+          name: 'Synthetic',
+          apiType: BooruApiType.gelbooruV2,
+          baseUrl: 'https://warm-rating.example.test'));
+      await db.profilesDao.insertProfile(ProfilesCompanion.insert(
+          id: const Value(7), serverId: server, name: 'Synthetic'));
+      await db.bookmarksDao.insertBookmark(BookmarksCompanion.insert(
+          profileId: 7,
+          postId: '42',
+          metadataJson: const Value('{"score":12}')));
+    });
+    final adapter = _VerificationAdapter();
+    final h = Harness(adapter: adapter, database: db);
+    await h.boot(
+        tester,
+        launch(
+            baseUrl: 'https://warm-rating.example.test',
+            posts: const [
+              BooruPost(
+                  postId: '42',
+                  tags: ['artist'],
+                  tagCategories: {'artist': TagCategory.artist})
+            ],
+            isBookmarked: (_) => true));
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+    expect(adapter.loads, 0);
+    expect(adapter.ratingFetches, 1);
+    expect(find.byKey(const Key('viewer-sorting-tags')), findsNothing);
+    adapter.ratingGate.complete(
+        const BooruPost(postId: '42', rating: PostRating.questionable));
+    await frames(tester);
+    await tester.runAsync(() async {
+      await Future<void>.delayed(Duration.zero);
+    });
+    await frames(tester);
+    final infoText = tester
+        .widgetList<SelectableText>(find.byType(SelectableText))
+        .map((item) => item.data ?? '')
+        .join(' ');
+    expect(infoText, contains('Questionable'));
+    final saved = (await tester.runAsync(
+        () => db.bookmarksDao.getBookmarkByProfileAndPostId(7, '42')))!;
+    expect(jsonDecode(saved.metadataJson!),
+        containsPair('rating', 'questionable'));
+    expect(jsonDecode(saved.metadataJson!), containsPair('score', 12));
+  });
 
   for (final code in [
     NetworkErrorCode.rateLimited,
@@ -569,7 +788,7 @@ void main() {
     now = now.add(const Duration(seconds: 60));
     await tester.tap(find.byKey(const Key('viewer-info')));
     await frames(tester);
-    expect(requests, 14); // Only the four still-missing tags retry.
+    expect(requests, 15); // Four missing tags plus one bookmark rating lookup.
     expect(find.text('Uncategorized'), findsNothing);
     expect(cache.lookupSync(serverKey, tags), hasLength(12));
     final completed = (await tester.runAsync(
@@ -1345,6 +1564,9 @@ void main() {
             }));
     await tester.tap(find.byKey(const Key('viewer-info')));
     await frames(tester);
+    expect(find.byKey(const Key('viewer-sorting-tags')), findsOneWidget);
+    await tester.tap(find.text('Show unsorted'));
+    await tester.pump();
     expect(find.byKey(const Key('viewer-tag-raw_tag')), findsOneWidget);
     Navigator.of(tester.element(find.byKey(const Key('viewer-tag-raw_tag'))))
         .pop();

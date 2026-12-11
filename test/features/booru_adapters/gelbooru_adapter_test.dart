@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kitsu/core/booru/booru.dart';
 import 'package:kitsu/core/models/models.dart';
 import 'package:kitsu/core/network/network.dart';
+import 'package:kitsu/core/security/site_web_session_store.dart';
+import 'package:kitsu/features/booru_adapters/providers/booru_adapter_providers.dart';
 import 'package:kitsu/features/booru_adapters/gelbooru/gelbooru.dart';
 
 class _RecordingAdapter implements HttpClientAdapter {
@@ -26,6 +28,12 @@ class _RecordingAdapter implements HttpClientAdapter {
 
   @override
   void close({bool force = false}) {}
+}
+
+class _WebSessions extends SiteWebSessionStore {
+  final sessions = <String, SiteWebSession>{};
+  @override
+  Future<SiteWebSession?> readSession(String host) async => sessions[host];
 }
 
 ResponseBody _jsonResponse(Object body, {int statusCode = 200}) {
@@ -55,6 +63,142 @@ void main() {
       apiType: BooruApiType.gelbooruV2,
       baseUrl: 'https://rule34.xxx',
       authType: AuthType.anonymous);
+
+  test(
+      'WebView cookie and exact UA augment only HTTPS HTML origin after scoped auth',
+      () async {
+    final sessions = _WebSessions();
+    sessions.sessions['rule34.xxx'] = const SiteWebSession(
+        cookie: 'synthetic_clearance=verified; duplicate=new',
+        userAgent: 'Synthetic browser/42');
+    final http = _RecordingAdapter((options) async {
+      if (options.queryParameters['page'] == 'post') {
+        return _textResponse(
+            '<li class="tag-type-artist"><a href="?tags=artist">artist</a></li>');
+      }
+      return _jsonResponse([]);
+    });
+    const site = BooruSiteContext(
+        serverId: 1,
+        profileId: 1,
+        apiType: BooruApiType.gelbooruV2,
+        baseUrl: 'https://rule34.xxx',
+        authType: AuthType.cookie);
+    final dio = createScopedDioForSite(
+        siteContext: site,
+        credentials:
+            const ProfileCredentials(cookie: 'existing=value; duplicate=old'),
+        httpClientAdapter: http);
+    addTearDown(dio.close);
+    final adapter = GelbooruAdapter(
+        siteContext: site, dio: dio, siteWebSessionStore: sessions);
+    await adapter.fetchPostTagCategories('42', ['artist']);
+    final html = http.requests.single;
+    expect(html.headers['Cookie'],
+        'existing=value; duplicate=new; synthetic_clearance=verified');
+    expect(html.headers['User-Agent'], 'Synthetic browser/42');
+    expect(html.followRedirects, isFalse);
+    for (final url in [
+      'https://api.rule34.xxx/index.php?page=dapi&s=post',
+      'https://cdn.rule34.xxx/index.php?page=post&s=view&id=42',
+      'https://rule34.xxx.evil.test/index.php?page=post&s=view&id=42',
+      'https://rule34.xxx/autocomplete.php'
+    ]) {
+      await dio.get<dynamic>(url);
+      final request = http.requests.last;
+      expect(request.headers.values.join(' '),
+          isNot(contains('synthetic_clearance')));
+      expect(request.headers['User-Agent'], KitsuHttpClient.defaultUserAgent);
+    }
+    await expectLater(
+        dio.get<dynamic>('http://rule34.xxx/index.php?page=post&s=view&id=42'),
+        throwsA(isA<DioException>()));
+  });
+
+  test('HTML redirects never forward the verification session', () async {
+    final sessions = _WebSessions();
+    sessions.sessions['rule34.xxx'] = const SiteWebSession(
+        cookie: 'synthetic_clearance=verified',
+        userAgent: 'Synthetic browser/42');
+    final http = _RecordingAdapter(
+        (options) async => ResponseBody.fromString('', 302, headers: {
+              'location': ['https://foreign.example.test/steal']
+            }));
+    final dio =
+        KitsuHttpClient.createDio(httpClientAdapter: http, maxRetries: 0);
+    addTearDown(dio.close);
+    final adapter = GelbooruAdapter(
+        siteContext: rule34Site, dio: dio, siteWebSessionStore: sessions);
+    await adapter.fetchPostTagCategories('42', ['artist'], background: true);
+    expect(http.requests, hasLength(1));
+    expect(http.requests.single.uri.host, 'rule34.xxx');
+  });
+
+  for (final block in ['403', '503', 'cf-header', 'challenge']) {
+    test(
+        '$block requires manual verification; reset retries one HTML request with rating',
+        () async {
+      var verified = false;
+      final http = _RecordingAdapter((options) async {
+        if (options.queryParameters['page'] != 'post') {
+          return _textResponse('limited', statusCode: 429);
+        }
+        if (!verified) {
+          return ResponseBody.fromString(
+              '<html>Just a moment <div id="cf-chl-test"></div></html>',
+              int.tryParse(block) ?? 200,
+              headers: {
+                if (block == 'cf-header') 'cf-mitigated': ['challenge']
+              });
+        }
+        return _textResponse(
+            '<li class="tag-type-artist"><a href="?tags=artist">artist</a></li>'
+            '<h5>Statistics</h5><ul><li>Rating: <span>Explicit</span></li></ul>');
+      });
+      final dio =
+          KitsuHttpClient.createDio(httpClientAdapter: http, maxRetries: 0);
+      addTearDown(dio.close);
+      final adapter = GelbooruAdapter(siteContext: rule34Site, dio: dio);
+      await expectLater(adapter.fetchPostTagCategories('42', ['artist']),
+          throwsA(isA<KitsuNetworkException>()));
+      expect(adapter.needsHtmlVerification, isTrue);
+      expect(adapter.isMetadataRateLimited, isTrue);
+      expect(adapter.htmlVerificationBaseUrl, 'https://rule34.xxx');
+      final count = http.requests.length;
+      await adapter.fetchPostTagCategories('43', ['artist'], background: true);
+      expect(http.requests, hasLength(count));
+      verified = true;
+      adapter.clearHtmlVerificationCooldown();
+      expect(adapter.isMetadataRateLimited, isFalse);
+      expect(await adapter.fetchPostTagCategories('42', ['artist']),
+          {'artist': TagCategory.artist});
+      expect(http.requests, hasLength(count + 1));
+      expect(adapter.needsHtmlVerification, isFalse);
+      expect(adapter.htmlRatingForPost('42'), PostRating.explicit);
+    });
+  }
+
+  for (final name in [
+    'Safe',
+    'General',
+    'Sensitive',
+    'Questionable',
+    'Explicit'
+  ]) {
+    test('HTML Statistics rating $name is parsed without trusting user text',
+        () async {
+      final http = _RecordingAdapter((options) async =>
+          _textResponse('<div>Rating: Explicit</div><h5>Statistics</h5>'
+              '<ul><li>Rating: $name</li></ul>'
+              '<li class="tag-type-general"><a href="?tags=tag">tag</a></li>'));
+      final dio = Dio()..httpClientAdapter = http;
+      addTearDown(dio.close);
+      final adapter = GelbooruAdapter(siteContext: rule34Site, dio: dio);
+      await adapter.fetchPostTagCategories('42', ['tag']);
+      expect(adapter.htmlRatingForPost('42'),
+          PostRating.fromName(name.toLowerCase()));
+    });
+  }
 
   for (final partial in [false, true]) {
     test('single-tag 429 preserves partial=$partial and cools down for 60s',

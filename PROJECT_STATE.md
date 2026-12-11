@@ -10,6 +10,13 @@
 
 ---
 
+### Viewer sorting, manual site verification & bookmark ratings (2026-12-11, working tree)
+
+- The info sheet shows a localized sorting row with **Show unsorted** while all tags are unknown and loading; API/warm-cache categories render immediately. Grouping updates when loading completes.
+- A user-tapped verification banner opens a native Android WebView; the user completes any challenge directly. HTTPS/exact-host validation and disabled HTML redirects isolate the session cookie and matching User-Agent, stored only in `flutter_secure_storage`. Successful verification resets HTML/DAPI cooldowns and retries sorting; Settings can clear secure sessions and native WebView cookies/storage. No CAPTCHA automation or bypass.
+- Bookmark ratings accept full names, engine-specific short codes and legacy metadata fields. Boorusama imports retain available ratings; opening info recovers missing ratings through HTML Statistics or post lookup and merges them into bookmark metadata without losing categories.
+- Final verification: `C:\src\flutter\bin\flutter.bat gen-l10n` exit `0`; `flutter analyze` exit `0`, **No issues found! (ran in 4.6s)**; requested Gelbooru/viewer/secure-store/bookmarks/Boorusama-parser selection exit `0`, **256/256 passed** (`00:21 +256: All tests passed!`); `git diff --check` exit `0`. Removed temporary verification logs. Full suite and live-device verification were not rerun; no commit or push.
+
 ## 1. Completed Milestones & Commits
 
 ### Stage 1 — Foundation, Database, Security & Boorusama Import

@@ -23,6 +23,10 @@ class ViewerInfoSheet extends StatefulWidget {
     required this.loadRelatedPosts,
     required this.onOpenExternal,
     this.loadTagCategories,
+    this.currentPost,
+    this.needsSiteVerification,
+    this.verifySite,
+    this.loadMetadataWhenCategoriesKnown = false,
   });
 
   final BooruPost post;
@@ -32,6 +36,10 @@ class ViewerInfoSheet extends StatefulWidget {
   final ViewerRelatedPostsLoader loadRelatedPosts;
   final Future<void> Function(String url) onOpenExternal;
   final ViewerTagCategoriesLoader? loadTagCategories;
+  final BooruPost Function()? currentPost;
+  final bool Function()? needsSiteVerification;
+  final Future<bool> Function()? verifySite;
+  final bool loadMetadataWhenCategoriesKnown;
 
   @override
   State<ViewerInfoSheet> createState() => _ViewerInfoSheetState();
@@ -42,9 +50,14 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
   bool _loadingRelated = false;
   bool _relatedFailed = false;
   final _tagCategories = <String, TagCategory>{};
-  final _categoryCancel = CancelToken();
+  var _categoryCancel = CancelToken();
   final _poolsCancel = CancelToken();
   List<BooruPool> _pools = const [];
+  bool _loadingCategories = false;
+  bool _showUnsorted = false;
+  bool _verifying = false;
+
+  BooruPost get _post => widget.currentPost?.call() ?? widget.post;
 
   @override
   void initState() {
@@ -63,23 +76,34 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
     super.dispose();
   }
 
-  Future<void> _loadCategories() async {
+  Future<void> _loadCategories({bool retry = false}) async {
+    if (_loadingCategories && !retry) return;
+    if (retry) {
+      _categoryCancel.cancel();
+      _categoryCancel = CancelToken();
+    }
+    final cancel = _categoryCancel;
     final loader = widget.loadTagCategories ?? widget.args.loadTagCategories;
     if (loader == null) return;
     final known = {
-      for (final entry in widget.post.tagCategories.entries)
+      for (final entry in {..._post.tagCategories, ..._tagCategories}.entries)
         if (entry.value != TagCategory.unknown)
           PersistentTagCategoryCache.normalizeTag(entry.key),
     };
-    final missing = widget.post.tags
+    final missing = _post.tags
         .toSet()
         .where((tag) =>
             !known.contains(PersistentTagCategoryCache.normalizeTag(tag)))
         .toList();
-    if (missing.isEmpty) return;
+    if (missing.isEmpty && !widget.loadMetadataWhenCategoriesKnown && !retry) {
+      return;
+    }
+    // Calling with no missing tags also allows rating enrichment. There is no
+    // loading row for warm/known categories or an empty tag list.
+    setState(() => _loadingCategories = true);
     try {
-      final categories = await loader(missing, cancelToken: _categoryCancel);
-      if (!mounted || categories.isEmpty) return;
+      final categories = await loader(missing, cancelToken: cancel);
+      if (!mounted || cancel.isCancelled || categories.isEmpty) return;
       var changed = false;
       for (final entry in categories.entries) {
         if (entry.value == TagCategory.unknown) continue;
@@ -94,7 +118,24 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
       }
     } catch (_) {
       // Tags remain usable when optional category enrichment is unavailable.
+    } finally {
+      if (mounted && identical(cancel, _categoryCancel)) {
+        setState(() => _loadingCategories = false);
+      }
     }
+  }
+
+  Future<void> _verifySite() async {
+    if (_verifying || widget.verifySite == null) return;
+    setState(() => _verifying = true);
+    await widget.run(() async {
+      if (await widget.verifySite!() && mounted) {
+        // The verification callback resets cooldowns and waits for any older
+        // category request before returning, so this is a fresh HTML retry.
+        await _loadCategories(retry: true);
+      }
+    });
+    if (mounted) setState(() => _verifying = false);
   }
 
   Future<void> _loadPools() async {
@@ -247,7 +288,7 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final post = widget.post;
+    final post = _post;
     final args = widget.args;
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
@@ -373,61 +414,104 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
                 ),
               ),
           ],
-          AnimatedSize(
-            duration: const Duration(milliseconds: 200),
-            alignment: Alignment.topLeft,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final category in const [
-                  TagCategory.artist,
-                  TagCategory.character,
-                  TagCategory.copyright,
-                  TagCategory.species,
-                  TagCategory.studio,
-                  TagCategory.general,
-                  TagCategory.meta,
-                  TagCategory.lore,
-                  TagCategory.unknown,
-                ])
-                  if (groups.containsKey(category)) ...[
-                    Padding(
-                        padding: const EdgeInsets.only(top: 16, bottom: 8),
-                        child: Text(_category(l, category),
-                            style: theme.textTheme.titleSmall?.copyWith(
-                                color: _categoryColor(
-                                    category, theme.colorScheme)))),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final tag in groups[category]!)
-                          GestureDetector(
-                            key: Key('viewer-tag-$tag'),
-                            onLongPress: () => unawaited(_tagMenu(tag)),
-                            child: ActionChip(
-                              label: Text(tag, softWrap: true),
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                              backgroundColor:
-                                  _categoryColor(category, theme.colorScheme)
-                                      .withOpacity(.14),
-                              side: BorderSide(
-                                  color: _categoryColor(
-                                          category, theme.colorScheme)
-                                      .withOpacity(.42)),
-                              onPressed: args.onSearchTag == null
-                                  ? null
-                                  : () => _navigate(args.onSearchTag, tag),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-              ],
+          if (widget.needsSiteVerification?.call() == true &&
+              widget.verifySite != null)
+            Card(
+              key: const Key('viewer-site-verification'),
+              color: theme.colorScheme.surfaceContainerLow,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(children: [
+                  const Icon(Icons.verified_user_outlined),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(l.viewerSiteVerificationNeeded)),
+                  const SizedBox(width: 8),
+                  Flexible(
+                      child: TextButton(
+                          onPressed: _verifying ? null : _verifySite,
+                          child: Text(l.viewerVerifySite))),
+                ]),
+              ),
             ),
-          ),
+          if (_loadingCategories &&
+              !_showUnsorted &&
+              groups.isNotEmpty &&
+              groups.keys.every((category) => category == TagCategory.unknown))
+            Card(
+              key: const Key('viewer-sorting-tags'),
+              color: theme.colorScheme.surfaceContainerLow,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(children: [
+                  const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(l.viewerSortingTags)),
+                  const SizedBox(width: 8),
+                  Flexible(
+                      child: TextButton(
+                          onPressed: () => setState(() => _showUnsorted = true),
+                          child: Text(l.viewerShowUnsorted))),
+                ]),
+              ),
+            )
+          else
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              alignment: Alignment.topLeft,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final category in const [
+                    TagCategory.artist,
+                    TagCategory.character,
+                    TagCategory.copyright,
+                    TagCategory.species,
+                    TagCategory.studio,
+                    TagCategory.general,
+                    TagCategory.meta,
+                    TagCategory.lore,
+                    TagCategory.unknown,
+                  ])
+                    if (groups.containsKey(category)) ...[
+                      Padding(
+                          padding: const EdgeInsets.only(top: 16, bottom: 8),
+                          child: Text(_category(l, category),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                  color: _categoryColor(
+                                      category, theme.colorScheme)))),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final tag in groups[category]!)
+                            GestureDetector(
+                              key: Key('viewer-tag-$tag'),
+                              onLongPress: () => unawaited(_tagMenu(tag)),
+                              child: ActionChip(
+                                label: Text(tag, softWrap: true),
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                backgroundColor:
+                                    _categoryColor(category, theme.colorScheme)
+                                        .withOpacity(.14),
+                                side: BorderSide(
+                                    color: _categoryColor(
+                                            category, theme.colorScheme)
+                                        .withOpacity(.42)),
+                                onPressed: args.onSearchTag == null
+                                    ? null
+                                    : () => _navigate(args.onSearchTag, tag),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                ],
+              ),
+            ),
         ],
       ),
     );

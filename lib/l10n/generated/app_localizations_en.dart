@@ -1609,4 +1609,31 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backupUnsupportedParamsError => 'Unsupported or unsafe encryption parameters in backup header.';
+
+  @override
+  String get viewerSortingTags => 'Sorting tags...';
+
+  @override
+  String get viewerShowUnsorted => 'Show unsorted';
+
+  @override
+  String get viewerSiteVerificationNeeded => 'Site verification is needed to sort all tags';
+
+  @override
+  String get viewerVerifySite => 'Verify site';
+
+  @override
+  String get viewerVerificationReload => 'Reload';
+
+  @override
+  String get viewerVerificationDone => 'Done';
+
+  @override
+  String get settingsClearSiteSessions => 'Clear site verification sessions';
+
+  @override
+  String get settingsSiteSessionsCleared => 'Site verification sessions cleared.';
+
+  @override
+  String get settingsSiteSessionsClearError => 'Unable to clear site verification sessions.';
 }

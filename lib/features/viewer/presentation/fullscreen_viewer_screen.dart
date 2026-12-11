@@ -10,6 +10,7 @@ import '../../../core/booru/booru.dart';
 import '../../../core/models/models.dart';
 import '../../../core/network/network.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../../core/security/site_verification_service.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../booru_adapters/providers/booru_adapter_providers.dart';
 import '../../booru_adapters/sankaku/sankaku_url_utils.dart';
@@ -58,6 +59,10 @@ class _FullscreenViewerScreenState
   static final _categoryCooldowns = <String, DateTime>{};
   final _bookmarks = <String, bool>{};
   final _bookmarkPending = <String>{};
+  final _ratingPending = <String>{};
+  SiteHtmlVerificationAware? _verificationAdapter;
+  final _forceHtmlReload = <String>{};
+  final _infoRevision = ValueNotifier<int>(0);
 
   BooruPost get _post => _refreshed[_index] ?? widget.args.posts[_index];
 
@@ -105,6 +110,7 @@ class _FullscreenViewerScreenState
     _prefetchCancel.cancel();
     unawaited(_videos.close());
     _pages.dispose();
+    _infoRevision.dispose();
     unawaited(_setSystemUi(widget.restoreSystemUiMode));
     super.dispose();
   }
@@ -208,6 +214,9 @@ class _FullscreenViewerScreenState
                   ? fetched.tagCategories
                   : null,
               realSourceUrl: current.realSourceUrl ?? fetched?.realSourceUrl,
+              rating: fetched?.rating != PostRating.unknown
+                  ? fetched?.rating
+                  : null,
             );
           });
         }
@@ -328,20 +337,140 @@ class _FullscreenViewerScreenState
         isScrollControlled: true,
         useSafeArea: true,
         showDragHandle: true,
-        builder: (_) => ViewerInfoSheet(
-            post: enriched,
-            args: widget.args,
-            labels: widget.labels,
-            run: _run,
-            onOpenExternal:
-                ref.read(viewerExternalActionsProvider).openExternalUrl,
-            loadTagCategories: widget.args.loadTagCategories ??
-                (_supportsTagCategoryLookup
+        builder: (_) => ValueListenableBuilder<int>(
+            valueListenable: _infoRevision,
+            builder: (_, __, ___) => ViewerInfoSheet(
+                post: enriched,
+                currentPost: () => _enrichPostWithWarmCategories(
+                    _refreshed[index] ?? enriched),
+                needsSiteVerification: () {
+                  final adapter = _verificationAdapter ??
+                      ref
+                          .read(booruAdapterForProfileProvider(
+                              widget.args.profileId))
+                          .valueOrNull;
+                  return adapter is SiteHtmlVerificationAware &&
+                      adapter.needsHtmlVerification;
+                },
+                verifySite: () => _verifySiteForPost(enriched),
+                loadMetadataWhenCategoriesKnown: _isBookmarked(enriched) &&
+                    enriched.rating == PostRating.unknown,
+                args: widget.args,
+                labels: widget.labels,
+                run: _run,
+                onOpenExternal:
+                    ref.read(viewerExternalActionsProvider).openExternalUrl,
+                loadTagCategories: (_supportsTagCategoryLookup ||
+                        (_isBookmarked(enriched) &&
+                            enriched.rating == PostRating.unknown))
                     ? (tagNames, {CancelToken? cancelToken}) =>
                         _loadTagCategories(enriched, tagNames,
                             cancelToken: cancelToken)
-                    : null),
-            loadRelatedPosts: _loadRelatedPosts));
+                    : widget.args.loadTagCategories,
+                loadRelatedPosts: _loadRelatedPosts)));
+  }
+
+  Future<bool> _verifySiteForPost(BooruPost post) async {
+    final adapter = await ref
+        .read(booruAdapterForProfileProvider(widget.args.profileId).future);
+    final aware = _verificationAdapter ??
+        (adapter is SiteHtmlVerificationAware
+            ? adapter as SiteHtmlVerificationAware
+            : null);
+    final base = aware?.htmlVerificationBaseUrl;
+    if (!mounted || aware == null || base == null) return false;
+    final l = AppLocalizations.of(context);
+    final uri = Uri.parse(base);
+    final url = '${base.replaceFirst(RegExp(r"/$"), "")}/index.php?'
+        '${Uri(queryParameters: {
+          'page': 'post',
+          's': 'view',
+          'id': post.postId
+        }).query}';
+    final verified = await ref.read(siteVerificationServiceProvider).verifySite(
+        url,
+        expectedHost: uri.host,
+        reloadLabel: l.viewerVerificationReload,
+        doneLabel: l.viewerVerificationDone,
+        closeLabel: l.actionCancel);
+    if (!verified || !mounted) return false;
+    final pending = _inFlightCategoryLoads[post.postId];
+    if (pending != null) {
+      pending.token.cancel();
+      try {
+        await pending.future;
+      } catch (_) {/* Optional old lookup. */}
+    }
+    aware.clearHtmlVerificationCooldown();
+    if (adapter is SiteHtmlVerificationAware && !identical(adapter, aware)) {
+      (adapter as SiteHtmlVerificationAware).clearHtmlVerificationCooldown();
+    }
+    _categoryCooldowns.remove(_categoryHost);
+    _forceHtmlReload.add(post.postId);
+    return true;
+  }
+
+  Future<void> _rememberRating(BooruPost post, PostRating? rating) async {
+    if (rating == null || rating == PostRating.unknown || !mounted) return;
+    final index =
+        widget.args.posts.indexWhere((item) => item.postId == post.postId);
+    if (index >= 0) {
+      setState(() {
+        final current = _refreshed[index] ?? widget.args.posts[index];
+        _refreshed[index] = current.copyWith(rating: rating);
+      });
+      _infoRevision.value++;
+    }
+    if (_isBookmarked(post)) {
+      try {
+        await ref.read(bookmarksDaoProvider).updateBookmarkTagCategories(
+            profileId: widget.args.profileId,
+            postId: post.postId,
+            rating: rating);
+      } catch (_) {
+        // A DB failure must not hide an already resolved rating.
+      }
+    }
+  }
+
+  Future<void> _enrichBookmarkRating(
+      BooruPost post, CancelToken? cancel) async {
+    final index =
+        widget.args.posts.indexWhere((item) => item.postId == post.postId);
+    final current = _refreshed[index] ?? post;
+    if (!_isBookmarked(post) ||
+        current.rating != PostRating.unknown ||
+        (cancel?.isCancelled ?? false) ||
+        !_ratingPending.add(post.postId)) return;
+    try {
+      final adapter = await ref
+          .read(booruAdapterForProfileProvider(widget.args.profileId).future);
+      if (cancel?.isCancelled ?? false) return;
+      PostRating? rating;
+      if (adapter is SiteHtmlVerificationAware) {
+        final aware = adapter as SiteHtmlVerificationAware;
+        _verificationAdapter = aware;
+        rating = aware.htmlRatingForPost(post.postId);
+      }
+      if ((rating == null || rating == PostRating.unknown) &&
+          !_categoryHostCoolingDown &&
+          !(adapter is SiteHtmlVerificationAware &&
+              (adapter as SiteHtmlVerificationAware).isMetadataRateLimited)) {
+        final fetched =
+            await adapter.fetchPostById(post.postId, cancelToken: cancel);
+        rating = fetched?.rating;
+      }
+      if (!(cancel?.isCancelled ?? false)) await _rememberRating(post, rating);
+    } on KitsuNetworkException catch (error) {
+      if (error.code == NetworkErrorCode.rateLimited) {
+        _categoryCooldowns[_categoryHost] =
+            DateTime.now().add(const Duration(seconds: 60));
+      }
+    } catch (_) {
+      // Unknown remains honest; reopening info can retry optional metadata.
+    } finally {
+      _ratingPending.remove(post.postId);
+    }
   }
 
   Future<({Map<String, TagCategory> categories, String? realSourceUrl})>
@@ -371,6 +500,7 @@ class _FullscreenViewerScreenState
       }
       final fetched =
           await adapter.fetchPostById(post.postId, cancelToken: cancelToken);
+      await _rememberRating(post, fetched?.rating);
       return (
         categories: fetched?.tagCategories ?? const <String, TagCategory>{},
         realSourceUrl: fetched?.realSourceUrl,
@@ -385,6 +515,27 @@ class _FullscreenViewerScreenState
   }
 
   Future<Map<String, TagCategory>> _loadTagCategories(
+    BooruPost post,
+    List<String> tagNames, {
+    CancelToken? cancelToken,
+    bool background = false,
+  }) async {
+    try {
+      final custom = widget.args.loadTagCategories;
+      return custom == null
+          ? await _loadTagCategoryValues(post, tagNames,
+              cancelToken: cancelToken, background: background)
+          : await custom(tagNames, cancelToken: cancelToken);
+    } finally {
+      if (!background && mounted) {
+        // Rating refresh is independent of category loading. An open sheet
+        // observes _infoRevision and updates as soon as the rating arrives.
+        unawaited(_enrichBookmarkRating(post, cancelToken));
+      }
+    }
+  }
+
+  Future<Map<String, TagCategory>> _loadTagCategoryValues(
     BooruPost post,
     List<String> tagNames, {
     CancelToken? cancelToken,
@@ -417,7 +568,9 @@ class _FullscreenViewerScreenState
     }
 
     var stillMissing = missingTags();
-    if (stillMissing.isEmpty) {
+    if (_forceHtmlReload.remove(post.postId)) {
+      stillMissing = post.tags;
+    } else if (stillMissing.isEmpty) {
       return known;
     }
 
@@ -471,6 +624,9 @@ class _FullscreenViewerScreenState
   }) async {
     final adapter = await ref
         .read(booruAdapterForProfileProvider(widget.args.profileId).future);
+    if (adapter is SiteHtmlVerificationAware) {
+      _verificationAdapter = adapter as SiteHtmlVerificationAware;
+    }
     if (cancelToken?.isCancelled ?? false) return {};
     if (background && _categoryHostCoolingDown) return {};
 
@@ -486,7 +642,10 @@ class _FullscreenViewerScreenState
     // Gelbooru/Rule34 DAPI auth), retry with an authenticated sibling profile
     // on the exact same serverId so credentials never cross servers.
     if (!background &&
+        mounted &&
         !(cancelToken?.isCancelled ?? false) &&
+        ProviderScope.containerOf(context, listen: false)
+            .exists(kitsuDatabaseProvider) &&
         resolved.categories.isEmpty) {
       try {
         final profilesDao = ref.read(profilesDaoProvider);
@@ -689,7 +848,10 @@ class _FullscreenViewerScreenState
                     }
                   },
                   onPostRefreshed: (post) {
-                    if (mounted) setState(() => _refreshed[index] = post);
+                    if (mounted) {
+                      setState(() => _refreshed[index] = post);
+                      unawaited(_rememberRating(post, post.rating));
+                    }
                   },
                 );
               },

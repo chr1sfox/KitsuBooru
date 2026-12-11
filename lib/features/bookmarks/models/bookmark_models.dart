@@ -108,6 +108,33 @@ class BookmarkEntry {
     return parsed;
   }
 
+  PostRating _parseRating(Map<String, dynamic>? meta) {
+    final nested = meta?['rawMetadata'];
+    for (final raw in [
+      meta?['rating'],
+      meta?['postRating'],
+      if (nested is Map) nested['rating'],
+      if (nested is Map) nested['postRating']
+    ]) {
+      if (raw is! String) continue;
+      final value = raw.trim().toLowerCase();
+      final full = PostRating.fromName(value);
+      if (full != PostRating.unknown) return full;
+      final short = switch (value) {
+        'g' => PostRating.general,
+        's' =>
+          apiType == BooruApiType.danbooru || apiType == BooruApiType.gelbooru
+              ? PostRating.sensitive
+              : PostRating.general,
+        'q' => PostRating.questionable,
+        'e' => PostRating.explicit,
+        _ => PostRating.unknown,
+      };
+      if (short != PostRating.unknown) return short;
+    }
+    return PostRating.unknown;
+  }
+
   static String? secureUrl(String? value) {
     final trimmed = value?.trim();
     if (trimmed == null || trimmed.isEmpty) return null;
@@ -152,10 +179,7 @@ class BookmarkEntry {
       if (dot >= 0) ext = filename.substring(dot + 1).toLowerCase();
     }
     final meta = metadata;
-    final rawRating = meta?['rating'];
-    final rating = rawRating is String
-        ? PostRating.fromName(rawRating)
-        : PostRating.unknown;
+    final rating = _parseRating(meta);
     final score = _parseScore(meta?['score']);
     final isVideo = meta?['isVideo'] == true ||
         const {'mp4', 'webm', 'm4v', 'mov', 'mkv', 'avi'}.contains(ext);

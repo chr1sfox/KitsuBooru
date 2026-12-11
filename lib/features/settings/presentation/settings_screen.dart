@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/dynamic_color_service.dart';
 import '../../../app/theme/kitsu_theme.dart';
+import '../../../core/security/site_verification_service.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../privacy/privacy.dart';
 import '../../downloads/presentation/filename_template_editor.dart';
@@ -154,13 +155,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (prefs?.biometricUnlockEnabled != true || !available) return null;
     final l = AppLocalizations.of(context);
     final cancelLabel = MaterialLocalizations.of(context).cancelButtonLabel;
-    return () => ref
-        .read(appLockControllerProvider.notifier)
-        .authenticateWithBiometrics(
-          title: l.privacyLockTitle,
-          subtitle: l.privacyBiometricReason,
-          negativeText: cancelLabel,
-        );
+    return () =>
+        ref.read(appLockControllerProvider.notifier).authenticateWithBiometrics(
+              title: l.privacyLockTitle,
+              subtitle: l.privacyBiometricReason,
+              negativeText: cancelLabel,
+            );
   }
 
   Future<void> _toggleLock(bool enabled) async {
@@ -294,6 +294,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _message(SettingsText.cacheCleared);
     } catch (_) {
       if (mounted) _message(SettingsText.cacheError);
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
+  }
+
+  Future<void> _clearWebSessions() async {
+    if (_clearing) return;
+    setState(() => _clearing = true);
+    final l = AppLocalizations.of(context);
+    try {
+      await ref.read(siteVerificationServiceProvider).clearWebCookies();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l.settingsSiteSessionsCleared)));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l.settingsSiteSessionsClearError)));
+      }
     } finally {
       if (mounted) setState(() => _clearing = false);
     }
@@ -949,10 +969,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onChanged: (value) => _save(
                         () => controller.setBiometricUnlockEnabled(value))),
               Builder(builder: (context) {
-                final deviceCredAvailable = ref
-                        .watch(deviceCredentialAvailableProvider)
-                        .valueOrNull ==
-                    true;
+                final deviceCredAvailable =
+                    ref.watch(deviceCredentialAvailableProvider).valueOrNull ==
+                        true;
                 return SwitchListTile(
                   key: const Key('settings-pin-recovery'),
                   contentPadding: _tilePadding,
@@ -1003,14 +1022,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         Expanded(
                           child: Text(
                             strings.privacyPinLossWarning,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSecondaryContainer,
-                                ),
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSecondaryContainer,
+                                    ),
                           ),
                         ),
                       ],
@@ -1074,6 +1091,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 key: const ValueKey('clearImageCache'),
                 enabled: !_clearing,
                 onTap: _clearCache),
+            ListTile(
+                contentPadding: _tilePadding,
+                title: Text(
+                    AppLocalizations.of(context).settingsClearSiteSessions),
+                leading: _badge(Icons.cookie_outlined),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                key: const ValueKey('clearSiteSessions'),
+                enabled: !_clearing,
+                onTap: _clearWebSessions),
             _choice(
                 SettingsText.ramCacheLimit,
                 'ramCacheLimit',

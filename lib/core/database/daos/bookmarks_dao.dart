@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import '../../booru/booru_models.dart';
 
 import '../kitsu_database.dart';
 import '../tables/bookmark_folder_items_table.dart';
@@ -143,57 +144,65 @@ class BookmarksDao extends DatabaseAccessor<KitsuDatabase>
   Future<int> updateBookmarkTagCategories({
     required int profileId,
     required String postId,
-    required Map<String, String> tagCategories,
-  }) async {
-    if (tagCategories.isEmpty) return 0;
-    final existing = await getBookmarkByProfileAndPostId(profileId, postId);
-    if (existing == null) return 0;
+    Map<String, String> tagCategories = const {},
+    PostRating? rating,
+  }) =>
+      transaction(() async {
+        final hasRating = rating != null && rating != PostRating.unknown;
+        if (tagCategories.isEmpty && !hasRating) return 0;
+        final existing = await getBookmarkByProfileAndPostId(profileId, postId);
+        if (existing == null) return 0;
 
-    final map = <String, dynamic>{};
-    final rawMeta = existing.metadataJson;
-    if (rawMeta != null && rawMeta.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(rawMeta);
-        if (decoded is Map) {
-          for (final entry in decoded.entries) {
-            map[entry.key.toString()] = entry.value;
+        final map = <String, dynamic>{};
+        final rawMeta = existing.metadataJson;
+        if (rawMeta != null && rawMeta.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(rawMeta);
+            if (decoded is Map) {
+              for (final entry in decoded.entries) {
+                map[entry.key.toString()] = entry.value;
+              }
+            }
+          } on FormatException {
+            // Replace malformed metadata cleanly when merging categories.
           }
         }
-      } on FormatException {
-        // Replace malformed metadata cleanly when merging categories.
-      }
-    }
 
-    final merged = <String, String>{};
-    if (map['tagCategories'] is Map) {
-      for (final entry in (map['tagCategories'] as Map).entries) {
-        final key = entry.key.toString().trim();
-        final value = entry.value?.toString().trim();
-        if (key.isNotEmpty && value != null && value.isNotEmpty) {
-          merged[key] = value;
+        final merged = <String, String>{};
+        if (map['tagCategories'] is Map) {
+          for (final entry in (map['tagCategories'] as Map).entries) {
+            final key = entry.key.toString().trim();
+            final value = entry.value?.toString().trim();
+            if (key.isNotEmpty && value != null && value.isNotEmpty) {
+              merged[key] = value;
+            }
+          }
         }
-      }
-    }
-    var changed = false;
-    for (final entry in tagCategories.entries) {
-      final key = entry.key.trim();
-      final value = entry.value.trim();
-      if (key.isEmpty || value.isEmpty || value == 'unknown') continue;
-      if (merged[key] != value) {
-        merged[key] = value;
-        changed = true;
-      }
-    }
-    if (!changed) return 0;
+        var changed = false;
+        for (final entry in tagCategories.entries) {
+          final key = entry.key.trim();
+          final value = entry.value.trim();
+          if (key.isEmpty || value.isEmpty || value == 'unknown') continue;
+          if (merged[key] != value) {
+            merged[key] = value;
+            changed = true;
+          }
+        }
+        if (hasRating && map['rating'] != rating.name) {
+          map['rating'] = rating.name;
+          changed = true;
+        }
+        if (!changed) return 0;
 
-    map['tagCategories'] = merged;
-    return (update(bookmarks)..where((t) => t.id.equals(existing.id))).write(
-      BookmarksCompanion(
-        metadataJson: Value(jsonEncode(map)),
-        updatedAt: Value(DateTime.now().toUtc()),
-      ),
-    );
-  }
+        if (merged.isNotEmpty) map['tagCategories'] = merged;
+        return (update(bookmarks)..where((t) => t.id.equals(existing.id)))
+            .write(
+          BookmarksCompanion(
+            metadataJson: Value(jsonEncode(map)),
+            updatedAt: Value(DateTime.now().toUtc()),
+          ),
+        );
+      });
 
   Future<int> deleteBookmark(int id) {
     return (delete(bookmarks)..where((t) => t.id.equals(id))).go();

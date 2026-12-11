@@ -1609,4 +1609,31 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get backupUnsupportedParamsError => 'Неподдерживаемые или небезопасные параметры шифрования в заголовке бэкапа.';
+
+  @override
+  String get viewerSortingTags => 'Сортирую теги...';
+
+  @override
+  String get viewerShowUnsorted => 'Показать без сортировки';
+
+  @override
+  String get viewerSiteVerificationNeeded => 'Для полной сортировки тегов нужна проверка сайта';
+
+  @override
+  String get viewerVerifySite => 'Пройти проверку';
+
+  @override
+  String get viewerVerificationReload => 'Обновить';
+
+  @override
+  String get viewerVerificationDone => 'Готово';
+
+  @override
+  String get settingsClearSiteSessions => 'Очистить сеансы проверки сайтов';
+
+  @override
+  String get settingsSiteSessionsCleared => 'Сеансы проверки сайтов очищены.';
+
+  @override
+  String get settingsSiteSessionsClearError => 'Не удалось очистить сеансы проверки сайтов.';
 }

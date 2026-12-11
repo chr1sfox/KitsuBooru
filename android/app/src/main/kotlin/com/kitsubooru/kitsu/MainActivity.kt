@@ -43,6 +43,8 @@ class MainActivity: FlutterFragmentActivity() {
     private val channelName = "com.kitsubooru.kitsu/media_store"
     private val folderRequestCode = 8322
     private var folderResult: MethodChannel.Result? = null
+    private val verificationRequestCode = 8323
+    private var verificationResult: MethodChannel.Result? = null
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -95,6 +97,39 @@ class MainActivity: FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "com.kitsubooru.kitsu/site_verification")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "verifySite" -> {
+                        val url = call.argument<String>("url")
+                        val host = call.argument<String>("expectedHost")
+                        if (!SiteVerificationActivity.validTarget(url, host)) {
+                            result.error("INVALID_SITE", "Invalid verification URL", null)
+                        } else if (verificationResult != null) {
+                            result.success(mapOf("verified" to false))
+                        } else {
+                            verificationResult = result
+                            try {
+                                val intent = Intent(this, SiteVerificationActivity::class.java)
+                                    .putExtra("url", url).putExtra("expectedHost", host)
+                                for (key in listOf("reloadLabel", "doneLabel", "closeLabel")) {
+                                    intent.putExtra(key, call.argument<String>(key))
+                                }
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(intent, verificationRequestCode)
+                            } catch (_: Exception) {
+                                verificationResult = null
+                                result.error("VERIFICATION_UNAVAILABLE", "Site verification unavailable", null)
+                            }
+                        }
+                    }
+                    "clearWebCookies" -> android.webkit.CookieManager.getInstance().removeAllCookies {
+                        android.webkit.WebStorage.getInstance().deleteAllData()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(messenger, "com.kitsubooru.kitsu/privacy")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -300,6 +335,16 @@ class MainActivity: FlutterFragmentActivity() {
     @Deprecated("Required by FlutterActivity's activity result forwarding")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == verificationRequestCode) {
+            val result = verificationResult ?: return
+            verificationResult = null
+            if (resultCode == RESULT_OK && data?.getBooleanExtra("verified", false) == true) {
+                result.success(mapOf("verified" to true,
+                    "cookie" to data.getStringExtra("cookie"),
+                    "userAgent" to data.getStringExtra("userAgent")))
+            } else result.success(mapOf("verified" to false))
+            return
+        }
         if (requestCode != folderRequestCode) return
         val result = folderResult ?: return
         folderResult = null

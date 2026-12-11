@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import '../models/booru_api_type.dart';
 import '../models/profile_credentials.dart';
 import '../security/secure_credential_store.dart';
+import '../security/site_web_session_store.dart';
 import 'booru_adapter.dart';
 import 'booru_models.dart';
 
@@ -14,6 +15,7 @@ class BooruAdapterDependencies {
     required this.dio,
     this.credentials,
     this.credentialStore,
+    this.siteWebSessionStore,
     DateTime Function()? now,
   }) : now = now ?? DateTime.now;
 
@@ -30,13 +32,13 @@ class BooruAdapterDependencies {
   /// Optional credential store reference for adapters that refresh and persist
   /// rotating credentials (e.g. Sankaku OAuth access/refresh tokens).
   final SecureCredentialStore? credentialStore;
+  final SiteWebSessionStore? siteWebSessionStore;
 
   /// Clock provider for deterministic expiry/TTL checks in tests.
   final DateTime Function() now;
 
   @override
-  String toString() =>
-      'BooruAdapterDependencies(siteContext: $siteContext, '
+  String toString() => 'BooruAdapterDependencies(siteContext: $siteContext, '
       'hasCredentials: ${credentials != null && credentials!.isNotEmpty})';
 }
 

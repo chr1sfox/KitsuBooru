@@ -789,5 +789,14 @@
   "backupFormatPlainKitsu": "Kitsu backup (.kitsu.zip)",
   "backupFormatBoorusama": "Boorusama backup",
   "backupFileTooLargeError": "Backup file exceeds the safety size limit.",
-  "backupUnsupportedParamsError": "Unsupported or unsafe encryption parameters in backup header."
+  "backupUnsupportedParamsError": "Unsupported or unsafe encryption parameters in backup header.",
+  "viewerSortingTags": "Sorting tags...",
+  "viewerShowUnsorted": "Show unsorted",
+  "viewerSiteVerificationNeeded": "Site verification is needed to sort all tags",
+  "viewerVerifySite": "Verify site",
+  "viewerVerificationReload": "Reload",
+  "viewerVerificationDone": "Done",
+  "settingsClearSiteSessions": "Clear site verification sessions",
+  "settingsSiteSessionsCleared": "Site verification sessions cleared.",
+  "settingsSiteSessionsClearError": "Unable to clear site verification sessions."
 }

@@ -57,6 +57,15 @@ abstract interface class PostTagCategoryResolver
   });
 }
 
+/// User-completed, visible browser verification for optional HTML metadata.
+abstract interface class SiteHtmlVerificationAware {
+  bool get needsHtmlVerification;
+  String? get htmlVerificationBaseUrl;
+  bool get isMetadataRateLimited;
+  void clearHtmlVerificationCooldown();
+  PostRating? htmlRatingForPost(String postId);
+}
+
 /// Common contract implemented by every Booru engine API adapter (Danbooru,
 /// Gelbooru, Gelbooru V2 / Rule34, Moebooru, e621, Zerochan, Sankaku, Shimmie2).
 ///

@@ -790,5 +790,14 @@
   "backupFormatPlainKitsu": "Бэкап Kitsu (.kitsu.zip)",
   "backupFormatBoorusama": "Бэкап Boorusama",
   "backupFileTooLargeError": "Размер файла бэкапа превышает безопасный лимит.",
-  "backupUnsupportedParamsError": "Неподдерживаемые или небезопасные параметры шифрования в заголовке бэкапа."
+  "backupUnsupportedParamsError": "Неподдерживаемые или небезопасные параметры шифрования в заголовке бэкапа.",
+  "viewerSortingTags": "Сортирую теги...",
+  "viewerShowUnsorted": "Показать без сортировки",
+  "viewerSiteVerificationNeeded": "Для полной сортировки тегов нужна проверка сайта",
+  "viewerVerifySite": "Пройти проверку",
+  "viewerVerificationReload": "Обновить",
+  "viewerVerificationDone": "Готово",
+  "settingsClearSiteSessions": "Очистить сеансы проверки сайтов",
+  "settingsSiteSessionsCleared": "Сеансы проверки сайтов очищены.",
+  "settingsSiteSessionsClearError": "Не удалось очистить сеансы проверки сайтов."
 }

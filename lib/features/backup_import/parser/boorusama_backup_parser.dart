@@ -903,9 +903,20 @@ class BoorusamaBackupParser {
           extractNormalizedHost(sourceUrl) ?? extractNormalizedHost(booruUrl);
 
       final tags = _parseBookmarkTags(map['tags']);
-      final metadata = map['metadata'] is Map
-          ? Map<String, dynamic>.from(map['metadata'] as Map)
-          : null;
+      // Some exports omit rating entirely; retain an explicit rating wherever
+      // it exists, without inventing a default for legacy bookmarks.
+      final metadata = <String, dynamic>{
+        if (map['metadata'] is Map)
+          ...Map<String, dynamic>.from(map['metadata'] as Map),
+        if (map['rating'] is String) 'rating': map['rating'],
+        if (map['postRating'] is String) 'postRating': map['postRating'],
+        if (map['rawMetadata'] is Map)
+          'rawMetadata': {
+            for (final key in ['rating', 'postRating'])
+              if ((map['rawMetadata'] as Map)[key] is String)
+                key: (map['rawMetadata'] as Map)[key],
+          },
+      };
 
       acc.bookmarks.add(
         ParsedBoorusamaBookmark(
@@ -925,7 +936,7 @@ class BoorusamaBackupParser {
           height: _asDouble(map['height']),
           tags: tags,
           mediaFormat: normalizeMediaFormat(map['format']?.toString()),
-          metadata: metadata,
+          metadata: metadata.isEmpty ? null : metadata,
           createdAt: _parseDateTime(map['createdAt']),
           updatedAt: _parseDateTime(map['updatedAt']),
         ),

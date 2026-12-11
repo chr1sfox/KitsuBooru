@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Localized tag-sorting status with **Show unsorted**; known API/cached categories appear immediately.
+- User-initiated Android WebView site verification with HTTPS/exact-host session isolation, secure cookie/User-Agent storage, immediate sorting retry, and a Settings control to clear verification sessions. Challenges are completed manually by the user.
+
 ### Fixed
+- Bookmark ratings now parse full/short codes and legacy metadata, survive Boorusama import, and recover/persist from HTML Statistics or post lookup when missing.
+- Final checks for sorting/verification/ratings: localization generation and analysis exit `0` (no issues), requested adapter/viewer/secure-store/bookmarks/import-parser tests **256/256 passed**, and `git diff --check` exit `0`.
 - Rule34 and Safebooru tag categories now use one post HTML request first instead of probing unsupported batch DAPI. Failed/challenge HTML enters a five-minute per-adapter cooldown; HTML requests include the web-origin Referer.
 - Foreground single-tag DAPI fallback handles up to 120 tags with three concurrent requests and an injectable 80 ms inter-batch gap. A 429 stops subsequent batches, returns successful partial results to the viewer/cache/bookmark, and activates a 60-second adapter cooldown; empty-result 429 still propagates. Background loads never launch individual tag lookups.
 - Sidebar parsing now recovers tags from visible text when href/query parsing fails, skips action/wiki/account/count links, and retains decimal/hex HTML entity decoding. Foreground viewer loading completes missing categories after partial/empty background loads and preserves earlier cached categories.

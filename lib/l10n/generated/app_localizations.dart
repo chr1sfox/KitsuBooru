@@ -3154,6 +3154,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unsupported or unsafe encryption parameters in backup header.'**
   String get backupUnsupportedParamsError;
+
+  /// No description provided for @viewerSortingTags.
+  ///
+  /// In en, this message translates to:
+  /// **'Sorting tags...'**
+  String get viewerSortingTags;
+
+  /// No description provided for @viewerShowUnsorted.
+  ///
+  /// In en, this message translates to:
+  /// **'Show unsorted'**
+  String get viewerShowUnsorted;
+
+  /// No description provided for @viewerSiteVerificationNeeded.
+  ///
+  /// In en, this message translates to:
+  /// **'Site verification is needed to sort all tags'**
+  String get viewerSiteVerificationNeeded;
+
+  /// No description provided for @viewerVerifySite.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify site'**
+  String get viewerVerifySite;
+
+  /// No description provided for @viewerVerificationReload.
+  ///
+  /// In en, this message translates to:
+  /// **'Reload'**
+  String get viewerVerificationReload;
+
+  /// No description provided for @viewerVerificationDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get viewerVerificationDone;
+
+  /// No description provided for @settingsClearSiteSessions.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear site verification sessions'**
+  String get settingsClearSiteSessions;
+
+  /// No description provided for @settingsSiteSessionsCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Site verification sessions cleared.'**
+  String get settingsSiteSessionsCleared;
+
+  /// No description provided for @settingsSiteSessionsClearError.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to clear site verification sessions.'**
+  String get settingsSiteSessionsClearError;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

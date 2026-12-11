@@ -8,6 +8,7 @@ import '../../../core/database/kitsu_database.dart';
 import '../../../core/models/models.dart';
 import '../../../core/network/network.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../../core/security/site_verification_service.dart';
 import '../danbooru/danbooru.dart';
 import '../e621/e621.dart';
 import '../gelbooru/gelbooru.dart';
@@ -196,6 +197,7 @@ final booruAdapterForProfileProvider =
       dio: dio,
       credentials: credentials,
       credentialStore: credentialStore,
+      siteWebSessionStore: ref.watch(siteWebSessionStoreProvider),
     ),
   );
 });

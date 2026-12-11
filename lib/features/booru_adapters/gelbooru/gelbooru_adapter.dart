@@ -5,6 +5,8 @@ import 'package:dio/dio.dart';
 import '../../../core/booru/booru.dart';
 import '../../../core/models/models.dart';
 import '../../../core/network/network.dart';
+import '../../../core/security/site_web_session_store.dart';
+import '../../../core/security/site_web_session_interceptor.dart';
 import 'gelbooru_cursor_paginator.dart';
 
 /// Verified API adapter for **Gelbooru 0.2.5** ([BooruApiType.gelbooru], e.g.
@@ -18,10 +20,15 @@ import 'gelbooru_cursor_paginator.dart';
 /// Credentials (`api_key`, `user_id`, or `cookie`) are NEVER attached manually
 /// in adapter requests — callers must configure [Dio] using [buildAuthConfig]
 /// and [DomainScopedAuthInterceptor].
-class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
+class GelbooruAdapter
+    implements
+        BooruAdapter,
+        PostTagCategoryResolver,
+        SiteHtmlVerificationAware {
   GelbooruAdapter({
     required this.siteContext,
     required this.dio,
+    SiteWebSessionStore? siteWebSessionStore,
     DateTime Function()? now,
     this.singleTagBatchDelay = const Duration(milliseconds: 80),
     Future<void> Function(Duration)? delay,
@@ -31,13 +38,19 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
           siteContext.apiType == BooruApiType.gelbooru ||
               siteContext.apiType == BooruApiType.gelbooruV2,
           'GelbooruAdapter only supports gelbooru and gelbooruV2 API types',
-        );
+        ) {
+    if (siteWebSessionStore != null) {
+      dio.interceptors.add(SiteWebSessionInterceptor(
+          siteWebSessionStore, Uri.parse(_webBaseUrl)));
+    }
+  }
 
   /// Registry-compatible factory constructor matching [BooruAdapterFactory].
   factory GelbooruAdapter.fromDependencies(BooruAdapterDependencies deps) {
     return GelbooruAdapter(
       siteContext: deps.siteContext,
       dio: deps.dio,
+      siteWebSessionStore: deps.siteWebSessionStore,
     );
   }
 
@@ -60,6 +73,26 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
   DateTime? _singleXmlRetryAfter;
   final _tagCategoryCache = <String, TagCategory?>{};
   bool _singleTagXmlLookupOnly = false;
+  bool _needsHtmlVerification = false;
+  bool _forceHtmlReload = false;
+  final _htmlRatings = <String, PostRating>{};
+
+  @override
+  bool get needsHtmlVerification => _needsHtmlVerification;
+  @override
+  String? get htmlVerificationBaseUrl => _webBaseUrl;
+  @override
+  bool get isMetadataRateLimited =>
+      _singleXmlRetryAfter != null && _now().isBefore(_singleXmlRetryAfter!);
+  @override
+  PostRating? htmlRatingForPost(String postId) => _htmlRatings[postId];
+  @override
+  void clearHtmlVerificationCooldown() {
+    _htmlRetryAfter = null;
+    _singleXmlRetryAfter = null;
+    _forceHtmlReload = true;
+    // Keep the banner until a clean page actually confirms verification.
+  }
 
   bool get _htmlCoolingDown =>
       _htmlRetryAfter != null && _now().isBefore(_htmlRetryAfter!);
@@ -162,7 +195,12 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
         missing.add(lookup);
       }
     }
-    if (missing.isEmpty || (cancelToken?.isCancelled ?? false)) return result;
+    if (cancelToken?.isCancelled ?? false) return result;
+    // An empty request can explicitly enrich a bookmark's missing rating even
+    // when all tag categories are warm.
+    if (missing.isEmpty && tagNames.isNotEmpty && !_forceHtmlReload) {
+      return result;
+    }
     // Classic 0.2.0 hosts ignore `names=`. One post sidebar request resolves
     // all categories; blocked HTML falls back to bounded foreground DAPI only.
     if (postId != null && _usesSingleTagXml) {
@@ -298,19 +336,48 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
   }) async {
     if (cancelToken?.isCancelled ?? false) return;
     if (!_htmlCoolingDown) {
+      _forceHtmlReload = false;
       try {
         final response = await KitsuHttpClient.guard(() => dio.get<String>(
               // Rule34's API host serves DAPI; HTML lives on the web origin.
               '$_webBaseUrl/index.php',
               queryParameters: {'page': 'post', 's': 'view', 'id': postId},
-              options: Options(responseType: ResponseType.plain, headers: {
-                'Accept': 'text/html',
-                'Referer': '$_webBaseUrl/',
-              }),
+              options: Options(
+                  responseType: ResponseType.plain,
+                  followRedirects: false,
+                  validateStatus: (status) =>
+                      status != null &&
+                      (status < 400 || status == 403 || status == 503),
+                  headers: {
+                    'Accept': 'text/html',
+                    'Referer': '$_webBaseUrl/',
+                  }),
               cancelToken: cancelToken,
             ));
-        final categories = _parsePostPageTagCategories(response.data ?? '');
-        if (categories.isNotEmpty) {
+        final html = response.data ?? '';
+        final categories = _parsePostPageTagCategories(html);
+        final blocked = response.statusCode == 403 ||
+            response.statusCode == 503 ||
+            response.headers.value('cf-mitigated') != null ||
+            (categories.isEmpty &&
+                RegExp(r'cf-chl-|challenge-platform|cf-turnstile|just a moment|checking your browser',
+                        caseSensitive: false)
+                    .hasMatch(html));
+        if (blocked) {
+          _needsHtmlVerification = true;
+          _htmlRetryAfter = _now().add(_htmlFailureCooldown);
+        } else if (response.statusCode == 200) {
+          final rating = _parsePostPageRating(html);
+          if (rating != PostRating.unknown) {
+            _htmlRatings.remove(postId);
+            _htmlRatings[postId] = rating;
+            while (_htmlRatings.length > 256) {
+              _htmlRatings.remove(_htmlRatings.keys.first);
+            }
+          }
+          if (categories.isNotEmpty) _needsHtmlVerification = false;
+        }
+        if (!blocked && categories.isNotEmpty) {
           // Cache every sidebar tag, including those not requested by this call.
           _cacheTagCategoryChunk(categories.keys, categories);
           result.addAll(categories);
@@ -345,6 +412,30 @@ class GelbooruAdapter implements BooruAdapter, PostTagCategoryResolver {
 
   static final _htmlListItem =
       RegExp(r'<li\b([^>]*)>([\s\S]*?)</li\s*>', caseSensitive: false);
+
+  static PostRating _parsePostPageRating(String html) {
+    // Bound the match to the Statistics section, excluding scripts and unrelated
+    // user content which can also contain the word "Rating".
+    final clean = html.replaceAll(
+        RegExp(r'<(script|style)\b[^>]*>[\s\S]*?</\1\s*>',
+            caseSensitive: false),
+        '');
+    final section = RegExp(
+            r'(?:<h[1-6]\b[^>]*>\s*Statistics\s*</h[1-6]>|id=["\x27]stats["\x27])([\s\S]*?)(?=<h[1-6]\b|$)',
+            caseSensitive: false)
+        .firstMatch(clean)
+        ?.group(1);
+    if (section == null) return PostRating.unknown;
+    final text =
+        _decodeHtmlEntities(section.replaceAll(RegExp(r'<[^>]*>'), ' '));
+    final name = RegExp(
+            r'\bRating\s*:\s*(Safe|General|Sensitive|Questionable|Explicit)\b',
+            caseSensitive: false)
+        .firstMatch(text)
+        ?.group(1);
+    return PostRating.fromName(name?.toLowerCase() ?? '');
+  }
+
   static final _htmlAnchor =
       RegExp(r'<a\b([^>]*)>([\s\S]*?)</a\s*>', caseSensitive: false);
   static final _htmlAttribute =
