@@ -21,6 +21,7 @@ ViewerLaunchArgs collectionViewerArgs({
   required List<BooruPost> posts,
   required int index,
   required Set<String> bookmarkedIds,
+  ValueChanged<String>? onViewed,
   PostSortOrder? sortOrder,
   PostRating? ratingFilter,
 }) {
@@ -53,6 +54,8 @@ ViewerLaunchArgs collectionViewerArgs({
   return ViewerLaunchArgs(
     posts: posts,
     initialIndex: index,
+    watchBookmarks: true,
+    onViewed: onViewed,
     profileId: id,
     apiType: profile.server.apiType,
     baseUrl: profile.server.baseUrl,

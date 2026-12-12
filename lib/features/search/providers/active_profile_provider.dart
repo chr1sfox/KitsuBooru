@@ -41,8 +41,7 @@ final allProfilesWithServersProvider =
       emit();
     }, onError: controller.addError);
   }, onCancel: () async {
-    await p.cancel();
-    await s.cancel();
+    await Future.wait([p.cancel(), s.cancel()]);
   });
   return controller.stream;
 });

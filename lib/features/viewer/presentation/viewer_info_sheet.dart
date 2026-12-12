@@ -460,7 +460,9 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
             )
           else
             AnimatedSize(
-              duration: const Duration(milliseconds: 200),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 200),
               alignment: Alignment.topLeft,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

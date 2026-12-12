@@ -9,6 +9,8 @@ import '../../privacy/privacy.dart';
 import '../../downloads/presentation/filename_template_editor.dart';
 import '../../downloads/providers/download_queue_provider.dart';
 import 'device_qa_labels.dart';
+import 'feed_setting_source.dart';
+import '../../search/models/search_models.dart' show ProfileWithServer;
 import '../models/kitsu_settings_models.dart';
 import '../providers/settings_providers.dart';
 
@@ -92,6 +94,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({
     super.key,
     required this.labels,
+    this.activeProfile,
     this.onManageSitesAndProfiles,
     this.onBlacklists,
     this.onBackupImport,
@@ -99,6 +102,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
     this.onAbout,
   });
   final SettingsLabels labels;
+  final ProfileWithServer? activeProfile;
   final VoidCallback? onManageSitesAndProfiles;
   final VoidCallback? onBlacklists;
   final VoidCallback? onBackupImport;
@@ -759,37 +763,53 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ]),
           _section(SettingsText.feed, [
             _nsfwBlurChoice(p),
-            _choice(
-                SettingsText.layout,
-                'layout',
-                p.feedConfig.layoutType,
-                {
-                  FeedLayoutType.masonry: l[SettingsText.masonry],
-                  FeedLayoutType.grid: l[SettingsText.grid],
-                },
-                (value) => controller.updateFeed((v) =>
-                    FeedSettingsOverrides(layoutType: value).applyTo(v))),
-            _choice(
-                SettingsText.columns,
-                'columns',
-                p.feedConfig.columnCount,
-                {
-                  for (final n in [2, 3, 4]) n: n.toString()
-                },
-                (value) => controller.updateFeed((v) =>
-                    FeedSettingsOverrides(columnCount: value).applyTo(v))),
-            _toggle(
-                SettingsText.hideBookmarked,
-                'hideBookmarked',
-                p.feedConfig.hideBookmarked,
-                (value) => controller.updateFeed((v) =>
-                    FeedSettingsOverrides(hideBookmarked: value).applyTo(v))),
-            _toggle(
-                SettingsText.hideViewed,
-                'hideViewed',
-                p.feedConfig.hideViewed,
-                (value) => controller.updateFeed((v) =>
-                    FeedSettingsOverrides(hideViewed: value).applyTo(v))),
+            Column(children: [
+              _choice(
+                  SettingsText.layout,
+                  'layout',
+                  p.feedConfig.layoutType,
+                  {
+                    FeedLayoutType.masonry: l[SettingsText.masonry],
+                    FeedLayoutType.grid: l[SettingsText.grid],
+                  },
+                  (value) => controller.updateFeed((v) =>
+                      FeedSettingsOverrides(layoutType: value).applyTo(v))),
+              FeedSettingSource(FeedSettingField.layoutType,
+                  profile: widget.activeProfile, globalEditor: true),
+            ]),
+            Column(children: [
+              _choice(
+                  SettingsText.columns,
+                  'columns',
+                  p.feedConfig.columnCount,
+                  {
+                    for (final n in [2, 3, 4]) n: n.toString()
+                  },
+                  (value) => controller.updateFeed((v) =>
+                      FeedSettingsOverrides(columnCount: value).applyTo(v))),
+              FeedSettingSource(FeedSettingField.columnCount,
+                  profile: widget.activeProfile, globalEditor: true),
+            ]),
+            Column(children: [
+              _toggle(
+                  SettingsText.hideBookmarked,
+                  'hideBookmarked',
+                  p.feedConfig.hideBookmarked,
+                  (value) => controller.updateFeed((v) =>
+                      FeedSettingsOverrides(hideBookmarked: value).applyTo(v))),
+              FeedSettingSource(FeedSettingField.hideBookmarked,
+                  profile: widget.activeProfile, globalEditor: true),
+            ]),
+            Column(children: [
+              _toggle(
+                  SettingsText.hideViewed,
+                  'hideViewed',
+                  p.feedConfig.hideViewed,
+                  (value) => controller.updateFeed((v) =>
+                      FeedSettingsOverrides(hideViewed: value).applyTo(v))),
+              FeedSettingSource(FeedSettingField.hideViewed,
+                  profile: widget.activeProfile, globalEditor: true),
+            ]),
             _toggle(
                 SettingsText.showMediaBadges,
                 'showMediaBadges',

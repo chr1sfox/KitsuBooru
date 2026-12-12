@@ -9,6 +9,16 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../models/viewer_models.dart';
+import '../../../core/providers/core_providers.dart';
+
+final viewerBookmarkProvider =
+    StreamProvider.autoDispose.family<bool, (int, String)>((ref, key) {
+  final dao = ref.watch(bookmarksDaoProvider);
+  final query = dao.select(dao.bookmarks)
+    ..where((b) => b.profileId.equals(key.$1))
+    ..where((b) => b.postId.equals(key.$2));
+  return query.watchSingleOrNull().map((row) => row != null).distinct();
+});
 
 final viewerSettingsProvider =
     NotifierProvider<ViewerSettingsController, ViewerSettings>(

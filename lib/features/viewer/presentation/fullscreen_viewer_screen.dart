@@ -130,20 +130,32 @@ class _FullscreenViewerScreenState
     }
   }
 
-  bool _isBookmarked(BooruPost post) =>
-      _bookmarks[post.postId] ?? widget.args.isBookmarked?.call(post) ?? false;
+  bool _isBookmarked(BooruPost post) {
+    if (widget.args.watchBookmarks && mounted && post.postId == _post.postId) {
+      final saved = ref
+          .read(viewerBookmarkProvider((widget.args.profileId, post.postId)))
+          .valueOrNull;
+      if (saved != null) return saved;
+    }
+    return _bookmarks[post.postId] ??
+        widget.args.isBookmarked?.call(post) ??
+        false;
+  }
 
-  Future<void> _bookmark(BooruPost post) async {
+  Future<bool> _bookmark(BooruPost post) async {
     final action = widget.args.onToggleBookmark;
-    if (action == null || !_bookmarkPending.add(post.postId)) return;
+    if (action == null || !_bookmarkPending.add(post.postId)) return false;
+    var changed = false;
     final before = _isBookmarked(post);
     setState(() {});
     await _run(() async {
       await action(post);
+      changed = true;
       if (mounted) setState(() => _bookmarks[post.postId] = !before);
     });
     _bookmarkPending.remove(post.postId);
     if (mounted) setState(() {});
+    return changed;
   }
 
   Future<void> _handleLongPress(
@@ -156,8 +168,8 @@ class _FullscreenViewerScreenState
             _bookmarkPending.contains(post.postId)) return;
         unawaited(HapticFeedback.lightImpact());
         final wasBookmarked = _isBookmarked(post);
-        await _bookmark(post);
-        if (!mounted || _isBookmarked(post) == wasBookmarked) return;
+        final changed = await _bookmark(post);
+        if (!mounted || !changed) return;
         final l = AppLocalizations.of(context);
         final messenger = ScaffoldMessenger.of(context);
         messenger.hideCurrentSnackBar();
@@ -839,6 +851,9 @@ class _FullscreenViewerScreenState
     final post = _post;
     final source = post.sourceUrl;
     final external = ref.watch(viewerExternalActionsProvider);
+    if (widget.args.watchBookmarks) {
+      ref.watch(viewerBookmarkProvider((widget.args.profileId, post.postId)));
+    }
     final dockForeground = colors.brightness == Brightness.dark
         ? colors.onSurface
         : colors.surface;
@@ -867,6 +882,7 @@ class _FullscreenViewerScreenState
                   : const PageScrollPhysics(),
               itemCount: widget.args.posts.length,
               onPageChanged: (index) {
+                widget.args.onViewed?.call(widget.args.posts[index].postId);
                 setState(() {
                   _index = index;
                   _zoomed = false;

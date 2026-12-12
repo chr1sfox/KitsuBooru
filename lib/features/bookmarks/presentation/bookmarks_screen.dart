@@ -11,6 +11,7 @@ import '../../feed/presentation/post_grid_card.dart'
     show MediaTypeBadge, isUsableGridImageUrl, isAvifGridImageUrl;
 import '../../search/presentation/tag_search_composer.dart';
 import '../../search/utils/search_query_utils.dart';
+import '../../search/providers/active_profile_provider.dart';
 import '../../settings/settings.dart';
 import '../models/bookmark_models.dart';
 import '../providers/bookmarks_providers.dart';
@@ -85,7 +86,18 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
     final value = ref.watch(bookmarksControllerProvider);
     final controller = ref.read(bookmarksControllerProvider.notifier);
     final settings = ref.watch(kitsuSettingsControllerProvider).valueOrNull;
-    final config = settings?.feedConfig ?? const FeedViewConfig();
+    final active = ref.watch(activeProfileProvider).valueOrNull;
+    final filter = value.valueOrNull?.filter;
+    final profileId = filter?.selectedProfileId ??
+        (filter?.selectedServerId == null ||
+                filter?.selectedServerId == active?.server.id
+            ? active?.profile.id
+            : null);
+    final config = (profileId == null
+            ? null
+            : ref.watch(effectiveFeedConfigProvider(profileId)).valueOrNull) ??
+        settings?.feedConfig ??
+        const FeedViewConfig();
     final blurMode = settings?.nsfwBlurMode ?? NsfwBlurMode.off;
     final isGrid = config.layoutType == FeedLayoutType.grid;
     return Scaffold(
@@ -335,7 +347,11 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                     )
                   else
                     SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 108),
+                      padding: EdgeInsets.fromLTRB(
+                          8 + config.cardPadding,
+                          8 + config.cardPadding,
+                          8 + config.cardPadding,
+                          108 + config.cardPadding),
                       sliver: SliverMainAxisGroup(slivers: [
                         SliverMasonryGrid.count(
                           crossAxisCount: config.columnCount,
@@ -358,6 +374,7 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                                     blurred: shouldBlurPostRating(
                                         post.rating, blurMode),
                                     showMediaBadges: config.showMediaBadges,
+                                    borderRadius: config.borderRadius,
                                     media: data.media[(
                                       entry.bookmark.profileId,
                                       entry.bookmark.postId
@@ -524,6 +541,7 @@ class BookmarkScreenTile extends StatefulWidget {
       required this.selected,
       this.blurred = false,
       this.showMediaBadges = true,
+      this.borderRadius = 14,
       required this.onTap,
       required this.onLongPress,
       required this.onRetry,
@@ -534,6 +552,7 @@ class BookmarkScreenTile extends StatefulWidget {
   final bool selected;
   final bool blurred;
   final bool showMediaBadges;
+  final double borderRadius;
   final BookmarkMediaState? media;
   final VoidCallback onTap, onLongPress, onRetry, onLoadError;
 
@@ -613,7 +632,8 @@ class _BookmarkScreenTileState extends State<BookmarkScreenTile> {
                 : Icons.image_not_supported_outlined;
     return Card(
         margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(widget.borderRadius)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
             onTap: widget.onTap,
@@ -647,7 +667,9 @@ class _BookmarkScreenTileState extends State<BookmarkScreenTile> {
                         : url,
                     memCacheWidth: size,
                     fit: BoxFit.cover,
-                    fadeInDuration: const Duration(milliseconds: 120),
+                    fadeInDuration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 120),
                     fadeOutDuration: Duration.zero,
                     placeholder: (_, __) =>
                         ColoredBox(color: colors.surfaceContainerHighest),

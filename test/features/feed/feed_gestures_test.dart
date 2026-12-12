@@ -169,9 +169,12 @@ void main() {
     await tester.tap(find.byKey(const Key('filter-display')));
     await tester.pumpAndSettle();
     final select = find.byKey(const Key('feed-start-select'));
-    await tester.scrollUntilVisible(select, 200,
-        scrollable: find.descendant(
-            of: find.byType(BottomSheet), matching: find.byType(Scrollable)));
+    await tester.dragUntilVisible(
+        select.hitTestable(),
+        find.descendant(
+            of: find.byType(BottomSheet), matching: find.byType(Scrollable)),
+        const Offset(0, -160));
+    await tester.pumpAndSettle();
     await tester.tap(select);
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsNothing);

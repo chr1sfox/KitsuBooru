@@ -336,7 +336,9 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
           memCacheWidth:
               widget.quality == ViewerQuality.sample ? decodeWidth : null,
           fit: BoxFit.contain,
-          fadeInDuration: const Duration(milliseconds: 120),
+          fadeInDuration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 120),
           fadeOutDuration: Duration.zero,
           progressIndicatorBuilder: (_, __, progress) => Center(
               child: CircularProgressIndicator(value: progress.progress)),

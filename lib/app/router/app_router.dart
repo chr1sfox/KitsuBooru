@@ -86,15 +86,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(routes: [
             GoRoute(
                 path: AppRoutes.settings,
-                builder: (context, _) => SettingsScreen(
-                      labels: settingsLabels(AppLocalizations.of(context)),
-                      onManageSitesAndProfiles: () =>
-                          context.push(AppRoutes.profiles),
-                      onBlacklists: () => context.push(AppRoutes.blacklists),
-                      onBackupImport: () =>
-                          context.push(AppRoutes.importBackup),
-                      onKitsuBackup: () => context.push(AppRoutes.kitsuBackup),
-                    ))
+                builder: (context, _) => Consumer(
+                    builder: (context, ref, _) => SettingsScreen(
+                          activeProfile:
+                              ref.watch(activeProfileProvider).valueOrNull,
+                          labels: settingsLabels(AppLocalizations.of(context)),
+                          onManageSitesAndProfiles: () =>
+                              context.push(AppRoutes.profiles),
+                          onBlacklists: () =>
+                              context.push(AppRoutes.blacklists),
+                          onBackupImport: () =>
+                              context.push(AppRoutes.importBackup),
+                          onKitsuBackup: () =>
+                              context.push(AppRoutes.kitsuBackup),
+                        )))
           ]),
         ],
       ),
@@ -257,6 +262,10 @@ class _NavigationShellState extends ConsumerState<_NavigationShell> {
             t.status == DownloadStatus.downloading ||
             t.status == DownloadStatus.queued)
         .length;
+    final reduceMotion = ref.watch(kitsuSettingsControllerProvider
+        .select((p) => p.valueOrNull?.reduceAnimations ?? false));
+    final dockDuration =
+        reduceMotion ? Duration.zero : const Duration(milliseconds: 220);
     return Scaffold(
       extendBody: true,
       body: NotificationListener<UserScrollNotification>(
@@ -279,11 +288,11 @@ class _NavigationShellState extends ConsumerState<_NavigationShell> {
         ignoring: !_dockVisible,
         child: AnimatedSlide(
           offset: _dockVisible ? Offset.zero : const Offset(0, 1.6),
-          duration: const Duration(milliseconds: 220),
+          duration: dockDuration,
           curve: Curves.easeOutCubic,
           child: AnimatedOpacity(
             opacity: _dockVisible ? 1 : 0,
-            duration: const Duration(milliseconds: 220),
+            duration: dockDuration,
             curve: Curves.easeOutCubic,
             child: SafeArea(
               top: false,
@@ -312,6 +321,8 @@ class _NavigationShellState extends ConsumerState<_NavigationShell> {
                               color: colors.outlineVariant.withOpacity(0.45)),
                         ),
                         child: NavigationBar(
+                          animationDuration:
+                              reduceMotion ? Duration.zero : null,
                           backgroundColor: Colors.transparent,
                           elevation: 0,
                           selectedIndex: widget.shell.currentIndex,

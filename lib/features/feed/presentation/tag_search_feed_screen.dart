@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:go_router/go_router.dart';
@@ -227,6 +228,19 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
     });
     final l = AppLocalizations.of(context);
     final posts = state.visiblePosts;
+    final selecting = state.selectedPostIds.isNotEmpty;
+    final selected =
+        posts.where((p) => state.selectedPostIds.contains(p.postId));
+    void download(Iterable<BooruPost> items) {
+      ref.read(downloadQueueControllerProvider.notifier).enqueuePosts(
+          profileId: id,
+          profileName: args.profile.profile.name,
+          siteName: args.profile.server.name,
+          apiType: args.profile.server.apiType,
+          baseUrl: args.profile.server.baseUrl,
+          posts: items);
+    }
+
     Widget card(BuildContext context, int index) {
       final post = posts[index];
       return AspectRatio(
@@ -240,6 +254,7 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
             apiType: args.profile.server.apiType,
             baseUrl: args.profile.server.baseUrl,
             showMediaBadges: config.showMediaBadges,
+            borderRadius: config.borderRadius,
             columnCount: config.columnCount,
             thumbnailQuality:
                 viewerSettings?.defaultQuality == ViewerQuality.original
@@ -252,17 +267,50 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
             blurred: shouldBlurPostRating(
                 post.rating, prefs?.nsfwBlurMode ?? NsfwBlurMode.off),
             bookmarked: bookmarks.contains(post.postId),
-            selected: false,
+            selected: state.selectedPostIds.contains(post.postId),
             onBookmark: () => unawaited(_run(
                 () => ref.read(feedActionsProvider).toggleBookmark(id, post))),
-            onLongPress: () => _info(post),
+            onLongPress: () {
+              if (!selecting) unawaited(HapticFeedback.lightImpact());
+              switch (selecting
+                  ? FeedLongPressAction.select
+                  : prefs?.feedLongPressAction ?? FeedLongPressAction.select) {
+                case FeedLongPressAction.select:
+                  controller.toggleSelection(post.postId);
+                case FeedLongPressAction.bookmark:
+                  unawaited(_run(() async {
+                    await ref
+                        .read(feedActionsProvider)
+                        .toggleBookmark(id, post);
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(this.context)
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(SnackBar(
+                        content: Text(bookmarks.contains(post.postId)
+                            ? l.bookmarkRemovedToast
+                            : l.bookmarkAddedToast),
+                        behavior: SnackBarBehavior.floating,
+                        duration: const Duration(milliseconds: 1400),
+                      ));
+                  }));
+                case FeedLongPressAction.download:
+                  download([post]);
+                case FeedLongPressAction.info:
+                  _info(post);
+              }
+            },
             onTap: () {
+              if (selecting) {
+                controller.toggleSelection(post.postId);
+                return;
+              }
               controller.markPostViewed(post.postId);
               context.push(AppRoutes.viewer,
                   extra: collectionViewerArgs(
                       context: context,
                       ref: ref,
                       profile: args.profile,
+                      onViewed: controller.markPostViewed,
                       posts: posts,
                       index: index,
                       bookmarkedIds: bookmarks,
@@ -278,6 +326,28 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
           title: Text(_tags.isEmpty ? l.feedTitle : _tags.join(' '),
               maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
+            if (selecting) ...[
+              IconButton(
+                  tooltip: l.selectionClear,
+                  icon: const Icon(Icons.close),
+                  onPressed: controller.clearSelection),
+              IconButton(
+                  tooltip: l.bulkBookmark,
+                  icon: const Icon(Icons.bookmark_add_outlined),
+                  onPressed: () => _run(() async {
+                        await ref
+                            .read(feedActionsProvider)
+                            .bookmarkPosts(id, selected.toList());
+                        if (mounted) controller.clearSelection();
+                      })),
+              IconButton(
+                  tooltip: l.bulkDownload,
+                  icon: const Icon(Icons.download_rounded),
+                  onPressed: () {
+                    download(selected);
+                    controller.clearSelection();
+                  }),
+            ],
             IconButton(
                 key: const Key('tag-feed-filters'),
                 tooltip: l.filterDisplay,
@@ -337,11 +407,11 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
                             : controller.loadInitial,
                         child: Text(l.actionRetry)),
                   ]))
-                else if (posts.isEmpty)
+                else if (posts.isEmpty && !state.hasMore)
                   SliverFillRemaining(
                       hasScrollBody: false,
                       child: Center(child: Text(l.feedEmpty))),
-                if (posts.isNotEmpty &&
+                if (_started &&
                     state.error == null &&
                     state.hasMore &&
                     !state.isLoadingInitial &&
@@ -350,16 +420,10 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
                       child: TextButton(
                           onPressed: controller.loadMore,
                           child: Text(l.feedContinue))),
-                if (posts.isNotEmpty)
+                if (posts.isNotEmpty && !selecting)
                   SliverToBoxAdapter(
                       child: TextButton.icon(
-                          onPressed: () => ref
-                              .read(downloadQueueControllerProvider.notifier)
-                              .enqueuePosts(
-                                  profileId: id,
-                                  profileName: args.profile.profile.name,
-                                  siteName: args.profile.server.name,
-                                  posts: posts),
+                          onPressed: () => download(posts),
                           icon: const Icon(Icons.download_rounded),
                           label: Text(l.bulkDownload))),
               ])),

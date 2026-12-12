@@ -47,6 +47,17 @@ final StateNotifierProviderFamily<FeedController, FeedState, int>
     adapterResolver: () =>
         ref.read(booruAdapterForProfileProvider(profileId).future),
     sessionsDao: sessionsDao,
+    rawQuery: () => ref
+        .read(profileSearchControllerProvider(profileId))
+        .valueOrNull
+        ?.rawQuery,
+    retentionLimit: () =>
+        ref
+            .read(kitsuSettingsControllerProvider)
+            .valueOrNull
+            ?.ramBudgetConfig
+            .maxRetainedFeedPosts ??
+        1500,
     postFilter: ref.watch(feedPostFilterProvider),
   );
   var disposed = false;

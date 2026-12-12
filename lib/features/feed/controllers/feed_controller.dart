@@ -22,6 +22,8 @@ class FeedController extends StateNotifier<FeedState> {
     required FeedAdapterResolver adapterResolver,
     required FeedSessionsDao sessionsDao,
     FeedPostFilter? postFilter,
+    this.rawQuery,
+    this.retentionLimit,
     this.ramBudget = const RamBudgetConfig(),
     this.pageSize = 40,
     this.maxAutoSkipPages = 5,
@@ -32,6 +34,9 @@ class FeedController extends StateNotifier<FeedState> {
         super(FeedState(profileId: profileId));
 
   final FeedAdapterResolver _adapterResolver;
+  final String? Function()? rawQuery;
+  // Only live main feeds slide the window. Tag routes stop at their cap.
+  final int Function()? retentionLimit;
   final FeedSessionsDao _sessionsDao;
   final FeedPostFilter _postFilter;
   final RamBudgetConfig ramBudget;
@@ -277,6 +282,7 @@ class FeedController extends StateNotifier<FeedState> {
   }
 
   void markPostViewed(String postId) {
+    if (_disposed || state.viewedPostIds.contains(postId)) return;
     state = state.copyWith(
         viewedPostIds: Set.unmodifiable({...state.viewedPostIds, postId}));
     _reapplyFilters();
@@ -312,8 +318,8 @@ class FeedController extends StateNotifier<FeedState> {
   Future<void> saveSession() async {
     final profileId = state.profileId;
     if (profileId == null) return;
-    await _sessionsDao.upsertSession(
-        _sessionCodec.encode(profileId: profileId, state: state));
+    await _sessionsDao.upsertSession(_sessionCodec.encode(
+        profileId: profileId, state: state, rawQuery: rawQuery?.call()));
   }
 
   /// Loads fresh newest posts for the profile's restored search query, sort
@@ -401,8 +407,8 @@ class FeedController extends StateNotifier<FeedState> {
     final removed = current.length - limit;
     final retained = List<BooruPost>.unmodifiable(current.sublist(removed));
     final retainedIds = retained.map((post) => post.postId).toSet();
-    final keepAnchor = state.anchorPostId != null &&
-        retainedIds.contains(state.anchorPostId);
+    final keepAnchor =
+        state.anchorPostId != null && retainedIds.contains(state.anchorPostId);
     _trimmedFrontCount += removed;
     _trimRevision++;
     final filtered = _computeFilter(retained);
@@ -497,9 +503,11 @@ class FeedController extends StateNotifier<FeedState> {
           _nextRequest(adapter, token, forceInitialPage: replacingFirstPage);
       final page = await adapter.fetchPosts(request);
       if (!_isCurrent(token)) return;
-      final basePosts = replacingFirstPage ? const <BooruPost>[] : state.rawPosts;
+      final basePosts =
+          replacingFirstPage ? const <BooruPost>[] : state.rawPosts;
       final previousCursor = replacingFirstPage ? null : state.nextCursor;
-      final filter = (_runtimePostFilter ?? _postFilter)(basePosts + page.posts);
+      final filter =
+          (_runtimePostFilter ?? _postFilter)(basePosts + page.posts);
       var hasMore = page.hasMore;
       var nextCursor = page.nextCursor;
       var nextPage = page.nextPage;
@@ -514,7 +522,7 @@ class FeedController extends StateNotifier<FeedState> {
         nextCursor = outcome.nextCursor?.toString();
         nextPage = _gelbooruPaginator!.nextPage;
         loopGuard = loopGuard || outcome.stoppedByLoopGuard;
-      } else if (_usesIdCursor(adapter.apiType)) {
+      } else if (_usesIdCursor(adapter.apiType) && page.nextCursor != null) {
         final oldId = int.tryParse(previousCursor ?? '');
         final newId = page.rawMinPostId ??
             GelbooruCursorPaginator.computeRawMinPostId(page.posts);
@@ -539,8 +547,6 @@ class FeedController extends StateNotifier<FeedState> {
       if (replacingFirstPage) {
         _trimmedFrontCount = 0;
       }
-      // Append-only during live pagination so leading indices never shift
-      // mid-scroll; decoded bitmaps stay bounded by Flutter's ImageCache.
       final mergedRaw =
           List<BooruPost>.unmodifiable(_mergeUnique(basePosts, page.posts));
       final filtered = _computeFilter(mergedRaw);
@@ -563,6 +569,10 @@ class FeedController extends StateNotifier<FeedState> {
         clearError: true,
       );
       fetchedPages++;
+      final limit = retentionLimit?.call();
+      if (limit != null && mergedRaw.length > limit) {
+        trimRetainedPosts(maxPosts: limit);
+      }
       await saveSession();
 
       final rawCount = page.rawPostCount;
@@ -593,7 +603,9 @@ class FeedController extends StateNotifier<FeedState> {
         mode == BooruPaginationMode.tokenCursor;
     return FeedPageRequest(
       tags: state.queryTags,
-      page: forceInitialPage || idCursor ? 1 : state.nextPage ?? 1,
+      page: forceInitialPage || (idCursor && state.nextCursor != null)
+          ? 1
+          : state.nextPage ?? 1,
       cursor: forceInitialPage ? null : (idCursor ? state.nextCursor : null),
       limit: pageSize,
       sortOrder: state.sortOrder,

@@ -45,21 +45,18 @@ class FeedSessionCodec {
   final RamBudgetConfig config;
 
   FeedSessionsCompanion encode(
-      {required int profileId, required FeedState state}) {
-    final snapshotLimit = config.maxSessionSnapshotPosts < 0
-        ? 0
-        : config.maxSessionSnapshotPosts;
+      {required int profileId, required FeedState state, String? rawQuery}) {
+    final snapshotLimit =
+        config.maxSessionSnapshotPosts < 0 ? 0 : config.maxSessionSnapshotPosts;
     final totalPosts = state.rawPosts.length;
     final startIndex =
         totalPosts > snapshotLimit ? totalPosts - snapshotLimit : 0;
-    final retainedPosts = startIndex == 0
-        ? state.rawPosts
-        : state.rawPosts.sublist(startIndex);
+    final retainedPosts =
+        startIndex == 0 ? state.rawPosts : state.rawPosts.sublist(startIndex);
     final truncatedFromFront = startIndex > 0;
     final droppedAllPosts = totalPosts > 0 && retainedPosts.isEmpty;
 
-    final boundedPosts =
-        retainedPosts.map(_encodePost).toList(growable: false);
+    final boundedPosts = retainedPosts.map(_encodePost).toList(growable: false);
     final nextCursor = droppedAllPosts ? null : state.nextCursor;
     final nextPage = droppedAllPosts ? 1 : state.nextPage;
     final hasMore = droppedAllPosts ? true : state.hasMore;
@@ -82,7 +79,7 @@ class FeedSessionCodec {
     };
     return FeedSessionsCompanion.insert(
       profileId: profileId,
-      searchQuery: Value(state.queryTags.join(' ')),
+      searchQuery: Value(rawQuery ?? state.queryTags.join(' ')),
       sortMode: Value(state.sortOrder.name),
       filtersJson: Value(jsonEncode(filters)),
       paginationCursor: Value(nextCursor),
@@ -107,9 +104,8 @@ class FeedSessionCodec {
       final snapshotLimit = config.maxSessionSnapshotPosts < 0
           ? 0
           : config.maxSessionSnapshotPosts;
-      final rawStart = rawPosts.length > snapshotLimit
-          ? rawPosts.length - snapshotLimit
-          : 0;
+      final rawStart =
+          rawPosts.length > snapshotLimit ? rawPosts.length - snapshotLimit : 0;
       for (final raw in rawPosts.sublist(rawStart)) {
         if (raw is Map) {
           final post = _decodePost(Map<String, dynamic>.from(raw));

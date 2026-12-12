@@ -6,6 +6,7 @@ import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/router/app_router.dart';
 import '../../settings/settings.dart';
+import '../../settings/presentation/feed_setting_source.dart';
 import '../../../core/booru/booru.dart';
 import '../../../core/models/auth_type.dart';
 import '../../../l10n/generated/app_localizations.dart';
@@ -33,6 +34,71 @@ class FeedScreen extends ConsumerStatefulWidget {
 class _FeedScreenState extends ConsumerState<FeedScreen> {
   final _scroll = ScrollController();
   bool _scrollRestored = false;
+  bool _compensatingTrim = false;
+  double _pendingShift = 0;
+  int _lastTrim = 0;
+
+  // Match the grid's column placement so a retained post near the top
+  // stays at the same height when preceding pages leave the RAM window.
+  void _preservePosition(
+      FeedState? old, FeedState next, FeedViewConfig config) {
+    final revision = controller.trimRevision;
+    if (_lastTrim == revision) return;
+    _lastTrim = revision;
+    if (old == null || !_scroll.hasClients || _scroll.offset <= 0) return;
+    final before = old.isShowingHidden ? old.rawPosts : old.visiblePosts;
+    final after = next.isShowingHidden ? next.rawPosts : next.visiblePosts;
+    final removed = before.length - after.length;
+    if (removed <= 0 ||
+        after.isEmpty ||
+        before[removed].postId != after.first.postId) return;
+
+    final columns = config.columnCount;
+    final spacing = config.cardSpacing;
+    final viewport = _scroll.position.context.storageContext.size;
+    if (viewport == null) return;
+    final width =
+        (viewport.width - 2 * config.cardPadding - (columns - 1) * spacing) /
+            columns;
+    if (width <= 0) return;
+    final heights = List.filled(columns, 0.0);
+    double place(BooruPost post) {
+      var column = 0;
+      for (var i = 1; i < columns; i++) {
+        if (heights[i] < heights[column]) column = i;
+      }
+      final top = heights[column];
+      final ratio =
+          config.layoutType == FeedLayoutType.grid ? 1 : post.aspectRatio ?? 1;
+      heights[column] += width / ratio + spacing;
+      return top;
+    }
+
+    var anchor = 0;
+    var oldTop = 0.0;
+    for (; anchor < before.length; anchor++) {
+      oldTop = place(before[anchor]);
+      if (anchor >= removed && oldTop >= _scroll.offset - _pendingShift) break;
+    }
+    heights.fillRange(0, columns, 0);
+    var newTop = 0.0;
+    for (final post in after.take(anchor - removed + 1)) {
+      newTop = place(post);
+    }
+    _pendingShift += oldTop - newTop;
+    if (_compensatingTrim) return;
+    _compensatingTrim = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) {
+        final target = (_scroll.offset - _pendingShift)
+            .clamp(0.0, _scroll.position.maxScrollExtent);
+        _scroll.jumpTo(target);
+      }
+      _pendingShift = 0;
+      _compensatingTrim = false;
+    });
+  }
+
   bool _atScrollEnd = false;
   Timer? _saveTimer;
   int get id => widget.profile.profile.id;
@@ -46,7 +112,8 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       if (!_scroll.hasClients) return;
       final position = _scroll.position;
       final state = ref.read(feedControllerProvider(id));
-      if (position.pixels >= position.maxScrollExtent - 600 &&
+      if (!_compensatingTrim &&
+          position.pixels >= position.maxScrollExtent - 600 &&
           state.error == null &&
           !state.autoSkipStoppedByLimit) {
         unawaited(controller.loadMore());
@@ -385,6 +452,9 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        Text(l.feedProfileHint,
+                            style: theme.textTheme.bodySmall),
+                        const SizedBox(height: 8),
                         SegmentedButton<FeedLayoutType>(
                           key: const Key('layout-toggle'),
                           segments: [
@@ -408,7 +478,9 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                                     'layoutType': selection.single.name,
                                   })),
                         ),
-                        const SizedBox(height: 16),
+                        FeedSettingSource(FeedSettingField.layoutType,
+                            profile: widget.profile),
+                        const SizedBox(height: 8),
                         SegmentedButton<int>(
                           key: const Key('feed-columns'),
                           segments: [
@@ -426,6 +498,8 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                                     'columnCount': selection.single,
                                   })),
                         ),
+                        FeedSettingSource(FeedSettingField.columnCount,
+                            profile: widget.profile),
                       ],
                     ),
                   ),
@@ -464,6 +538,11 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                           FeedSettingsOverrides.fromJson(
                               {...v.toJson(), 'hideBookmarked': value})),
                     ),
+                    Padding(
+                        padding: const EdgeInsets.only(left: 64),
+                        child: FeedSettingSource(
+                            FeedSettingField.hideBookmarked,
+                            profile: widget.profile)),
                     Divider(
                         height: 1,
                         thickness: 0.5,
@@ -481,6 +560,10 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                           FeedSettingsOverrides.fromJson(
                               {...v.toJson(), 'hideViewed': value})),
                     ),
+                    Padding(
+                        padding: const EdgeInsets.only(left: 64),
+                        child: FeedSettingSource(FeedSettingField.hideViewed,
+                            profile: widget.profile)),
                     Divider(
                         height: 1,
                         thickness: 0.5,
@@ -544,6 +627,8 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         const FeedViewConfig();
     final bypassed = ref.watch(blacklistSessionBypassProvider(id));
     final state = ref.watch(feedControllerProvider(id));
+    ref.listen(feedControllerProvider(id),
+        (old, next) => _preservePosition(old, next, config));
     final adapter = ref.watch(booruAdapterForProfileProvider(id));
     final blacklist = ref.watch(effectiveBlacklistProvider(id));
     final search = ref.watch(profileSearchControllerProvider(id));
@@ -556,6 +641,14 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         unawaited(_applyQuery(''));
       }
       if (_scroll.hasClients && _scroll.offset > 0) {
+        if (ref
+                .read(kitsuSettingsControllerProvider)
+                .valueOrNull
+                ?.reduceAnimations ==
+            true) {
+          _scroll.jumpTo(0);
+          return;
+        }
         unawaited(_scroll.animateTo(0,
             duration: const Duration(milliseconds: 280),
             curve: Curves.easeOutCubic));
@@ -668,6 +761,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
               apiType: state.apiType,
               baseUrl: widget.profile.server.baseUrl,
               showMediaBadges: config.showMediaBadges,
+              borderRadius: config.borderRadius,
               thumbnailQuality: preferredGridQuality,
               columnCount: config.columnCount,
               maxThumbnailDecodePx: maxDecodePx,
@@ -716,6 +810,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                         context: context,
                         ref: ref,
                         profile: widget.profile,
+                        onViewed: controller.markPostViewed,
                         posts: posts,
                         index: index,
                         bookmarkedIds: bookmarks,
@@ -1017,30 +1112,30 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                             )
                           else ...[
                             SliverPadding(
-                              padding: const EdgeInsets.all(4),
-                              sliver:
-                                  config.layoutType == FeedLayoutType.masonry
-                                      ? SliverMasonryGrid.count(
-                                          key: const Key('masonry-feed'),
-                                          crossAxisCount: config.columnCount,
-                                          mainAxisSpacing: 4,
-                                          crossAxisSpacing: 4,
-                                          childCount: posts.length,
-                                          itemBuilder: card,
-                                        )
-                                      : SliverGrid(
-                                          key: const Key('regular-feed'),
-                                          gridDelegate:
-                                              SliverGridDelegateWithFixedCrossAxisCount(
-                                            crossAxisCount: config.columnCount,
-                                            mainAxisSpacing: 4,
-                                            crossAxisSpacing: 4,
-                                          ),
-                                          delegate: SliverChildBuilderDelegate(
-                                            card,
-                                            childCount: posts.length,
-                                          ),
-                                        ),
+                              padding: EdgeInsets.all(config.cardPadding),
+                              sliver: config.layoutType ==
+                                      FeedLayoutType.masonry
+                                  ? SliverMasonryGrid.count(
+                                      key: const Key('masonry-feed'),
+                                      crossAxisCount: config.columnCount,
+                                      mainAxisSpacing: config.cardSpacing,
+                                      crossAxisSpacing: config.cardSpacing,
+                                      childCount: posts.length,
+                                      itemBuilder: card,
+                                    )
+                                  : SliverGrid(
+                                      key: const Key('regular-feed'),
+                                      gridDelegate:
+                                          SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: config.columnCount,
+                                        mainAxisSpacing: config.cardSpacing,
+                                        crossAxisSpacing: config.cardSpacing,
+                                      ),
+                                      delegate: SliverChildBuilderDelegate(
+                                        card,
+                                        childCount: posts.length,
+                                      ),
+                                    ),
                             ),
                             if (posts.isEmpty)
                               SliverFillRemaining(
@@ -1079,9 +1174,9 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                                                     l.feedEmpty,
                                                     textAlign: TextAlign.center,
                                                   ),
-                                                  if (state
-                                                          .autoSkipStoppedByLimit &&
-                                                      state.hasMore) ...[
+                                                  if (state.hasMore &&
+                                                      !state.isLoadingMore &&
+                                                      !state.isRefreshing) ...[
                                                     const SizedBox(height: 8),
                                                     TextButton(
                                                       key: const Key(

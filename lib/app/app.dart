@@ -84,14 +84,11 @@ class _KitsuAppState extends ConsumerState<KitsuApp>
             ref.read(privacyPlatformServiceProvider).setFlagSecure(enabled));
       }
     }, fireImmediately: true);
-    ref.listenManual(
-        kitsuSettingsControllerProvider.select((s) {
-          final p = s.valueOrNull;
-          if (p == null) return null;
-          return p.hideInRecentsEnabled ||
-              p.appLockEnabled ||
-              p.flagSecureEnabled;
-        }), (_, recentsProtected) {
+    ref.listenManual(kitsuSettingsControllerProvider.select((s) {
+      final p = s.valueOrNull;
+      if (p == null) return null;
+      return p.hideInRecentsEnabled || p.appLockEnabled || p.flagSecureEnabled;
+    }), (_, recentsProtected) {
       if (recentsProtected != null) {
         unawaited(ref
             .read(privacyPlatformServiceProvider)
@@ -285,21 +282,26 @@ class _KitsuAppState extends ConsumerState<KitsuApp>
             systemNavigationBarIconBrightness:
                 dark ? Brightness.light : Brightness.dark,
           ),
-          child: Stack(fit: StackFit.expand, children: [
-            if (_hasUnlockedOnce)
-              TickerMode(
-                enabled: !obscured,
-                child: Offstage(
-                  offstage: obscured,
-                  child: child ?? const SizedBox.shrink(),
-                ),
-              ),
-            if (obscured && !showRecentsCurtain)
-              ColoredBox(color: Theme.of(context).colorScheme.surface),
-            if (showRecentsCurtain)
-              PrivacyRecentsCurtain(appLockEnabled: appLockEnabled),
-            if (isLocked && lockState.initialized) const PrivacyLockOverlay(),
-          ]),
+          child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                  disableAnimations: appearance.reduceAnimations ||
+                      MediaQuery.disableAnimationsOf(context)),
+              child: Stack(fit: StackFit.expand, children: [
+                if (_hasUnlockedOnce)
+                  TickerMode(
+                    enabled: !obscured,
+                    child: Offstage(
+                      offstage: obscured,
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  ),
+                if (obscured && !showRecentsCurtain)
+                  ColoredBox(color: Theme.of(context).colorScheme.surface),
+                if (showRecentsCurtain)
+                  PrivacyRecentsCurtain(appLockEnabled: appLockEnabled),
+                if (isLocked && lockState.initialized)
+                  const PrivacyLockOverlay(),
+              ])),
         );
       },
     );

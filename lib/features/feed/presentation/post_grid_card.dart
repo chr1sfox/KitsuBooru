@@ -32,6 +32,7 @@ class PostGridCard extends StatelessWidget {
       required this.apiType,
       this.baseUrl,
       this.showMediaBadges = true,
+      this.borderRadius = 14,
       this.thumbnailQuality = GridThumbnailQuality.medium,
       this.columnCount = 2,
       this.maxThumbnailDecodePx = 720,
@@ -47,6 +48,7 @@ class PostGridCard extends StatelessWidget {
   final BooruApiType apiType;
   final String? baseUrl;
   final bool showMediaBadges;
+  final double borderRadius;
   final GridThumbnailQuality thumbnailQuality;
   final int columnCount;
   final int maxThumbnailDecodePx;
@@ -119,7 +121,7 @@ class PostGridCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(borderRadius),
             side: BorderSide(
                 color: selected ? colors.primary : colors.outlineVariant,
                 width: selected ? 3 : 1)),
@@ -148,6 +150,12 @@ class PostGridCard extends StatelessWidget {
                 final (url, variant) = candidates[index];
                 return CachedNetworkImage(
                   imageUrl: url,
+                  fadeInDuration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 500),
+                  fadeOutDuration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 1000),
                   httpHeaders: buildMediaRequestHeaders(
                       apiType: apiType, baseUrl: baseUrl, mediaUrl: url),
                   cacheKey: apiType == BooruApiType.sankaku

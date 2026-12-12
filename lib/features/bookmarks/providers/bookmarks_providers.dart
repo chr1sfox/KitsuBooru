@@ -168,6 +168,8 @@ class BookmarksController extends AsyncNotifier<BookmarksState> {
           db.bookmarks,
           db.bookmarkFolders,
           db.bookmarkFolderItems,
+          db.blacklists,
+          db.blacklistRules,
           db.servers,
           db.profiles,
         ]))
@@ -183,6 +185,10 @@ class BookmarksController extends AsyncNotifier<BookmarksState> {
 
   void _onTableUpdates(Set<TableUpdate> updates) {
     if (_disposed || _internalDbMutations > 0) return;
+    if (state.valueOrNull?.filter.applyBlacklist != true &&
+        updates.every((u) =>
+            u.table == db.blacklists.actualTableName ||
+            u.table == db.blacklistRules.actualTableName)) return;
     if (_activeMediaRefreshes > 0 &&
         updates.every((u) =>
             u.table == db.bookmarks.actualTableName &&
@@ -523,8 +529,7 @@ class BookmarksController extends AsyncNotifier<BookmarksState> {
     }
 
     final generation = ++_generation;
-    final targetLimit =
-        latest.entries.length > pageSize ? latest.entries.length : pageSize;
+    final targetLimit = latest.offset > pageSize ? latest.offset : pageSize;
     // Reset only the query input. Keep the rendered pages intact until the
     // replacement is ready so the scroll extent never temporarily collapses.
     final reloaded = await _page(updated.copyWith(entries: [], offset: 0),

@@ -65,6 +65,8 @@ class ViewerLaunchArgs {
     required this.apiType,
     this.baseUrl,
     this.onToggleBookmark,
+    this.watchBookmarks = false,
+    this.onViewed,
     this.onDownloadPost,
     this.onSearchTag,
     this.onExcludeTag,
@@ -87,6 +89,8 @@ class ViewerLaunchArgs {
   final BooruApiType apiType;
   final String? baseUrl;
   final ViewerPostAction? onToggleBookmark;
+  final bool watchBookmarks;
+  final ValueChanged<String>? onViewed;
 
   /// Always receives the post with its original URL, irrespective of quality.
   final ViewerPostAction? onDownloadPost;
