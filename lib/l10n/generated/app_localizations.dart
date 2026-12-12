@@ -3214,6 +3214,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unable to clear site verification sessions.'**
   String get settingsSiteSessionsClearError;
+
+  /// No description provided for @profileOriginWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Changing the site or API address will clear this profile’s saved sign-in details. Save and sign in again on the new site?'**
+  String get profileOriginWarning;
+
+  /// No description provided for @feedProfileValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Profile · {value}'**
+  String feedProfileValue(Object value);
+
+  /// No description provided for @feedServerValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Site · {value}'**
+  String feedServerValue(Object value);
+
+  /// No description provided for @feedDefaultValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Default · {value}'**
+  String feedDefaultValue(Object value);
+
+  /// No description provided for @feedResetProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'Inherit'**
+  String get feedResetProfile;
+
+  /// No description provided for @feedResetServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset for site'**
+  String get feedResetServer;
+
+  /// No description provided for @feedResetServerConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Use the default for this setting for all profiles that inherit it from this site?'**
+  String get feedResetServerConfirm;
+
+  /// No description provided for @feedProfileHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Changes here apply to the current profile.'**
+  String get feedProfileHint;
+
+  /// No description provided for @settingOn.
+  ///
+  /// In en, this message translates to:
+  /// **'On'**
+  String get settingOn;
+
+  /// No description provided for @settingOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get settingOff;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

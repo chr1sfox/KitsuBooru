@@ -68,6 +68,16 @@ class ProfileManager {
         .toString();
   }
 
+  static bool changesOrigin(Server server, String baseUrl, String? apiUrl) {
+    String origin(String url) => Uri.parse(normalizeUrl(url)).origin;
+    final api = apiUrl == null || apiUrl.trim().isEmpty ? baseUrl : apiUrl;
+    return origin(server.baseUrl) != origin(baseUrl) ||
+        origin(server.apiUrl?.trim().isNotEmpty == true
+                ? server.apiUrl!
+                : server.baseUrl) !=
+            origin(api);
+  }
+
   Future<int> createProfile(
       {BooruSitePreset? preset,
       String? baseUrl,
@@ -156,110 +166,126 @@ class ProfileManager {
       List<String> alwaysIncludeTags = const []}) async {
     if (name.trim().isEmpty) throw ArgumentError('A name is required');
     final dao = ref.read(profilesDaoProvider);
-    final profile = await dao.getProfileById(profileId);
-    if (profile == null) throw StateError('Profile not found');
-    int serverId = profile.serverId;
-    if (baseUrl != null) {
-      final servers = ref.read(serversDaoProvider);
-      final current = await servers.getServerById(serverId);
-      if (current == null) throw StateError('Server not found');
-      final url = normalizeUrl(baseUrl);
-      final api =
-          apiUrl == null || apiUrl.trim().isEmpty ? null : normalizeUrl(apiUrl);
-      final type = apiType ?? current.apiType;
-      if (type == BooruApiType.unknown) {
-        throw ArgumentError('Unsupported engine');
-      }
-      if (url != current.baseUrl ||
-          api != current.apiUrl ||
-          type != current.apiType) {
-        final existing = await servers.getServerByBaseUrl(url);
-        final shared = (await dao.getProfilesByServer(serverId)).length > 1;
-        if (existing != null && existing.id != current.id) {
-          if (existing.apiType != type || existing.apiUrl != api) {
-            throw StateError(
-                'Site configuration conflicts with an existing server');
+    final db = ref.read(kitsuDatabaseProvider);
+    var changedOrigin = false;
+    late bool authTypeChanged;
+    await db.transaction(() async {
+      final profile = await dao.getProfileById(profileId);
+      if (profile == null) throw StateError('Profile not found');
+      int serverId = profile.serverId;
+      if (baseUrl != null) {
+        final servers = ref.read(serversDaoProvider);
+        final current = await servers.getServerById(serverId);
+        if (current == null) throw StateError('Server not found');
+        final url = normalizeUrl(baseUrl);
+        final api = apiUrl == null || apiUrl.trim().isEmpty
+            ? null
+            : normalizeUrl(apiUrl);
+        final type = apiType ?? current.apiType;
+        changedOrigin = changesOrigin(current, url, api);
+        if (changedOrigin && profile.secureStorageKey != null) {
+          // Never reuse a prefilled secret, even if the editor changed auth type.
+          keepExistingCredentials = false;
+          credentials = null;
+          authType = AuthType.anonymous;
+        }
+        if (type == BooruApiType.unknown) {
+          throw ArgumentError('Unsupported engine');
+        }
+        if (url != current.baseUrl ||
+            api != current.apiUrl ||
+            type != current.apiType) {
+          final existing = await servers.getServerByBaseUrl(url);
+          final shared = (await dao.getProfilesByServer(serverId)).length > 1;
+          if (existing != null && existing.id != current.id) {
+            if (existing.apiType != type || existing.apiUrl != api) {
+              throw StateError(
+                  'Site configuration conflicts with an existing server');
+            }
+            serverId = existing.id;
+          } else if (shared) {
+            if (url == current.baseUrl) {
+              throw StateError('Shared site requires a different URL');
+            }
+            serverId = (await servers.upsertByBaseUrl(ServersCompanion.insert(
+                    name: name.trim(),
+                    apiType: type,
+                    baseUrl: url,
+                    apiUrl: Value(api))))
+                .id;
+          } else {
+            await (db.update(db.servers)..where((s) => s.id.equals(serverId)))
+                .write(ServersCompanion(
+                    baseUrl: Value(url),
+                    apiUrl: Value(api),
+                    apiType: Value(type)));
           }
-          serverId = existing.id;
-        } else if (shared) {
-          if (url == current.baseUrl) {
-            throw StateError('Shared site requires a different URL');
-          }
-          serverId = (await servers.upsertByBaseUrl(ServersCompanion.insert(
-                  name: name.trim(),
-                  apiType: type,
-                  baseUrl: url,
-                  apiUrl: Value(api))))
-              .id;
-        } else {
-          final db = ref.read(kitsuDatabaseProvider);
-          await (db.update(db.servers)..where((s) => s.id.equals(serverId)))
-              .write(ServersCompanion(
-                  baseUrl: Value(url),
-                  apiUrl: Value(api),
-                  apiType: Value(type)));
         }
       }
-    }
-    bool isNonEmpty(String? value) => value != null && value.isNotEmpty;
+      bool isNonEmpty(String? value) => value != null && value.isNotEmpty;
 
-    final authTypeChanged = authType != profile.authType;
-    final hasPrimaryCredentialInput = credentials != null &&
-        (isNonEmpty(credentials.login) ||
-            isNonEmpty(credentials.password) ||
-            isNonEmpty(credentials.apiKey) ||
-            isNonEmpty(credentials.passHash) ||
-            isNonEmpty(credentials.cookie));
-    final hasOAuthAccessTokenInput =
-        credentials != null && isNonEmpty(credentials.oauthAccessToken);
-    final shouldClearExistingOAuth = !keepExistingCredentials ||
-        authTypeChanged ||
-        hasPrimaryCredentialInput;
+      await dao.updateProfileById(
+          profileId,
+          ProfilesCompanion(
+              name: Value(name.trim()),
+              serverId: Value(serverId),
+              authType: Value(authType),
+              alwaysIncludeTagsJson: Value(jsonEncode(alwaysIncludeTags))));
+      authTypeChanged = authType != profile.authType;
+      final hasPrimaryCredentialInput = isNonEmpty(credentials?.login) ||
+          isNonEmpty(credentials?.password) ||
+          isNonEmpty(credentials?.apiKey) ||
+          isNonEmpty(credentials?.passHash) ||
+          isNonEmpty(credentials?.cookie);
+      final hasOAuthAccessTokenInput =
+          isNonEmpty(credentials?.oauthAccessToken);
+      final shouldClearExistingOAuth = !keepExistingCredentials ||
+          authTypeChanged ||
+          hasPrimaryCredentialInput;
 
-    if (!keepExistingCredentials || credentials != null || authTypeChanged) {
-      final store = ref.read(secureCredentialStoreProvider);
-      final existing = keepExistingCredentials
-          ? await ref.read(profileRepositoryProvider).readCredentials(profile)
-          : null;
-      if (!keepExistingCredentials || credentials != null || existing != null) {
-        final merged = !keepExistingCredentials && credentials == null
-            ? const ProfileCredentials()
-            : ProfileCredentials(
-                login: credentials?.login ?? existing?.login,
-                apiKey: credentials?.apiKey ?? existing?.apiKey,
-                password: credentials?.password ?? existing?.password,
-                passHash: credentials?.passHash ?? existing?.passHash,
-                cookie: credentials?.cookie ?? existing?.cookie,
-                oauthAccessToken: isNonEmpty(credentials?.oauthAccessToken)
-                    ? credentials!.oauthAccessToken
-                    : (shouldClearExistingOAuth
-                        ? null
-                        : existing?.oauthAccessToken),
-                oauthRefreshToken: isNonEmpty(credentials?.oauthRefreshToken)
-                    ? credentials!.oauthRefreshToken
-                    : (shouldClearExistingOAuth || hasOAuthAccessTokenInput
-                        ? null
-                        : existing?.oauthRefreshToken),
-                proxyUsername:
-                    credentials?.proxyUsername ?? existing?.proxyUsername,
-                proxyPassword:
-                    credentials?.proxyPassword ?? existing?.proxyPassword,
-              );
-        final key =
-            profile.secureStorageKey ?? store.buildKey('local-$profileId');
-        await ref.read(profileRepositoryProvider).saveCredentials(
-            profileId: profileId, secureStorageKey: key, credentials: merged);
+      if (!keepExistingCredentials || credentials != null || authTypeChanged) {
+        final store = ref.read(secureCredentialStoreProvider);
+        final existing = keepExistingCredentials
+            ? await ref.read(profileRepositoryProvider).readCredentials(profile)
+            : null;
+        if (!keepExistingCredentials ||
+            credentials != null ||
+            existing != null) {
+          final merged = !keepExistingCredentials && credentials == null
+              ? const ProfileCredentials()
+              : ProfileCredentials(
+                  login: credentials?.login ?? existing?.login,
+                  apiKey: credentials?.apiKey ?? existing?.apiKey,
+                  password: credentials?.password ?? existing?.password,
+                  passHash: credentials?.passHash ?? existing?.passHash,
+                  cookie: credentials?.cookie ?? existing?.cookie,
+                  oauthAccessToken: isNonEmpty(credentials?.oauthAccessToken)
+                      ? credentials!.oauthAccessToken
+                      : (shouldClearExistingOAuth
+                          ? null
+                          : existing?.oauthAccessToken),
+                  oauthRefreshToken: isNonEmpty(credentials?.oauthRefreshToken)
+                      ? credentials!.oauthRefreshToken
+                      : (shouldClearExistingOAuth || hasOAuthAccessTokenInput
+                          ? null
+                          : existing?.oauthRefreshToken),
+                  proxyUsername:
+                      credentials?.proxyUsername ?? existing?.proxyUsername,
+                  proxyPassword:
+                      credentials?.proxyPassword ?? existing?.proxyPassword,
+                );
+          final key =
+              profile.secureStorageKey ?? store.buildKey('local-$profileId');
+          await ref.read(profileRepositoryProvider).saveCredentials(
+              profileId: profileId, secureStorageKey: key, credentials: merged);
+        }
       }
-    }
-    await dao.updateProfileById(
-        profileId,
-        ProfilesCompanion(
-            name: Value(name.trim()),
-            serverId: Value(serverId),
-            authType: Value(authType),
-            alwaysIncludeTagsJson: Value(jsonEncode(alwaysIncludeTags))));
+    });
     ref.invalidate(booruAdapterForProfileProvider(profileId));
-    if (!keepExistingCredentials || credentials != null || authTypeChanged) {
+    if (changedOrigin ||
+        !keepExistingCredentials ||
+        credentials != null ||
+        authTypeChanged) {
       ref.read(sankakuMediaRefreshServiceProvider).clearProfileState(profileId);
       if (ref.exists(bookmarksControllerProvider)) {
         ref

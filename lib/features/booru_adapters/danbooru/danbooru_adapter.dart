@@ -97,9 +97,9 @@ class DanbooruAdapter
 
     final authHeaders = <String, String>{};
     final login = credentials.login?.trim();
-    final secret = credentials.apiKey?.trim().isNotEmpty == true
-        ? credentials.apiKey!.trim()
-        : credentials.password?.trim();
+    final secret = siteContext.authType == AuthType.basic
+        ? credentials.password?.trim()
+        : credentials.apiKey?.trim();
     if ((siteContext.authType == AuthType.apiKey ||
             siteContext.authType == AuthType.basic) &&
         login != null &&

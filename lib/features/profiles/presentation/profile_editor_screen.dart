@@ -38,6 +38,7 @@ class _EditorState extends ConsumerState<ProfileEditorScreen> {
   FeedLayoutType? layout;
   int? columns;
   ProfileCredentials? savedCredentials;
+  Server? _originalServer;
   bool secretEdited = false;
   bool obscure = true,
       busy = false,
@@ -79,6 +80,7 @@ class _EditorState extends ConsumerState<ProfileEditorScreen> {
           await ref.read(profileManagerProvider).loadProfileCredentials(p.id);
       if (!mounted) return;
       setState(() {
+        _originalServer = server;
         url.text = server?.baseUrl ?? '';
         api.text = server?.apiUrl ?? '';
         engine = server?.apiType ?? engine;
@@ -273,6 +275,26 @@ class _EditorState extends ConsumerState<ProfileEditorScreen> {
             alwaysIncludeTags: tags);
       } else {
         id = widget.profile!.id;
+        final server = _originalServer;
+        if (server == null) throw StateError('Missing site');
+        if (widget.profile!.secureStorageKey != null &&
+            ProfileManager.changesOrigin(server, url.text, api.text)) {
+          final l = AppLocalizations.of(context);
+          final accepted = await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                      title: Text(l.profileClearSavedCredentials),
+                      content: Text(l.profileOriginWarning),
+                      actions: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: Text(l.actionCancel)),
+                        FilledButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            child: Text(l.actionSave)),
+                      ]));
+          if (!mounted || accepted != true) return;
+        }
         await m.updateProfile(
             profileId: id,
             name: name.text,

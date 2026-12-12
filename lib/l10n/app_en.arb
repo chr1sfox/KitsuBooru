@@ -799,5 +799,15 @@
   "viewerVerificationError": "Could not complete verification. Reload the page or try Done again.",
   "settingsClearSiteSessions": "Clear site verification sessions",
   "settingsSiteSessionsCleared": "Site verification sessions cleared.",
-  "settingsSiteSessionsClearError": "Unable to clear site verification sessions."
+  "settingsSiteSessionsClearError": "Unable to clear site verification sessions.",
+  "profileOriginWarning": "Changing the site or API address will clear this profile’s saved sign-in details. Save and sign in again on the new site?",
+  "feedProfileValue": "Profile · {value}",
+  "feedServerValue": "Site · {value}",
+  "feedDefaultValue": "Default · {value}",
+  "feedResetProfile": "Inherit",
+  "feedResetServer": "Reset for site",
+  "feedResetServerConfirm": "Use the default for this setting for all profiles that inherit it from this site?",
+  "feedProfileHint": "Changes here apply to the current profile.",
+  "settingOn": "On",
+  "settingOff": "Off"
 }

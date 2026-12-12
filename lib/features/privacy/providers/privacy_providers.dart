@@ -44,8 +44,9 @@ class AppLockUiState {
       AppLockUiState(
         isLocked: isLocked ?? this.isLocked,
         initialized: initialized ?? this.initialized,
-        backgroundedAt:
-            clearBackgroundedAt ? null : (backgroundedAt ?? this.backgroundedAt),
+        backgroundedAt: clearBackgroundedAt
+            ? null
+            : (backgroundedAt ?? this.backgroundedAt),
         pinHealth: pinHealth ?? this.pinHealth,
         lockout: lockout ?? this.lockout,
       );
@@ -58,6 +59,8 @@ class AppLockController extends Notifier<AppLockUiState> {
   int _generation = 0;
   int _externalFlowDepth = 0;
   DateTime? _externalFlowBackgroundedAt;
+  bool _externalFlowLockEnabled = false;
+  int _externalFlowTimeout = 0;
 
   /// Maximum grace period an external OS dialog (e.g., SAF file picker) may
   /// suppress auto-lock before Kitsu fails closed on return.
@@ -81,9 +84,20 @@ class AppLockController extends Notifier<AppLockUiState> {
       if (_externalFlowDepth == 0) {
         final bgAt = _externalFlowBackgroundedAt;
         _externalFlowBackgroundedAt = null;
-        if (bgAt != null &&
-            DateTime.now().difference(bgAt) >= maxExternalFlowGrace) {
-          state = state.copyWith(backgroundedAt: state.backgroundedAt ?? bgAt);
+        if (bgAt != null && _externalFlowLockEnabled) {
+          final now = DateTime.now();
+          if (now.difference(bgAt) >= maxExternalFlowGrace) {
+            // Android may resume before the picker completes. In that case
+            // there is no second resume event to consume the timestamp.
+            if (AppLockService.shouldLockAfterBackground(
+                backgroundedAt: bgAt,
+                now: now,
+                timeoutSeconds: _externalFlowTimeout)) {
+              if (!state.isLocked) lockNow();
+            } else {
+              state = state.copyWith(backgroundedAt: bgAt);
+            }
+          }
         }
       }
     }
@@ -130,6 +144,8 @@ class AppLockController extends Notifier<AppLockUiState> {
   }) {
     if (isExternalSystemFlowActive) {
       _externalFlowBackgroundedAt ??= now;
+      _externalFlowLockEnabled = appLockEnabled;
+      _externalFlowTimeout = timeoutSeconds;
       return;
     }
     final lockImmediately =
@@ -147,7 +163,17 @@ class AppLockController extends Notifier<AppLockUiState> {
     required bool appLockEnabled,
     required int timeoutSeconds,
   }) async {
-    if (isExternalSystemFlowActive) return;
+    if (isExternalSystemFlowActive) {
+      _externalFlowLockEnabled = appLockEnabled;
+      _externalFlowTimeout = timeoutSeconds;
+      final start = _externalFlowBackgroundedAt;
+      if (start != null && now.difference(start) >= maxExternalFlowGrace) {
+        _externalFlowBackgroundedAt = null;
+        state = state.copyWith(backgroundedAt: start);
+      } else {
+        return;
+      }
+    }
     final backgroundedAt = state.backgroundedAt;
     state = state.copyWith(clearBackgroundedAt: true);
     if (!appLockEnabled) return;
@@ -188,9 +214,8 @@ class AppLockController extends Notifier<AppLockUiState> {
     DateTime? now,
   }) async {
     final generation = _generation;
-    final result = await ref
-        .read(appLockServiceProvider)
-        .verifyPinAttempt(pin, now: now);
+    final result =
+        await ref.read(appLockServiceProvider).verifyPinAttempt(pin, now: now);
     if (generation != _generation) return result;
     switch (result.status) {
       case PinVerificationStatus.verified:
@@ -238,12 +263,11 @@ class AppLockController extends Notifier<AppLockUiState> {
   }) async {
     if (isExternalSystemFlowActive) return false;
     return runWithoutAutoLock(
-      () => ref
-          .read(privacyPlatformServiceProvider)
-          .authenticateDeviceCredential(
-            title: title,
-            subtitle: subtitle,
-          ),
+      () =>
+          ref.read(privacyPlatformServiceProvider).authenticateDeviceCredential(
+                title: title,
+                subtitle: subtitle,
+              ),
     );
   }
 

@@ -1639,4 +1639,40 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get settingsSiteSessionsClearError => 'Не удалось очистить сеансы проверки сайтов.';
+
+  @override
+  String get profileOriginWarning => 'При смене адреса сайта или API сохранённые данные входа этого профиля будут удалены. Сохранить изменения и войти на новом сайте заново?';
+
+  @override
+  String feedProfileValue(Object value) {
+    return 'Профиль · $value';
+  }
+
+  @override
+  String feedServerValue(Object value) {
+    return 'Площадка · $value';
+  }
+
+  @override
+  String feedDefaultValue(Object value) {
+    return 'По умолчанию · $value';
+  }
+
+  @override
+  String get feedResetProfile => 'Наследовать';
+
+  @override
+  String get feedResetServer => 'Сбросить для площадки';
+
+  @override
+  String get feedResetServerConfirm => 'Вернуть значение по умолчанию для всех профилей, которые наследуют эту настройку от площадки?';
+
+  @override
+  String get feedProfileHint => 'Здесь настройки меняются для текущего профиля.';
+
+  @override
+  String get settingOn => 'Вкл.';
+
+  @override
+  String get settingOff => 'Выкл.';
 }

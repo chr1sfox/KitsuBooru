@@ -120,9 +120,11 @@ class E621Adapter
     }
 
     final login = credentials.login?.trim();
-    final secret = credentials.apiKey?.trim().isNotEmpty == true
-        ? credentials.apiKey!.trim()
-        : credentials.password?.trim();
+    final secret = switch (siteContext.authType) {
+      AuthType.basic => credentials.password?.trim(),
+      AuthType.apiKey => credentials.apiKey?.trim(),
+      _ => null,
+    };
     if (login == null || login.isEmpty || secret == null || secret.isEmpty) {
       return const ScopedAuthConfig.anonymous();
     }

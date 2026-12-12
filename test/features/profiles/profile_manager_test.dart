@@ -352,7 +352,9 @@ void main() {
     expect((await db.serversDao.getServerById(untouched.serverId))!.apiType,
         BooruApiType.danbooru);
     expect(
-        (await manager.loadProfileCredentialSummary(first)).hasApiKey, isTrue);
+        (await manager.loadProfileCredentialSummary(first)).hasApiKey, isFalse);
+    expect(moved.secureStorageKey, isNull);
+    expect(moved.authType, AuthType.anonymous);
   });
 
   testWidgets('editor offers presets and hides secrets', (tester) async {

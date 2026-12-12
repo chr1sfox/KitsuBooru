@@ -800,5 +800,15 @@
   "viewerVerificationError": "Не удалось завершить проверку. Перезагрузите страницу или нажмите «Готово» ещё раз.",
   "settingsClearSiteSessions": "Очистить сеансы проверки сайтов",
   "settingsSiteSessionsCleared": "Сеансы проверки сайтов очищены.",
-  "settingsSiteSessionsClearError": "Не удалось очистить сеансы проверки сайтов."
+  "settingsSiteSessionsClearError": "Не удалось очистить сеансы проверки сайтов.",
+  "profileOriginWarning": "При смене адреса сайта или API сохранённые данные входа этого профиля будут удалены. Сохранить изменения и войти на новом сайте заново?",
+  "feedProfileValue": "Профиль · {value}",
+  "feedServerValue": "Площадка · {value}",
+  "feedDefaultValue": "По умолчанию · {value}",
+  "feedResetProfile": "Наследовать",
+  "feedResetServer": "Сбросить для площадки",
+  "feedResetServerConfirm": "Вернуть значение по умолчанию для всех профилей, которые наследуют эту настройку от площадки?",
+  "feedProfileHint": "Здесь настройки меняются для текущего профиля.",
+  "settingOn": "Вкл.",
+  "settingOff": "Выкл."
 }

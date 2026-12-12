@@ -1639,4 +1639,40 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsSiteSessionsClearError => 'Unable to clear site verification sessions.';
+
+  @override
+  String get profileOriginWarning => 'Changing the site or API address will clear this profile’s saved sign-in details. Save and sign in again on the new site?';
+
+  @override
+  String feedProfileValue(Object value) {
+    return 'Profile · $value';
+  }
+
+  @override
+  String feedServerValue(Object value) {
+    return 'Site · $value';
+  }
+
+  @override
+  String feedDefaultValue(Object value) {
+    return 'Default · $value';
+  }
+
+  @override
+  String get feedResetProfile => 'Inherit';
+
+  @override
+  String get feedResetServer => 'Reset for site';
+
+  @override
+  String get feedResetServerConfirm => 'Use the default for this setting for all profiles that inherit it from this site?';
+
+  @override
+  String get feedProfileHint => 'Changes here apply to the current profile.';
+
+  @override
+  String get settingOn => 'On';
+
+  @override
+  String get settingOff => 'Off';
 }
