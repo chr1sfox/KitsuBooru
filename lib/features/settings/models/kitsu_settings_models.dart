@@ -622,6 +622,9 @@ class SettingsOverrideLayer {
         viewer: ViewerSettingsOverrides.fromJson(_object(json['viewer'])),
         download: DownloadSettingsOverrides.fromJson(_object(json['download'])),
       );
+  factory SettingsOverrideLayer.fromServer(Server? server) =>
+      SettingsOverrideLayer.fromJson(_object(
+          decodeSettingsJson(server?.extraConfigJson)['settingsOverrides']));
   factory SettingsOverrideLayer.fromJsonString(String? source) =>
       SettingsOverrideLayer.fromJson(decodeSettingsJson(source));
   Map<String, dynamic> toJson() => {

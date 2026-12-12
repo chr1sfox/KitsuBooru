@@ -48,7 +48,7 @@ Kitsu (`com.kitsubooru.kitsu`) is designed as a modern, reliable daily-driver An
 ## Features
 
 ### Browsing, Search & Pools
-- Changes in the feed display panel apply to the current profile. In **Settings → Feed**, tap **Inherit** under an overridden field to use the site or global value again.
+- Changes in the feed display panel apply to the current profile. In **Settings → Feed**, tap **Use site settings** or **Use global settings** under a field. The button shows the value that will apply.
 - **Adaptive Feed:** Masonry & Grid layouts with configurable columns, card spacing, corner radius, media badges (`GIF` / `Video` / `Animated`), NSFW blur modes, and auto-hiding floating chrome + frosted capsule dock.
 - **Tag Chip Search Composer:** Multi-tag & negated (`-tag`) chips, live remote autocomplete, persistent **Recent Tags**, and persistent **Favorite Tags** (star from search or viewer, importable from Boorusama).
 - **Pools / Comics / Series:** Dedicated searchable `/pools` browser for Danbooru, e621, and Moebooru, plus clickable Pool cards inside the post info sheet opening ordered pages straight into the viewer from page 1.

@@ -180,11 +180,8 @@ final settingsLayersProvider =
     final row = rows.single;
     final profile = row.readTable(db.profiles);
     final server = row.readTableOrNull(db.servers);
-    final extra = decodeSettingsJson(server?.extraConfigJson);
-    final overrides = extra['settingsOverrides'];
     return (
-      server: SettingsOverrideLayer.fromJson(
-          overrides is Map<String, dynamic> ? overrides : {}),
+      server: SettingsOverrideLayer.fromServer(server),
       profile: SettingsOverrideLayer.fromJsonString(profile.customSettingsJson),
     );
   });

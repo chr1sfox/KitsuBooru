@@ -100,6 +100,7 @@ void main() {
     await tester.ensureVisible(reset);
     await flushUi(tester);
     expect(find.text('Profile · 2'), findsOneWidget);
+    expect(find.text('Use global settings (4)'), findsOneWidget);
     await tester.tap(reset);
     await flushUi(tester);
     expect(reset, findsNothing);
@@ -108,6 +109,55 @@ void main() {
     await tester.tap(find.byKey(const Key('nav-feed')));
     await flushUi(tester);
     await columns(4);
+  });
+  testWidgets('reset shows the next layer for one field at a time',
+      (tester) async {
+    final app = await boot(tester);
+    final c = app.container;
+    final store = c.read(settingsOverrideStoreProvider);
+    await tester.runAsync(() async {
+      await c
+          .read(kitsuSettingsControllerProvider.notifier)
+          .setFeedConfig(const FeedViewConfig(columnCount: 4));
+      await store.updateServer(
+          app.serverId,
+          (_) => const SettingsOverrideLayer(
+              feed: FeedSettingsOverrides(columnCount: 3)));
+      await store.updateProfile(
+          app.profileId,
+          (_) => const SettingsOverrideLayer(
+              feed: FeedSettingsOverrides(columnCount: 2, hideViewed: true)));
+    });
+    await flushUi(tester);
+    await tester.tap(find.byKey(const Key('filter-display')));
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(
+        of: find.byType(BottomSheet), matching: find.byType(Scrollable));
+    final reset = find.byKey(const ValueKey('inherit-columnCount'));
+    await tester.dragUntilVisible(
+        reset.hitTestable(), scroll, const Offset(0, -90));
+    await tester.pumpAndSettle();
+    expect(find.text('Use site settings (3)'), findsOneWidget);
+    await tester.tap(reset);
+    await flushUi(tester);
+    expect(find.text('Reset for site (4)'), findsOneWidget);
+    final effective = effectiveFeedConfigProvider(app.profileId);
+    expect(c.read(effective).requireValue.columnCount, 3);
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(c.read(effective).requireValue.columnCount, 3);
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(FilledButton)));
+    await flushUi(tester);
+    expect(c.read(effective).requireValue.columnCount, 4);
+    expect(c.read(effective).requireValue.hideViewed, isTrue);
+    expect(reset, findsNothing);
+    await systemBack(tester);
   });
   test('bookmarks reload under blacklist and subsequent rule changes',
       () async {

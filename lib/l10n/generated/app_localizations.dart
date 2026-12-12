@@ -2387,11 +2387,17 @@ abstract class AppLocalizations {
   /// **'Grid columns'**
   String get profileColumns;
 
-  /// No description provided for @profileInherit.
+  /// No description provided for @profileUseGlobal.
   ///
   /// In en, this message translates to:
-  /// **'Inherit'**
-  String get profileInherit;
+  /// **'Same as global settings ({value})'**
+  String profileUseGlobal(Object value);
+
+  /// No description provided for @profileUseSite.
+  ///
+  /// In en, this message translates to:
+  /// **'Same as site ({value})'**
+  String profileUseSite(Object value);
 
   /// No description provided for @profileImportBoorusama.
   ///
@@ -3236,26 +3242,32 @@ abstract class AppLocalizations {
   /// No description provided for @feedDefaultValue.
   ///
   /// In en, this message translates to:
-  /// **'Default · {value}'**
+  /// **'Global settings · {value}'**
   String feedDefaultValue(Object value);
 
-  /// No description provided for @feedResetProfile.
+  /// No description provided for @feedUseGlobal.
   ///
   /// In en, this message translates to:
-  /// **'Inherit'**
-  String get feedResetProfile;
+  /// **'Use global settings ({value})'**
+  String feedUseGlobal(Object value);
+
+  /// No description provided for @feedUseSite.
+  ///
+  /// In en, this message translates to:
+  /// **'Use site settings ({value})'**
+  String feedUseSite(Object value);
 
   /// No description provided for @feedResetServer.
   ///
   /// In en, this message translates to:
-  /// **'Reset for site'**
-  String get feedResetServer;
+  /// **'Reset for site ({value})'**
+  String feedResetServer(Object value);
 
   /// No description provided for @feedResetServerConfirm.
   ///
   /// In en, this message translates to:
-  /// **'Use the default for this setting for all profiles that inherit it from this site?'**
-  String get feedResetServerConfirm;
+  /// **'Restore the global value “{value}” for this site? This affects all profiles without their own setting.'**
+  String feedResetServerConfirm(Object value);
 
   /// No description provided for @feedProfileHint.
   ///

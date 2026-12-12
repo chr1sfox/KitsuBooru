@@ -1209,7 +1209,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profileColumns => 'Grid columns';
 
   @override
-  String get profileInherit => 'Inherit';
+  String profileUseGlobal(Object value) {
+    return 'Same as global settings ($value)';
+  }
+
+  @override
+  String profileUseSite(Object value) {
+    return 'Same as site ($value)';
+  }
 
   @override
   String get profileImportBoorusama => 'Import Boorusama backup';
@@ -1655,17 +1662,28 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String feedDefaultValue(Object value) {
-    return 'Default · $value';
+    return 'Global settings · $value';
   }
 
   @override
-  String get feedResetProfile => 'Inherit';
+  String feedUseGlobal(Object value) {
+    return 'Use global settings ($value)';
+  }
 
   @override
-  String get feedResetServer => 'Reset for site';
+  String feedUseSite(Object value) {
+    return 'Use site settings ($value)';
+  }
 
   @override
-  String get feedResetServerConfirm => 'Use the default for this setting for all profiles that inherit it from this site?';
+  String feedResetServer(Object value) {
+    return 'Reset for site ($value)';
+  }
+
+  @override
+  String feedResetServerConfirm(Object value) {
+    return 'Restore the global value “$value” for this site? This affects all profiles without their own setting.';
+  }
 
   @override
   String get feedProfileHint => 'Changes here apply to the current profile.';

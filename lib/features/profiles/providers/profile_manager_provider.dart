@@ -13,6 +13,9 @@ import '../models/booru_site_presets.dart';
 
 final profileManagerProvider =
     Provider<ProfileManager>((ref) => ProfileManager(ref));
+final managedServersProvider = StreamProvider.autoDispose<List<Server>>(
+  (ref) => ref.watch(serversDaoProvider).watchAllServers(),
+);
 final managedProfilesProvider = StreamProvider<List<Profile>>(
   (ref) => ref.watch(profilesDaoProvider).watchAllProfiles(),
 );

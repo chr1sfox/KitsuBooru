@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - User-initiated Android WebView site verification with HTTPS site-scoped sessions, secure cookie/User-Agent storage, immediate sorting retry, and a Settings control to clear verification sessions. Challenges are completed manually by the user.
 
 ### Fixed
-- Feed settings show profile and site overrides for layout, columns and visibility. Use **Inherit** to remove a single profile override. Bookmarks also follow the effective grid settings.
+- Profile and feed settings show where layout, column count and visibility come from. Reset buttons preview the site or global value before applying it. Bookmarks follow the effective grid settings.
 - Viewer swipes now count as views. Nested viewers track live bookmark changes, tag results respect long-press actions and a hidden first page allows loading more posts.
 - Danbooru and e621 advance through sorted pages. Restored search text excludes automatic profile tags. Long feeds release old pages and compensate for the scroll offset.
 - Bookmark refresh preserves the number of rows read before filtering and reapplies changed blacklist rules. Reduced motion also affects navigation and media transitions.

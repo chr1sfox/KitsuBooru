@@ -535,39 +535,90 @@ class _EditorState extends ConsumerState<ProfileEditorScreen> {
                             onSubmitted: (_) => addTags())
                       ])
                     ]),
-                    ListView(padding: const EdgeInsets.all(12), children: [
-                      card([
-                        DropdownButtonFormField<FeedLayoutType?>(
-                            value: layout,
-                            decoration: InputDecoration(
-                                labelText: strings.profileFeedLayout),
-                            items: [
-                              DropdownMenuItem(
-                                  value: null,
-                                  child: Text(strings.profileInherit)),
-                              for (final v in FeedLayoutType.values)
-                                DropdownMenuItem(
-                                    value: v,
-                                    child: Text(v == FeedLayoutType.masonry
-                                        ? strings.settingsMasonry
-                                        : strings.settingsGrid))
-                            ],
-                            onChanged: (v) => setState(() => layout = v)),
-                        DropdownButtonFormField<int?>(
-                            value: columns,
-                            decoration: InputDecoration(
-                                labelText: strings.profileColumns),
-                            items: [
-                              DropdownMenuItem(
-                                  value: null,
-                                  child: Text(strings.profileInherit)),
-                              for (final v in [2, 3, 4])
-                                DropdownMenuItem(value: v, child: Text('$v'))
-                            ],
-                            onChanged: (v) => setState(() => columns = v)),
-                      ])
-                    ]),
+                    ListenableBuilder(
+                        listenable: url,
+                        builder: (_, __) => Consumer(builder: _displayTab)),
                   ])));
+  }
+
+  Widget _displayTab(BuildContext context, WidgetRef ref, Widget? child) {
+    final strings = AppLocalizations.of(context);
+    final settings = ref.watch(kitsuSettingsControllerProvider);
+    final servers = ref.watch(managedServersProvider);
+    if (settings.hasError || servers.hasError) {
+      return Center(child: Text(strings.errorStorage));
+    }
+    final global = settings.valueOrNull?.feedConfig;
+    final sites = servers.valueOrNull;
+    if (global == null || sites == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    // Preview the site that saving the current URL will select. A sole
+    // profile keeps its server row when moving to a previously unused URL.
+    String? normalized;
+    try {
+      normalized = ProfileManager.normalizeUrl(url.text);
+    } on ArgumentError {
+      // The URL may still be incomplete while creating a profile.
+    }
+    var site = sites.where((s) => s.baseUrl == normalized).firstOrNull;
+    final previous = widget.profile?.serverId;
+    if (site == null && previous != null) {
+      final profiles = ref.watch(managedProfilesProvider);
+      if (profiles.hasError) return Center(child: Text(strings.errorStorage));
+      if (!profiles.hasValue) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      if (profiles.requireValue.where((p) => p.serverId == previous).length ==
+          1) {
+        site = sites.where((s) => s.id == previous).firstOrNull;
+      }
+    }
+    final layer = SettingsOverrideLayer.fromServer(site);
+    final defaults = const SettingsInheritanceResolver()
+        .resolveFeed(global: global, server: layer);
+    String inheritedLabel(FeedSettingField field, String value) =>
+        layer.feed.isOverridden(field)
+            ? strings.profileUseSite(value)
+            : strings.profileUseGlobal(value);
+    String layoutLabel(FeedLayoutType v) => v == FeedLayoutType.masonry
+        ? strings.settingsMasonry
+        : strings.settingsGrid;
+    return ListView(padding: const EdgeInsets.all(12), children: [
+      card([
+        DropdownButtonFormField<FeedLayoutType?>(
+            isExpanded: true,
+            isDense: false,
+            itemHeight: null,
+            value: layout,
+            decoration: InputDecoration(labelText: strings.profileFeedLayout),
+            items: [
+              DropdownMenuItem(
+                  value: null,
+                  child: Text(inheritedLabel(FeedSettingField.layoutType,
+                      layoutLabel(defaults.layoutType)))),
+              for (final v in FeedLayoutType.values)
+                DropdownMenuItem(value: v, child: Text(layoutLabel(v)))
+            ],
+            onChanged: (v) => setState(() => layout = v)),
+        DropdownButtonFormField<int?>(
+            isExpanded: true,
+            isDense: false,
+            itemHeight: null,
+            value: columns,
+            decoration: InputDecoration(labelText: strings.profileColumns),
+            items: [
+              DropdownMenuItem(
+                  value: null,
+                  child: Text(inheritedLabel(FeedSettingField.columnCount,
+                      defaults.columnCount.toString()))),
+              for (final v in [2, 3, 4])
+                DropdownMenuItem(value: v, child: Text('$v'))
+            ],
+            onChanged: (v) => setState(() => columns = v)),
+      ])
+    ]);
   }
 
   void addTags() {

@@ -22,25 +22,35 @@ class FeedSettingSource extends ConsumerWidget {
     if (active == null) return const SizedBox.shrink();
     final id = active.profile.id;
     final layers = ref.watch(settingsLayersProvider(id)).valueOrNull;
-    final config = ref.watch(effectiveFeedConfigProvider(id)).valueOrNull;
-    if (layers == null || config == null) return const SizedBox.shrink();
-    final source = const SettingsInheritanceResolver()
-        .feedSource(field, profile: layers.profile, server: layers.server);
+    final global =
+        ref.watch(kitsuSettingsControllerProvider).valueOrNull?.feedConfig;
+    if (layers == null || global == null) return const SizedBox.shrink();
+    const resolver = SettingsInheritanceResolver();
+    final source = resolver.feedSource(field,
+        profile: layers.profile, server: layers.server);
     if (globalEditor && source == SettingsValueSource.global) {
       return const SizedBox.shrink();
     }
     final l = AppLocalizations.of(context);
-    final value = switch (field) {
-      FeedSettingField.layoutType => config.layoutType == FeedLayoutType.grid
-          ? l.settingsGrid
-          : l.settingsMasonry,
-      FeedSettingField.columnCount => config.columnCount.toString(),
-      FeedSettingField.hideBookmarked =>
-        config.hideBookmarked ? l.settingOn : l.settingOff,
-      FeedSettingField.hideViewed =>
-        config.hideViewed ? l.settingOn : l.settingOff,
-      _ => throw ArgumentError.value(field),
-    };
+    String display(FeedViewConfig config) => switch (field) {
+          FeedSettingField.layoutType =>
+            config.layoutType == FeedLayoutType.grid
+                ? l.settingsGrid
+                : l.settingsMasonry,
+          FeedSettingField.columnCount => config.columnCount.toString(),
+          FeedSettingField.hideBookmarked =>
+            config.hideBookmarked ? l.settingOn : l.settingOff,
+          FeedSettingField.hideViewed =>
+            config.hideViewed ? l.settingOn : l.settingOff,
+          _ => throw ArgumentError.value(field),
+        };
+    final site = resolver.resolveFeed(global: global, server: layers.server);
+    final value = display(layers.profile.feed.applyTo(site));
+    final resetLabel = source == SettingsValueSource.server
+        ? l.feedResetServer(display(global))
+        : layers.server.feed.isOverridden(field)
+            ? l.feedUseSite(display(site))
+            : l.feedUseGlobal(display(global));
     final label = switch (source) {
       SettingsValueSource.profile => l.feedProfileValue(value),
       SettingsValueSource.server => l.feedServerValue(value),
@@ -62,9 +72,7 @@ class FeedSettingSource extends ConsumerWidget {
                 TextButton.icon(
                   key: ValueKey('inherit-${field.name}'),
                   icon: const Icon(Icons.undo_rounded, size: 18),
-                  label: Text(source == SettingsValueSource.profile
-                      ? l.feedResetProfile
-                      : l.feedResetServer),
+                  label: Text(resetLabel),
                   onPressed: () async {
                     final store = ref.read(settingsOverrideStoreProvider);
                     try {
@@ -75,7 +83,8 @@ class FeedSettingSource extends ConsumerWidget {
                         final confirmed = await showDialog<bool>(
                             context: context,
                             builder: (context) => AlertDialog(
-                                    content: Text(l.feedResetServerConfirm),
+                                    content: Text(l.feedResetServerConfirm(
+                                        display(global))),
                                     actions: [
                                       TextButton(
                                           onPressed: () =>
@@ -84,7 +93,7 @@ class FeedSettingSource extends ConsumerWidget {
                                       FilledButton(
                                           onPressed: () =>
                                               Navigator.pop(context, true),
-                                          child: Text(l.feedResetServer)),
+                                          child: Text(resetLabel)),
                                     ]));
                         if (confirmed == true && context.mounted) {
                           await store.updateServer(active.server.id,

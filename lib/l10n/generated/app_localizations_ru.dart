@@ -1206,10 +1206,17 @@ class AppLocalizationsRu extends AppLocalizations {
   String get profileFeedLayout => 'Вид ленты';
 
   @override
-  String get profileColumns => 'Колонки сетки';
+  String get profileColumns => 'Столбцы';
 
   @override
-  String get profileInherit => 'Наследовать';
+  String profileUseGlobal(Object value) {
+    return 'Как в общих настройках ($value)';
+  }
+
+  @override
+  String profileUseSite(Object value) {
+    return 'Как у площадки ($value)';
+  }
 
   @override
   String get profileImportBoorusama => 'Импорт бэкапа Boorusama';
@@ -1655,17 +1662,28 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String feedDefaultValue(Object value) {
-    return 'По умолчанию · $value';
+    return 'Общие настройки · $value';
   }
 
   @override
-  String get feedResetProfile => 'Наследовать';
+  String feedUseGlobal(Object value) {
+    return 'Вернуть общие настройки ($value)';
+  }
 
   @override
-  String get feedResetServer => 'Сбросить для площадки';
+  String feedUseSite(Object value) {
+    return 'Вернуть настройки площадки ($value)';
+  }
 
   @override
-  String get feedResetServerConfirm => 'Вернуть значение по умолчанию для всех профилей, которые наследуют эту настройку от площадки?';
+  String feedResetServer(Object value) {
+    return 'Сбросить для площадки ($value)';
+  }
+
+  @override
+  String feedResetServerConfirm(Object value) {
+    return 'Вернуть общее значение «$value» для всей площадки? Изменение затронет все профили без своей настройки.';
+  }
 
   @override
   String get feedProfileHint => 'Здесь настройки меняются для текущего профиля.';

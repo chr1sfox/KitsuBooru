@@ -13,6 +13,7 @@ import 'package:kitsu/features/profiles/providers/profile_manager_provider.dart'
 import 'package:kitsu/features/profiles/presentation/profile_editor_dialog.dart';
 import 'package:kitsu/features/profiles/presentation/profile_editor_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kitsu/features/settings/settings.dart';
 import 'package:kitsu/features/profiles/models/booru_site_presets.dart';
 import '../bookmarks/bookmarks_controller_test.dart' show FakeAdapter;
 
@@ -63,7 +64,8 @@ Future<
           int id
         })>
     _openEditor(WidgetTester tester,
-        {AuthType auth = AuthType.apiKey,
+        {Locale locale = const Locale('en'),
+        AuthType auth = AuthType.apiKey,
         BooruApiType engine = BooruApiType.danbooru,
         ProfileCredentials? credentials = _savedCredentials}) async {
   final db = KitsuDatabase.forTesting(NativeDatabase.memory());
@@ -91,7 +93,7 @@ Future<
   await tester.pumpWidget(UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
-          locale: const Locale('en'),
+          locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Builder(
@@ -122,6 +124,54 @@ Future<void> _selectAuth(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets(
+      'profile display previews global and site values on a narrow phone',
+      (tester) async {
+    final fixture = await _openEditor(tester, locale: const Locale('ru'));
+    final container = ProviderScope.containerOf(
+        tester.element(find.byType(ProfileEditorScreen)));
+    final profile = (await tester
+        .runAsync(() => fixture.db.profilesDao.getProfileById(fixture.id)))!;
+    await tester.runAsync(() async {
+      await container.read(kitsuSettingsControllerProvider.future);
+      await container
+          .read(kitsuSettingsControllerProvider.notifier)
+          .setFeedConfig(const FeedViewConfig(columnCount: 4));
+      await container.read(settingsOverrideStoreProvider).updateServer(
+          profile.serverId,
+          (_) => const SettingsOverrideLayer(
+              feed: FeedSettingsOverrides(columnCount: 3)));
+    });
+    await tester.tap(find.text('Вид'));
+    await tester.pumpAndSettle();
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    await _settleDatabase(tester);
+    expect(find.text('Как в общих настройках (Мозаика)').hitTestable(),
+        findsOneWidget);
+    final siteOption = find.text('Как у площадки (3)');
+    expect(siteOption.hitTestable(), findsOneWidget);
+    await tester.tap(siteOption);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2').hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(siteOption.last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await _settleDatabase(tester);
+    // Drift defers closing the display tab's last stream by a zero timer.
+    await tester.pump(Duration.zero);
+    final saved = (await tester
+        .runAsync(() => fixture.db.profilesDao.getProfileById(fixture.id)))!;
+    expect(
+        SettingsOverrideLayer.fromJsonString(saved.customSettingsJson)
+            .feed
+            .columnCount,
+        isNull);
+    expect(find.byType(ProfileEditorScreen), findsNothing);
+  });
+
   for (final (auth, engine, expectedSecret) in [
     (AuthType.apiKey, BooruApiType.danbooru, 'synthetic-api-key'),
     (AuthType.basic, BooruApiType.sankaku, 'synthetic-password'),

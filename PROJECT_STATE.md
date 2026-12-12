@@ -12,11 +12,11 @@
 
 ### Local fixes for RC4 testing (2026-12-12)
 
-- The feed editor writes profile overrides. Settings shows the source of each overridden field. Reset one field with **Inherit**, or confirm a site-wide reset to return to the global default.
+- Profile display menus show the site or global value for each field. Feed and Settings reset buttons preview the value that will apply. A site-wide reset still requires confirmation.
 - Regression tests cover the 3 → 2 → 4 column sequence, nested bookmark toggles, filtered bookmark refresh, swipe history, tag gestures, hidden pages, raw search text, sorted pagination, reduced motion and scroll compensation in both grid layouts.
 - Profile origin changes require a fresh sign-in when credentials were saved. Download attempts resolve current credentials, retries reload policy, and App Lock handles either completion order for external dialogs.
 - Android 14+ supplies light and dark Material color roles through the existing channel. On Android 12–13 neutral swatches select the monochrome fallback. The system palette is refreshed on resume.
-- Flutter analysis reported no issues and all 1,048 tests passed in the RC4 working tree. The signed release APK was installed in place over version code 4 via ADB and its SHA-256 matched the local build. Manual UI verification, including Monochrome on a device with that style selected, is pending. No remote release or tag has been created.
+- Flutter analysis reported no issues and all 1,050 tests passed in the RC4 working tree, including Russian profile labels on a 360-pixel-wide screen and the two-step reset from profile to site to global settings. The signed release APK was installed in place over version code 4 via ADB and its SHA-256 matched the local build. Manual UI verification, including Monochrome on a device with that style selected, is pending. No remote release or tag has been created.
 
 ### Nothing Phone 2 verification and sorting fixes (2026-12-11, working tree after `78bcad7`)
 
