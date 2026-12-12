@@ -2,13 +2,21 @@
 
 > **Purpose:** Single source of truth for the current implementation status so any AI agent can resume work accurately without chat history. Reconcile against actual source code and `git status` / `git log` at the start of every session.
 
-- **Last Updated:** 2026-12-11
+- **Last Updated:** 2026-12-12
 - **Current Release:** **`1.0.0-rc.3+3`** (Security Hardening, Audited Argon2id Cryptography, Fail-Closed PIN Lock & Android System Recovery, Optional Argon2id + AES-256-GCM Encrypted Backups, Recent Apps Privacy Screen, Push-Based Tag Navigation Stack & Persistent Tag Category Cache).
 - **Application ID / Package:** `com.kitsubooru.kitsu` (`kitsu`, Android-only)
 - **Toolchain:** Flutter `3.24.3` (stable), Dart `3.5.3`
 - **Git Remote Status:** `https://github.com/chr1sfox/KitsuBooru` (`main` branch; never `git push` without explicit user confirmation)
 
 ---
+
+### Local fixes for RC4 testing (2026-12-12)
+
+- The feed editor writes profile overrides. Settings shows the source of each overridden field. Reset one field with **Inherit**, or confirm a site-wide reset to return to the global default.
+- Regression tests cover the 3 → 2 → 4 column sequence, nested bookmark toggles, filtered bookmark refresh, swipe history, tag gestures, hidden pages, raw search text, sorted pagination, reduced motion and scroll compensation in both grid layouts.
+- Profile origin changes require a fresh sign-in when credentials were saved. Download attempts resolve current credentials, retries reload policy, and App Lock handles either completion order for external dialogs.
+- Android 14+ supplies light and dark Material color roles through the existing channel. On Android 12–13 neutral swatches select the monochrome fallback. The system palette is refreshed on resume.
+- Flutter analysis reported no issues and all 1,048 tests passed in the RC4 working tree. The signed release APK was installed in place over version code 4 via ADB and its SHA-256 matched the local build. Manual UI verification, including Monochrome on a device with that style selected, is pending. No remote release or tag has been created.
 
 ### Nothing Phone 2 verification and sorting fixes (2026-12-11, working tree after `78bcad7`)
 

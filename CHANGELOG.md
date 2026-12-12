@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - User-initiated Android WebView site verification with HTTPS site-scoped sessions, secure cookie/User-Agent storage, immediate sorting retry, and a Settings control to clear verification sessions. Challenges are completed manually by the user.
 
 ### Fixed
+- Feed settings show profile and site overrides for layout, columns and visibility. Use **Inherit** to remove a single profile override. Bookmarks also follow the effective grid settings.
+- Viewer swipes now count as views. Nested viewers track live bookmark changes, tag results respect long-press actions and a hidden first page allows loading more posts.
+- Danbooru and e621 advance through sorted pages. Restored search text excludes automatic profile tags. Long feeds release old pages and compensate for the scroll offset.
+- Bookmark refresh preserves the number of rows read before filtering and reapplies changed blacklist rules. Reduced motion also affects navigation and media transitions.
+- Download retries reload Wi-Fi preferences and each transfer resolves current credentials. Basic sign-in uses the selected password. Changing the site or API origin clears saved credentials after confirmation.
+- App Lock checks elapsed time when Android resumes before a long-running file picker finishes.
+- Material You uses Android 14+ system color roles for the selected style, including Monochrome. Older Android palettes with gray accents stay neutral in light, dark and AMOLED themes.
 - Partially cached viewer tags now wait for sorting (with **Show unsorted**); site verification is hidden while loading and whenever all categories are known.
 - Android verification renders HTTPS CDN/Turnstile resources and `data:`/`blob:` assets, respects system bars/cutouts, accepts clean bare/www post pages without cookies, and returns all sidebar categories plus optional Statistics rating using read-only inspection. Challenge interaction remains entirely manual.
 - Public Gelbooru/Rule34 HTML uses the stored or OS WebView User-Agent and browser Accept/Accept-Language headers, follows at most two validated HTTPS bare/www redirects, and excludes API credentials from HTML URLs. Secure browser sessions remain scoped to that site's HTML endpoints.
