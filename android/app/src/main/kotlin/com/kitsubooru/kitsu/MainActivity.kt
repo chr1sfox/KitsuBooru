@@ -254,14 +254,68 @@ class MainActivity: FlutterFragmentActivity() {
                 if (call.method != "getDynamicSeedColors") {
                     result.notImplemented()
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    result.success(mapOf(
+                    val colors = mutableMapOf<String, Any>(
                         "supported" to true,
                         "accent1" to applicationContext.getColor(android.R.color.system_accent1_500),
                         "accent2" to applicationContext.getColor(android.R.color.system_accent2_500),
                         "accent3" to applicationContext.getColor(android.R.color.system_accent3_500),
                         "neutral1" to applicationContext.getColor(android.R.color.system_neutral1_500),
                         "neutral2" to applicationContext.getColor(android.R.color.system_neutral2_500)
-                    ))
+                    )
+                    // Android 14 exposes the user's final style and contrast choices.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        runCatching {
+                            val light = mutableMapOf<String, Int>()
+                            val dark = mutableMapOf<String, Int>()
+                            fun role(name: String, lightId: Int, darkId: Int = lightId) {
+                                light[name] = applicationContext.getColor(lightId)
+                                dark[name] = applicationContext.getColor(darkId)
+                            }
+                            role("primary", android.R.color.system_primary_light, android.R.color.system_primary_dark)
+                            role("onPrimary", android.R.color.system_on_primary_light, android.R.color.system_on_primary_dark)
+                            role("primaryContainer", android.R.color.system_primary_container_light, android.R.color.system_primary_container_dark)
+                            role("onPrimaryContainer", android.R.color.system_on_primary_container_light, android.R.color.system_on_primary_container_dark)
+                            role("secondary", android.R.color.system_secondary_light, android.R.color.system_secondary_dark)
+                            role("onSecondary", android.R.color.system_on_secondary_light, android.R.color.system_on_secondary_dark)
+                            role("secondaryContainer", android.R.color.system_secondary_container_light, android.R.color.system_secondary_container_dark)
+                            role("onSecondaryContainer", android.R.color.system_on_secondary_container_light, android.R.color.system_on_secondary_container_dark)
+                            role("tertiary", android.R.color.system_tertiary_light, android.R.color.system_tertiary_dark)
+                            role("onTertiary", android.R.color.system_on_tertiary_light, android.R.color.system_on_tertiary_dark)
+                            role("tertiaryContainer", android.R.color.system_tertiary_container_light, android.R.color.system_tertiary_container_dark)
+                            role("onTertiaryContainer", android.R.color.system_on_tertiary_container_light, android.R.color.system_on_tertiary_container_dark)
+                            role("surface", android.R.color.system_surface_light, android.R.color.system_surface_dark)
+                            role("onSurface", android.R.color.system_on_surface_light, android.R.color.system_on_surface_dark)
+                            role("onSurfaceVariant", android.R.color.system_on_surface_variant_light, android.R.color.system_on_surface_variant_dark)
+                            role("surfaceDim", android.R.color.system_surface_dim_light, android.R.color.system_surface_dim_dark)
+                            role("surfaceBright", android.R.color.system_surface_bright_light, android.R.color.system_surface_bright_dark)
+                            role("surfaceContainerLowest", android.R.color.system_surface_container_lowest_light, android.R.color.system_surface_container_lowest_dark)
+                            role("surfaceContainerLow", android.R.color.system_surface_container_low_light, android.R.color.system_surface_container_low_dark)
+                            role("surfaceContainer", android.R.color.system_surface_container_light, android.R.color.system_surface_container_dark)
+                            role("surfaceContainerHigh", android.R.color.system_surface_container_high_light, android.R.color.system_surface_container_high_dark)
+                            role("surfaceContainerHighest", android.R.color.system_surface_container_highest_light, android.R.color.system_surface_container_highest_dark)
+                            role("outline", android.R.color.system_outline_light, android.R.color.system_outline_dark)
+                            role("outlineVariant", android.R.color.system_outline_variant_light, android.R.color.system_outline_variant_dark)
+                            role("error", android.R.color.system_error_light, android.R.color.system_error_dark)
+                            role("onError", android.R.color.system_on_error_light, android.R.color.system_on_error_dark)
+                            role("errorContainer", android.R.color.system_error_container_light, android.R.color.system_error_container_dark)
+                            role("onErrorContainer", android.R.color.system_on_error_container_light, android.R.color.system_on_error_container_dark)
+                            role("primaryFixed", android.R.color.system_primary_fixed)
+                            role("primaryFixedDim", android.R.color.system_primary_fixed_dim)
+                            role("onPrimaryFixed", android.R.color.system_on_primary_fixed)
+                            role("onPrimaryFixedVariant", android.R.color.system_on_primary_fixed_variant)
+                            role("secondaryFixed", android.R.color.system_secondary_fixed)
+                            role("secondaryFixedDim", android.R.color.system_secondary_fixed_dim)
+                            role("onSecondaryFixed", android.R.color.system_on_secondary_fixed)
+                            role("onSecondaryFixedVariant", android.R.color.system_on_secondary_fixed_variant)
+                            role("tertiaryFixed", android.R.color.system_tertiary_fixed)
+                            role("tertiaryFixedDim", android.R.color.system_tertiary_fixed_dim)
+                            role("onTertiaryFixed", android.R.color.system_on_tertiary_fixed)
+                            role("onTertiaryFixedVariant", android.R.color.system_on_tertiary_fixed_variant)
+                            colors["light"] = light
+                            colors["dark"] = dark
+                        }
+                    }
+                    result.success(colors)
                 } else {
                     result.success(mapOf("supported" to false))
                 }

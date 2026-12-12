@@ -29,15 +29,26 @@ enum KitsuThemeMode {
 abstract final class KitsuTheme {
   static const Color brandSeed = Color(0xFFFF6D00);
 
+  static ColorScheme _scheme(
+      Color seedColor, DynamicColorPalette? palette, Brightness brightness) {
+    final system = brightness == Brightness.light
+        ? palette?.lightScheme
+        : palette?.darkScheme;
+    return system ??
+        ColorScheme.fromSeed(
+          seedColor: palette?.accent1 ?? seedColor,
+          brightness: brightness,
+          dynamicSchemeVariant: palette?.isMonochrome == true
+              ? DynamicSchemeVariant.monochrome
+              : DynamicSchemeVariant.tonalSpot,
+        );
+  }
+
   static ThemeData light({
     Color seedColor = brandSeed,
     DynamicColorPalette? dynamicPalette,
   }) {
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: dynamicPalette?.accent1 ?? seedColor,
-      brightness: Brightness.light,
-      dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
-    );
+    final colorScheme = _scheme(seedColor, dynamicPalette, Brightness.light);
     return _buildTheme(colorScheme);
   }
 
@@ -45,11 +56,7 @@ abstract final class KitsuTheme {
     Color seedColor = brandSeed,
     DynamicColorPalette? dynamicPalette,
   }) {
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: dynamicPalette?.accent1 ?? seedColor,
-      brightness: Brightness.dark,
-      dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
-    );
+    final colorScheme = _scheme(seedColor, dynamicPalette, Brightness.dark);
     return _buildTheme(colorScheme);
   }
 
@@ -57,13 +64,14 @@ abstract final class KitsuTheme {
     Color seedColor = brandSeed,
     DynamicColorPalette? dynamicPalette,
   }) {
-    final baseScheme = ColorScheme.fromSeed(
-      seedColor: dynamicPalette?.accent1 ?? seedColor,
-      brightness: Brightness.dark,
-      dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
-    );
-    Color elevated(int argb, double tint) =>
-        Color.alphaBlend(baseScheme.primary.withOpacity(tint), Color(argb));
+    final baseScheme = _scheme(seedColor, dynamicPalette, Brightness.dark);
+    Color elevated(int argb, double tint) {
+      final base = Color(argb);
+      final neutral = Color.fromARGB(255, base.red, base.red, base.red);
+      return Color.alphaBlend(baseScheme.primary.withOpacity(tint),
+          dynamicPalette == null ? base : neutral);
+    }
+
     final amoledScheme = baseScheme.copyWith(
       surface: const Color(0xFF000000),
       surfaceContainerLowest: const Color(0xFF000000),
