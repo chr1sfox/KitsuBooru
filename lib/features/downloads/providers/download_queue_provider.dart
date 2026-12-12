@@ -167,7 +167,6 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
   final Map<String, DownloadSettings> _taskSettings = {};
   final Map<String, int> _lastHttpStatus = {};
   final Set<String> _manualRetryTasks = {};
-  final Map<int, Dio> _dios = {};
   final Set<String> _active = {};
   bool _disposed = false;
   bool _permissionRequested = false;
@@ -190,9 +189,6 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
       _disposed = true;
       for (final token in _tokens.values) {
         token.cancel();
-      }
-      for (final dio in _dios.values) {
-        dio.close(force: true);
       }
     });
     return const DownloadQueueState();
@@ -304,14 +300,9 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
             receivedBytes: 0,
             progress: 0));
     _syncBackgroundService(force: true);
-    if (_taskSettings.containsKey(taskId)) {
-      _pump();
-    } else {
-      final updated = state.tasks.where((t) => t.taskId == taskId).firstOrNull;
-      if (updated != null) {
-        unawaited(_prepare(updated));
-      }
-    }
+    // A retry is a new attempt. Re-read inherited Wi-Fi and storage policy.
+    _taskSettings.remove(taskId);
+    unawaited(_prepare(task));
   }
 
   void retryAllFailed() {
@@ -593,7 +584,9 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
       if (next == null) return;
       final cap = [
         _taskSettings[next.taskId]!.maxConcurrentDownloads,
-        for (final id in _active) _taskSettings[id]!.maxConcurrentDownloads,
+        for (final id in _active)
+          if (_taskSettings[id] case final active?)
+            active.maxConcurrentDownloads,
       ].reduce(min);
       if (_active.length >= max(1, cap)) return;
       _active.add(next.taskId);
@@ -604,6 +597,7 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
   Future<void> _run(DownloadTaskItem task) async {
     final bridge = ref.read(mediaStoreBridgeProvider);
     String? temp;
+    Dio? attemptClient;
     final token = CancelToken();
     _tokens[task.taskId] = token;
     final isManualRetry = _manualRetryTasks.remove(task.taskId);
@@ -727,7 +721,9 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
       }
       _throwIfCancelled(token, activeUrl);
 
-      final dio = await _dioFor(task.profileId);
+      // Resolve current credentials per transfer, including manual retries.
+      final dio = await ref.read(downloadDioResolverProvider)(task.profileId);
+      attemptClient = dio;
       _throwIfCancelled(token, activeUrl);
       final dir = await ref.read(downloadTempDirectoryProvider)();
       _throwIfCancelled(token, activeUrl);
@@ -857,6 +853,7 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
       _set(task.taskId, DownloadStatus.failed,
           error: DownloadErrorCode.storageError);
     } finally {
+      attemptClient?.close();
       _tokens.remove(task.taskId);
       if (temp != null) {
         await _deleteFileQuietly(temp);
@@ -892,24 +889,6 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
     } catch (_) {
       return null;
     }
-  }
-
-  Future<Dio> _dioFor(int profileId) async {
-    final existing = _dios[profileId];
-    if (existing != null) return existing;
-    final dio = await ref.read(downloadDioResolverProvider)(profileId);
-    if (_disposed) {
-      dio.close(force: true);
-      throw StateError('Download queue disposed');
-    }
-    // Concurrent preparations may resolve the same profile at once.
-    final resolved = _dios[profileId];
-    if (resolved != null) {
-      if (!identical(resolved, dio)) dio.close(force: true);
-      return resolved;
-    }
-    _dios[profileId] = dio;
-    return dio;
   }
 }
 
