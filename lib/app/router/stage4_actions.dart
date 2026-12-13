@@ -6,13 +6,13 @@ import '../../core/booru/booru.dart';
 import '../../core/providers/core_providers.dart';
 import '../../features/blacklist/blacklist.dart';
 import '../../features/booru_adapters/booru_adapters.dart';
-import '../../features/downloads/downloads.dart';
 import '../../features/feed/providers/tag_search_feed_providers.dart';
 import '../../features/feed/providers/feed_actions_provider.dart';
 import '../../features/search/search.dart';
 import '../../features/viewer/viewer.dart';
 import '../../l10n/generated/app_localizations.dart';
 import 'app_router.dart';
+import 'download_feedback.dart';
 
 ViewerLaunchArgs collectionViewerArgs({
   required BuildContext context,
@@ -62,15 +62,8 @@ ViewerLaunchArgs collectionViewerArgs({
     isBookmarked: (post) => bookmarkedIds.contains(post.postId),
     onToggleBookmark: (post) =>
         ref.read(feedActionsProvider).toggleBookmark(id, post),
-    onDownloadPost: (post) {
-      ref.read(downloadQueueControllerProvider.notifier).enqueuePost(
-          profileId: id,
-          profileName: profile.profile.name,
-          siteName: profile.server.name,
-          apiType: profile.server.apiType,
-          baseUrl: profile.server.baseUrl,
-          post: post);
-    },
+    onDownloadPost: (post) => enqueueDownloads(context, ref,
+        profile: profile, apiType: profile.server.apiType, posts: [post]),
     onSearchTag: (tag) => search(tag, false),
     onExcludeTag: (tag) => search(tag, true),
     onAddTagToBlacklist: (tag) async {

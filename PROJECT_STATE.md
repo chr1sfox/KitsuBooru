@@ -2,13 +2,21 @@
 
 > **Purpose:** Single source of truth for the current implementation status so any AI agent can resume work accurately without chat history. Reconcile against actual source code and `git status` / `git log` at the start of every session.
 
-- **Last Updated:** 2026-12-12
-- **Current Release:** **`1.0.0-rc.3+3`** (Security Hardening, Audited Argon2id Cryptography, Fail-Closed PIN Lock & Android System Recovery, Optional Argon2id + AES-256-GCM Encrypted Backups, Recent Apps Privacy Screen, Push-Based Tag Navigation Stack & Persistent Tag Category Cache).
+- **Last Updated:** 2026-12-13
+- **Current Release:** **`1.0.0-rc.4+4`** (Video Playback Preservation, Anti-429 Tag Loading, Faster Feed Grids, Material 3 Site Verification & Bookmark Rating Recovery; working-tree release preparation).
 - **Application ID / Package:** `com.kitsubooru.kitsu` (`kitsu`, Android-only)
 - **Toolchain:** Flutter `3.24.3` (stable), Dart `3.5.3`
 - **Git Remote Status:** `https://github.com/chr1sfox/KitsuBooru` (`main` branch; never `git push` without explicit user confirmation)
 
 ---
+
+### v1.0.0-rc.4 - Selection and downloads (2026-12-13)
+
+- `PostQuickActionsSheet` copies the post page separately from the original file. Feed, Tag Search and Bookmarks copy unique HTTPS `sourceUrl` values in selection order and clear selection.
+- Long press opens `PostQuickActionsSheet` by default to open or copy the original file's HTTPS link. `ViewerInfoSheet` groups site, source, tag-copy and related-post actions in matching pills. Long-press either link to copy it.
+- The `SelectionActionBar` follows the navigation dock in Feed and Bookmarks and stays above the system inset in Tag Search Feed. Feed selection survives page pruning. The bulk download SnackBar includes **Open**.
+- `DownloadQueueController` batches by profile, deduplicates active downloads and retries once on connection errors, timeouts or HTTP 502/503/504. The queue resyncs the active service after `MainActivity` returns the notification permission result. `DownloadForegroundService` consolidates bulk notifications. `DownloadsScreen` shows active and queued counts.
+- Repository-wide verification passed with 0 analyzer issues and 1,065/1,065 tests passing.
 
 ### Local fixes for RC4 testing (2026-12-12)
 
@@ -18,21 +26,19 @@
 - Android 14+ supplies light and dark Material color roles through the existing channel. On Android 12–13 neutral swatches select the monochrome fallback. The system palette is refreshed on resume.
 - Flutter analysis reported no issues and all 1,050 tests passed in the RC4 working tree, including Russian profile labels on a 360-pixel-wide screen and the two-step reset from profile to site to global settings. The signed release APK was installed in place over version code 4 via ADB and its SHA-256 matched the local build. Manual UI verification, including Monochrome on a device with that style selected, is pending. No remote release or tag has been created.
 
-### Nothing Phone 2 verification and sorting fixes (2026-12-11, working tree after `78bcad7`)
+### v1.0.0-rc.4 release preparation (2026-12-11)
 
-- Partially cached posts keep **Sorting tags... / Show unsorted** until category loading finishes; fully categorized posts render immediately. Verification appears only after loading ends with unresolved tags.
-- The visible, user-initiated Android WebView permits HTTPS CDN resources and standard `data:`/`blob:` subresources, while blocking unsafe schemes, cleartext, and external main-frame navigation. Main-frame HTTPS navigation stays under the configured site (including its subdomains) or the Cloudflare challenge host. System-bar/cutout insets protect the toolbar on Android 14/15.
-- Done accepts a clean original post on the bare/www host with a nonempty OS WebView User-Agent, even without cookies. Cookies from the current/target/root URLs are deduplicated and the native browser jar is scrubbed before returning; the retained session lives exclusively in secure storage. Read-only inspection returns all sidebar categories and optional Statistics rating; it never clicks or solves challenges.
-- Public post HTML uses the stored browser identity or the device's default WebView User-Agent (cached in memory), browser Accept/Accept-Language headers, and at most two manually validated HTTPS bare/www redirects. API keys/user IDs stay out of HTML URLs; exact-host profile auth and foreign-domain protections remain enforced. Verification cookies are limited to the configured site's bare/www HTML endpoint.
-- Verified post metadata immediately seeds the persistent server cache, viewer memory/current post and bookmarked metadata. Complete sidebar results need no subsequent Dart request, avoiding dependence on Dart's TLS fingerprint for that post. Synthetic regressions cover 160 tags without a parser cap, cookie-free sessions, unsafe redirects, and loading/banner behavior.
-- Final verification: `C:\src\flutter\bin\flutter.bat analyze` exit `0`, **No issues found! (ran in 30.7s)**; requested Gelbooru/viewer/secure-store/bookmarks selection exit `0`, **256/256 passed** (`00:40 +256: All tests passed!`); `flutter test test/core/network/` exit `0`, **38/38 passed**; JBR-backed `android/gradlew.bat --no-daemon :app:compileDebugKotlin` exit `0`, **BUILD SUCCESSFUL in 4m 24s** (existing `saveFormData`/Gradle deprecation warnings); `git diff --check` exit `0`. No temporary command logs were created. Full suite and Nothing Phone 2 rendering/challenge completion were not rerun. No commit or push.
-
-### Viewer sorting, manual site verification & bookmark ratings (2026-12-11, baseline `78bcad7`)
-
-- The baseline info sheet showed **Show unsorted** only while all tags were unknown, exposing partially cached posts before sorting finished; the working-tree fix above reconciles this device-reported behavior.
-- The baseline native WebView restricted all resources to the exact host, required cookies for completion and disabled all HTML redirects. The working-tree fix above replaces those restrictions while keeping visible manual challenge interaction, secure session storage, and the Settings cleanup control. No CAPTCHA automation or bypass.
-- Bookmark ratings accept full names, engine-specific short codes and legacy metadata fields. Boorusama imports retain available ratings; opening info recovers missing ratings through HTML Statistics or post lookup and merges them into bookmark metadata without losing categories.
-- Final verification: `C:\src\flutter\bin\flutter.bat gen-l10n` exit `0`; `flutter analyze` exit `0`, **No issues found! (ran in 4.6s)**; requested Gelbooru/viewer/secure-store/bookmarks/Boorusama-parser selection exit `0`, **256/256 passed** (`00:21 +256: All tests passed!`); `git diff --check` exit `0`. Removed temporary verification logs. Full suite and live-device verification were not rerun; no commit or push.
+- Reconciled the seven commits since `a937440` (`v1.0.0-rc.3`) against the current source. App/package version is `1.0.0-rc.4+4`; native backup export metadata follows the existing `1.0.0-rc.4` convention. Settings and About tests match the full display version; historical backup compatibility fixtures are preserved.
+- `b33fb6e`: viewer metadata enrichment no longer restarts video or resets seeks. Covered routes pause/resume the existing player and preserve position; grid thumbnails use engine/column-aware selection, and tag feeds reuse warm dependencies or load cold dependencies concurrently. Only the settled current post triggers category network loading after 450 ms; neighbors seed local categories. HTTP 429 gets at most one retry, and long Retry-After values return immediately.
+- `19827e2` introduced Rule34 batch XML lookup, superseded for Rule34/Safebooru by `e0b6023` after ignored `names=` queries were verified. Current behavior uses one public post HTML request first with a five-minute failure/challenge cooldown. Other hosts retain batch DAPI detection.
+- `f7457d6` supersedes the earlier five-request fallback: foreground single-tag DAPI resolves up to 120 tags in batches of three with an 80 ms gap. A 429 stops later batches, starts a 60-second adapter cooldown, and returns successful partial categories; empty-result 429 propagates. Background calls never launch individual tag lookups. Foreground loading recovers from background cancellation/errors, and cached categories survive incomplete enrichment.
+- `78bcad7` and `741ea5c`: partially cached posts retain localized **Sorting tags... / Show unsorted** until loading ends; fully categorized posts render immediately. Verification appears only for unresolved tags after loading. Bookmark ratings accept full names, engine short codes and legacy fields, survive Boorusama import, and recover from HTML Statistics or post lookup without losing category metadata.
+- `f28254a`: Material 3 `SiteVerificationBottomSheet` in `lib/core/security/` replaces the deleted `SiteVerificationActivity.kt` and its manifest entry, using `webview_flutter` / `webview_flutter_android`. The safe-area sheet offers progress, Reload, Cancel/Close and Done. Read-only DOM inspection runs on page completion and every 700 ms, automatically closing when a non-challenge site page has a tag sidebar. Done can complete without sidebar metadata or cookies when the browser identity is valid; bounded platform/inspection calls and a PopScope rebuild make dismissal reliable. Challenges remain entirely manual.
+- Verification allows HTTPS CDN resources and standard browser assets, scopes main-frame navigation to the site/subdomains or Cloudflare challenge host, and blocks cleartext through Android security configuration. Cookies and User-Agent persist only in secure storage; native cookies/cache/local storage are scrubbed before returning. Settings can clear saved sessions. Only matching target-post metadata seeds the persistent category cache, viewer and bookmark, including 160+ tags without another Dart HTML request.
+- Public HTML uses the saved or default OS WebView User-Agent, browser Accept/Accept-Language headers and at most two validated HTTPS bare/www redirects. API credentials are excluded from HTML URLs; exact-host auth and foreign-domain protections remain enforced. UA-only sessions do not add an empty Cookie header.
+- Release quality gates: final `C:\src\flutter\bin\flutter.bat analyze` exit `0`, `No issues found! (ran in 4.6s)`; final entire `C:\src\flutter\bin\flutter.bat test` exit `0`, **1028/1028 passed, 0 failures**, `01:38 +1028: All tests passed!`; `git diff --check` exit `0`.
+- The first full run ended with **1023 passed, 5 failed** (`01:56 +1023 -5: Some tests failed.`, exit `1`): feed/tag-navigation info-sheet waits timed out because the sorting indicator animated while SQLite category reads needed real I/O. Those tests now use the existing `flushUi` helper; affected suites passed **38/38** (`00:58 +38: All tests passed!`, exit `0`) before the final full run. The two stale Settings version assertions are also updated. No app behavior changed for the test-wait fix.
+- No temporary command logs were created. APK build and physical-device testing remain pending; no commit, tag or push was run or is authorized.
 
 ## 1. Completed Milestones & Commits
 
@@ -129,23 +135,11 @@
 
 ## 2. Verified Implementation Inventory
 
-### Rule34 / Gelbooru V2 Intermittent Category Follow-up (2026-12-11, working tree after `e0b6023`)
+### Current viewer category loading (`b33fb6e` through `f28254a`)
 
-- Reconciled the earlier claim below against the actual code: `e0b6023` retained successful single-tag lookups only inside the adapter when a peer hit 429; the thrown error prevented those partial results from reaching the viewer, persistent cache, and bookmark metadata. Single-tag 429 now returns accumulated successes, throws only when nothing resolved, and starts a per-adapter 60-second cooldown across foreground calls. Batches use three requests with an injectable 80 ms gap; the 120-tag cap remains.
-- Single-tag misses/unknown categories are retryable, XML accepts both quote styles, and JSON arrays/envelopes are supported. XML batch auth/error responses no longer negative-cache misses; a server ignoring `names=` retains any matched tags before fallback. Partially parsed HTML now falls back for remaining foreground tags, and HTML 429 activates the HTML failure cooldown.
-- All three Rule34 base hosts (`rule34.xxx`, `www.rule34.xxx`, `api.rule34.xxx`) use canonical web HTML/post-page links and DAPI origins. `DomainScopedAuthInterceptor` was audited without changing exact-host credential or redirect isolation; no verified evidence justified User-Agent/Accept-Language changes.
-- Foreground info loading recovers from failed/cancelled in-flight background requests, matches known categories with case/space normalization, and retains earlier categories when remaining enrichment fails. Successful results returned during cancellation still reach the shared cache. Synthetic integration verifies partial 429 results render, merge into bookmark metadata while preserving other fields, and retry only missing tags after cooldown.
-- The requested `lib/app/screens/bookmarks_tab_screen.dart` does not exist at this revision. Audited `BookmarksScreen` -> `_BookmarksRoute` -> `collectionViewerArgs`: posts are grouped by their bookmark profile, then the matching server supplies `apiType` and `baseUrl`; no launch metadata mismatch was found. `PersistentTagCategoryCache` already normalizes tags and stores only known categories; no cache schema/storage changes were needed.
-- Verification: final `C:\src\flutter\bin\flutter.bat analyze` exit `0`, `No issues found! (ran in 4.9s)`; final requested adapter/viewer test command exit `0`, `00:14 +148: All tests passed!`. Additional full suite (`flutter test --reporter expanded`) exit `1`, `01:29 +947 -2: Some tests failed.` Both failures are unchanged Settings version assertions at `test/features/settings/settings_screen_test.dart:389` and `:417`, expecting `1.0.0-rc.2+2` while the existing app displays `1.0.0-rc.3+3`; left outside this fix. No release APK build or Nothing Phone 2 verification; no commits or pushes.
-
-### Previous Rule34 / Gelbooru V2 Tag Category Regression Fix (`e0b6023`, 2026-12-11)
-
-- Reconciled against `19827e2`: Rule34 (`rule34.xxx`) and Safebooru (`safebooru.org`) ignore DAPI `names=`. Both now use one post HTML request first, including background loads, with a web-origin Referer. Other/custom hosts retain batch DAPI detection.
-- HTTP failures or HTML with no parsed tags start a per-adapter five-minute HTML cooldown with an injectable clock. Foreground fallback uses official DAPI (`api.rule34.xxx` for Rule34), at most five concurrent single-tag requests and 120 tags per call. Background calls never use single-tag DAPI. Cancellation and 429 stop later batches; successful peers remain cached, and 429 propagates to the viewer's existing 60-second background host cooldown.
-- Sidebar parsing falls back to visible tag text for missing/malformed URLs and query parameters, skips wiki/account/action/count links, and normalizes spaces. Existing one-pass decimal/hex entity decoding is covered for `&#039;`, `&#39;`, and `&#x27;` in HTML and XML.
-- Foreground info loading recomputes missing tags after awaiting a partial/empty background request. Successful returned partial results enter `PersistentTagCategoryCache`; however, 429 still threw away the caller's result in this revision (corrected in the follow-up above). Per-post merges preserve earlier results. Tests verify immediate warm lookups and zero extra requests when reopening a post or viewing shared tags.
-- Current prefetch behavior (from `b33fb6e`, superseding the original `808be97` adjacent network prefetch): only the current post is fetched after 450 ms settled; neighbors seed existing categories locally. No adjacent network prefetch is introduced by this fix.
-- Verification: `C:\src\flutter\bin\flutter.bat analyze` exit `0`, `No issues found! (ran in 4.5s)`; `C:\src\flutter\bin\flutter.bat test test/features/booru_adapters/gelbooru_adapter_test.dart test/features/viewer/viewer_screen_test.dart` exit `0`, `00:14 +120: All tests passed!`. Full test suite and real-device timing were not run in this session. No commits or pushes.
+- HTML sidebar parsing recovers visible tag text when URLs/query parameters are malformed, skips action/wiki/account/count links, and decodes decimal/hex entities. Partial HTML results fall back only for missing foreground tags. Single-tag XML supports both quote styles and JSON fallback; transient/auth/malformed misses remain retryable. Ignored batch queries retain matched categories rather than negative-caching unresolved tags.
+- Rule34 bare/www/api base URLs use canonical web and API origins. Partial results, including successes returned during cancellation, merge into persistent server-scoped cache and bookmark metadata without replacing earlier known categories. Foreground info loading rechecks missing tags after in-flight background work and uses normalized tag matching.
+- Bookmark viewer launch uses each bookmark's profile and matching server for `apiType` and `baseUrl`. Schema remains v1; no new database tables or cache schema were required. The release reconciliation above records the final concurrency, cooldown, sorting and verification behavior, superseding earlier working-tree session notes.
 
 ### Stage 8.1 Favorite Tags (2026-12-07)
 
@@ -171,6 +165,7 @@
 - `cached_network_image 3.4.1`, `flutter_staggered_grid_view 0.7.0`
 - `file_picker 11.0.3`, `archive 4.7.1`, `path_provider 2.1.5`, `path 1.9.0`, `intl 0.19.0`
 - `video_player 2.9.5`, `share_plus 12.0.2`, `url_launcher 6.3.1`, `connectivity_plus 7.3.1`
+- `webview_flutter 4.10.0`, `webview_flutter_android 4.3.2`, `webview_flutter_platform_interface 2.13.0` (test support)
 - `mocktail 1.0.5`, `flutter_lints ^4.0.0`
 
 ### Source Modules
@@ -265,7 +260,9 @@
 
 ---
 
-## 4. Verification Status (Directly Observed at `72340c2`, 2026-12-06)
+## 4. Verification Status
+
+Current rc.4 release gates are recorded in the release preparation section above. The results below are historical Stage 6.1 checks at `72340c2` (2026-12-06).
 
 Current regression-fix checks (2026-12-06, working tree):
 

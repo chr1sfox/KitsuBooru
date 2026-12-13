@@ -91,6 +91,8 @@ class DownloadsScreen extends ConsumerWidget {
             t.status == DownloadStatus.queued ||
             t.status == DownloadStatus.paused)
         .toList();
+    final waiting =
+        queued.where((t) => t.status == DownloadStatus.queued).length;
     final completed = state.tasks
         .where((t) =>
             t.status == DownloadStatus.completed ||
@@ -129,13 +131,25 @@ class DownloadsScreen extends ConsumerWidget {
         body: SafeArea(
           bottom: false,
           child: state.tasks.isEmpty
-            ? Center(child: Text(labels.empty))
-            : ListView(padding: const EdgeInsets.only(bottom: 108), children: [
-                _section(context, ref, labels.active, active, controller),
-                _section(context, ref, labels.queued, queued, controller),
-                _section(context, ref, labels.completed, completed, controller),
-                _section(context, ref, labels.failed, failed, controller)
-              ]),
+              ? Center(child: Text(labels.empty))
+              : Column(children: [
+                  if (active.length + waiting > 1)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                      child: Text(
+                          '${labels.active} ${active.length} \u00b7 ${labels.queued} $waiting',
+                          style: Theme.of(context).textTheme.titleSmall),
+                    ),
+                  Expanded(
+                      child: CustomScrollView(slivers: [
+                    _section(context, ref, labels.active, active, controller),
+                    _section(context, ref, labels.queued, queued, controller),
+                    _section(
+                        context, ref, labels.completed, completed, controller),
+                    _section(context, ref, labels.failed, failed, controller),
+                    const SliverToBoxAdapter(child: SizedBox(height: 108)),
+                  ])),
+                ]),
         ));
   }
 
@@ -146,69 +160,70 @@ class DownloadsScreen extends ConsumerWidget {
     List<DownloadTaskItem> tasks,
     DownloadQueueController controller,
   ) {
-    if (tasks.isEmpty) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child:
-              Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-        ),
-        ...tasks.map((task) {
-          final canCancel = task.status == DownloadStatus.downloading ||
-              task.status == DownloadStatus.queued;
-          final canRetry = task.status == DownloadStatus.failed ||
-              task.status == DownloadStatus.cancelled ||
-              task.status == DownloadStatus.paused;
-          final canOpen = task.status == DownloadStatus.completed &&
-              (task.savedUriOrPath?.isNotEmpty ?? false);
-          return ListTile(
-            key: ValueKey('download-${task.taskId}'),
-            leading: _thumbnail(context, task),
-            onTap: canOpen ? () => _openFile(context, ref, task) : null,
-            title: Text(task.fileName,
-                maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('${task.profileName} · ${_status(task.status)}'),
-                if (task.errorCode != null)
-                  Text(
-                      '${_error(task.errorCode!)}${task.httpStatusCode == null ? '' : ' (HTTP ${task.httpStatusCode})'}'),
-                if (task.status == DownloadStatus.downloading)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: LinearProgressIndicator(
-                      value: task.totalBytes > 0
-                          ? task.progress.clamp(0, 1)
-                          : null,
-                    ),
-                  ),
-              ],
-            ),
-            trailing: canCancel
-                ? IconButton(
-                    tooltip: labels.cancel,
-                    onPressed: () => controller.cancelTask(task.taskId),
-                    icon: const Icon(Icons.close))
-                : canRetry
-                    ? IconButton(
-                        tooltip: labels.retry,
-                        onPressed: () => controller.retryTask(task.taskId),
-                        icon: const Icon(Icons.refresh))
-                    : canOpen
-                        ? IconButton(
-                            tooltip: DeviceQaLabels.of(context).downloadsOpenFile,
-                            onPressed: () => _openFile(context, ref, task),
-                            icon: Icon(Icons.open_in_new_rounded,
-                                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                size: 20),
-                          )
-                        : null,
+    return SliverList.builder(
+      itemCount: tasks.isEmpty ? 0 : tasks.length + 1,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(title,
+                style: const TextStyle(fontWeight: FontWeight.bold)),
           );
-        }),
-      ],
+        }
+        final task = tasks[index - 1];
+        final canCancel = task.status == DownloadStatus.downloading ||
+            task.status == DownloadStatus.queued;
+        final canRetry = task.status == DownloadStatus.failed ||
+            task.status == DownloadStatus.cancelled ||
+            task.status == DownloadStatus.paused;
+        final canOpen = task.status == DownloadStatus.completed &&
+            (task.savedUriOrPath?.isNotEmpty ?? false);
+        return ListTile(
+          key: ValueKey('download-${task.taskId}'),
+          leading: _thumbnail(context, task),
+          onTap: canOpen ? () => _openFile(context, ref, task) : null,
+          title:
+              Text(task.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${task.profileName} · ${_status(task.status)}'),
+              if (task.errorCode != null)
+                Text(
+                    '${_error(task.errorCode!)}${task.httpStatusCode == null ? '' : ' (HTTP ${task.httpStatusCode})'}'),
+              if (task.status == DownloadStatus.downloading)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: LinearProgressIndicator(
+                    value:
+                        task.totalBytes > 0 ? task.progress.clamp(0, 1) : null,
+                  ),
+                ),
+            ],
+          ),
+          trailing: canCancel
+              ? IconButton(
+                  tooltip: labels.cancel,
+                  onPressed: () => controller.cancelTask(task.taskId),
+                  icon: const Icon(Icons.close))
+              : canRetry
+                  ? IconButton(
+                      tooltip: labels.retry,
+                      onPressed: () => controller.retryTask(task.taskId),
+                      icon: const Icon(Icons.refresh))
+                  : canOpen
+                      ? IconButton(
+                          tooltip: DeviceQaLabels.of(context).downloadsOpenFile,
+                          onPressed: () => _openFile(context, ref, task),
+                          icon: Icon(Icons.open_in_new_rounded,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                              size: 20),
+                        )
+                      : null,
+        );
+      },
     );
   }
 

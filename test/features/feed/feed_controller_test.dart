@@ -322,7 +322,8 @@ void main() {
         controller.state.rawPosts.map((post) => post.postId), ['4', '5', '6']);
     expect(controller.state.visiblePosts.map((post) => post.postId),
         ['4', '5', '6']);
-    expect(controller.state.selectedPostIds, {'5'});
+    expect(controller.state.selectedPostIds, {'1', '5'});
+    expect(controller.state.selectedPosts['1']!.postId, '1');
     expect(controller.state.anchorPostId, '4');
     expect(controller.state.scrollOffset, 0);
 

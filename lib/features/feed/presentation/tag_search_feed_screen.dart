@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../../app/router/download_feedback.dart';
+import 'post_quick_actions_sheet.dart';
+import 'selection_action_bar.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
@@ -13,7 +16,6 @@ import '../../../core/models/auth_type.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../booru_adapters/booru_adapters.dart';
-import '../../downloads/downloads.dart';
 import '../../search/presentation/tag_search_composer.dart';
 import '../../search/search.dart';
 import '../../settings/settings.dart';
@@ -228,18 +230,9 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
     });
     final l = AppLocalizations.of(context);
     final posts = state.visiblePosts;
-    final selecting = state.selectedPostIds.isNotEmpty;
-    final selected =
-        posts.where((p) => state.selectedPostIds.contains(p.postId));
-    void download(Iterable<BooruPost> items) {
-      ref.read(downloadQueueControllerProvider.notifier).enqueuePosts(
-          profileId: id,
-          profileName: args.profile.profile.name,
-          siteName: args.profile.server.name,
-          apiType: args.profile.server.apiType,
-          baseUrl: args.profile.server.baseUrl,
-          posts: items);
-    }
+    final selecting = state.selectedPosts.isNotEmpty;
+    void download(Iterable<BooruPost> items) => enqueueDownloads(context, ref,
+        profile: args.profile, apiType: state.apiType, posts: items);
 
     Widget card(BuildContext context, int index) {
       final post = posts[index];
@@ -267,37 +260,51 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
             blurred: shouldBlurPostRating(
                 post.rating, prefs?.nsfwBlurMode ?? NsfwBlurMode.off),
             bookmarked: bookmarks.contains(post.postId),
-            selected: state.selectedPostIds.contains(post.postId),
+            selected: state.selectedPosts.containsKey(post.postId),
             onBookmark: () => unawaited(_run(
                 () => ref.read(feedActionsProvider).toggleBookmark(id, post))),
             onLongPress: () {
-              if (!selecting) unawaited(HapticFeedback.lightImpact());
-              switch (selecting
+              final action = selecting
                   ? FeedLongPressAction.select
-                  : prefs?.feedLongPressAction ?? FeedLongPressAction.select) {
-                case FeedLongPressAction.select:
-                  controller.toggleSelection(post.postId);
-                case FeedLongPressAction.bookmark:
-                  unawaited(_run(() async {
-                    await ref
-                        .read(feedActionsProvider)
-                        .toggleBookmark(id, post);
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(this.context)
-                      ..hideCurrentSnackBar()
-                      ..showSnackBar(SnackBar(
-                        content: Text(bookmarks.contains(post.postId)
-                            ? l.bookmarkRemovedToast
-                            : l.bookmarkAddedToast),
-                        behavior: SnackBarBehavior.floating,
-                        duration: const Duration(milliseconds: 1400),
-                      ));
-                  }));
-                case FeedLongPressAction.download:
-                  download([post]);
-                case FeedLongPressAction.info:
-                  _info(post);
+                  : prefs?.feedLongPressAction ?? FeedLongPressAction.menu;
+              if (action != FeedLongPressAction.select) {
+                unawaited(HapticFeedback.lightImpact());
               }
+              unawaited(handlePostLongPress(this.context, ref,
+                  action: action,
+                  post: post,
+                  apiType: state.apiType,
+                  baseUrl: args.profile.server.baseUrl,
+                  bookmarked: bookmarks.contains(post.postId),
+                  blurred: shouldBlurPostRating(
+                      post.rating, prefs?.nsfwBlurMode ?? NsfwBlurMode.off),
+                  select: () => controller.toggleSelection(post.postId),
+                  download: () => download([post]),
+                  bookmark: () => unawaited(_run(() async {
+                        await ref
+                            .read(feedActionsProvider)
+                            .toggleBookmark(id, post);
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(this.context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(SnackBar(
+                            content: Text(bookmarks.contains(post.postId)
+                                ? l.bookmarkRemovedToast
+                                : l.bookmarkAddedToast),
+                            behavior: SnackBarBehavior.floating,
+                            duration: const Duration(milliseconds: 1400),
+                          ));
+                      })),
+                  directInfo: () => _info(post),
+                  viewerArgs: () => collectionViewerArgs(
+                      context: this.context,
+                      ref: ref,
+                      profile: args.profile,
+                      posts: [post],
+                      index: 0,
+                      bookmarkedIds: bookmarks,
+                      sortOrder: state.sortOrder,
+                      ratingFilter: state.ratingFilter)));
             },
             onTap: () {
               if (selecting) {
@@ -326,28 +333,6 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
           title: Text(_tags.isEmpty ? l.feedTitle : _tags.join(' '),
               maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
-            if (selecting) ...[
-              IconButton(
-                  tooltip: l.selectionClear,
-                  icon: const Icon(Icons.close),
-                  onPressed: controller.clearSelection),
-              IconButton(
-                  tooltip: l.bulkBookmark,
-                  icon: const Icon(Icons.bookmark_add_outlined),
-                  onPressed: () => _run(() async {
-                        await ref
-                            .read(feedActionsProvider)
-                            .bookmarkPosts(id, selected.toList());
-                        if (mounted) controller.clearSelection();
-                      })),
-              IconButton(
-                  tooltip: l.bulkDownload,
-                  icon: const Icon(Icons.download_rounded),
-                  onPressed: () {
-                    download(selected);
-                    controller.clearSelection();
-                  }),
-            ],
             IconButton(
                 key: const Key('tag-feed-filters'),
                 tooltip: l.filterDisplay,
@@ -365,68 +350,99 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
                           avatar: const Icon(Icons.edit_rounded, size: 18),
                           label: Text(l.searchHint),
                           onPressed: _compose))))),
-      body: RefreshIndicator(
-          onRefresh: controller.refresh,
-          child: CustomScrollView(
-              key: const Key('tag-feed-scroll'),
-              controller: _scroll,
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                if (posts.isNotEmpty)
-                  SliverPadding(
-                      padding: EdgeInsets.all(config.cardPadding),
-                      sliver: config.layoutType == FeedLayoutType.masonry
-                          ? SliverMasonryGrid.count(
-                              crossAxisCount: config.columnCount,
-                              mainAxisSpacing: config.cardSpacing,
-                              crossAxisSpacing: config.cardSpacing,
-                              childCount: posts.length,
-                              itemBuilder: card)
-                          : SliverGrid(
-                              delegate: SliverChildBuilderDelegate(card,
-                                  childCount: posts.length),
-                              gridDelegate:
-                                  SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: config.columnCount,
-                                      mainAxisSpacing: config.cardSpacing,
-                                      crossAxisSpacing: config.cardSpacing))),
-                if (!_started || state.isLoadingInitial || state.isLoadingMore)
-                  const SliverToBoxAdapter(
-                      child: Padding(
-                          padding: EdgeInsets.all(32),
-                          child: Center(
-                              child: CircularProgressIndicator(
-                                  key: Key('tag-feed-loading')))))
-                else if (state.error case final error?)
-                  SliverToBoxAdapter(
-                      child: Column(children: [
-                    Text(networkErrorLabel(l, error.code)),
-                    TextButton(
-                        onPressed: error.isPaginationError
-                            ? controller.loadMore
-                            : controller.loadInitial,
-                        child: Text(l.actionRetry)),
-                  ]))
-                else if (posts.isEmpty && !state.hasMore)
-                  SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Center(child: Text(l.feedEmpty))),
-                if (_started &&
-                    state.error == null &&
-                    state.hasMore &&
-                    !state.isLoadingInitial &&
-                    !state.isLoadingMore)
-                  SliverToBoxAdapter(
-                      child: TextButton(
-                          onPressed: controller.loadMore,
-                          child: Text(l.feedContinue))),
-                if (posts.isNotEmpty && !selecting)
-                  SliverToBoxAdapter(
-                      child: TextButton.icon(
-                          onPressed: () => download(posts),
-                          icon: const Icon(Icons.download_rounded),
-                          label: Text(l.bulkDownload))),
-              ])),
+      body: Stack(alignment: Alignment.bottomCenter, children: [
+        RefreshIndicator(
+            onRefresh: controller.refresh,
+            child: CustomScrollView(
+                key: const Key('tag-feed-scroll'),
+                controller: _scroll,
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  if (posts.isNotEmpty)
+                    SliverPadding(
+                        padding: EdgeInsets.all(config.cardPadding),
+                        sliver: config.layoutType == FeedLayoutType.masonry
+                            ? SliverMasonryGrid.count(
+                                crossAxisCount: config.columnCount,
+                                mainAxisSpacing: config.cardSpacing,
+                                crossAxisSpacing: config.cardSpacing,
+                                childCount: posts.length,
+                                itemBuilder: card)
+                            : SliverGrid(
+                                delegate: SliverChildBuilderDelegate(card,
+                                    childCount: posts.length),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: config.columnCount,
+                                        mainAxisSpacing: config.cardSpacing,
+                                        crossAxisSpacing: config.cardSpacing))),
+                  if (!_started ||
+                      state.isLoadingInitial ||
+                      state.isLoadingMore)
+                    const SliverToBoxAdapter(
+                        child: Padding(
+                            padding: EdgeInsets.all(32),
+                            child: Center(
+                                child: CircularProgressIndicator(
+                                    key: Key('tag-feed-loading')))))
+                  else if (state.error case final error?)
+                    SliverToBoxAdapter(
+                        child: Column(children: [
+                      Text(networkErrorLabel(l, error.code)),
+                      TextButton(
+                          onPressed: error.isPaginationError
+                              ? controller.loadMore
+                              : controller.loadInitial,
+                          child: Text(l.actionRetry)),
+                    ]))
+                  else if (posts.isEmpty && !state.hasMore)
+                    SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(child: Text(l.feedEmpty))),
+                  if (_started &&
+                      state.error == null &&
+                      state.hasMore &&
+                      !state.isLoadingInitial &&
+                      !state.isLoadingMore)
+                    SliverToBoxAdapter(
+                        child: TextButton(
+                            onPressed: controller.loadMore,
+                            child: Text(l.feedContinue))),
+                  if (posts.isNotEmpty && !selecting)
+                    SliverToBoxAdapter(
+                        child: TextButton.icon(
+                            onPressed: () => download(posts),
+                            icon: const Icon(Icons.download_rounded),
+                            label: Text(l.bulkDownload))),
+                  if (selecting)
+                    SliverToBoxAdapter(
+                        child: SizedBox(
+                            height: SelectionActionBar.bottomInset(context))),
+                ])),
+        if (selecting)
+          SafeArea(
+              top: false,
+              child: SelectionActionBar(
+                  key: const Key('selection-bar'),
+                  count: state.selectedPosts.length,
+                  onSelectAll: controller.selectAllVisible,
+                  onClear: controller.clearSelection,
+                  onCopyLinks: () {
+                    copyPostLinks(context,
+                        state.selectedPosts.values.map((post) => post.sourceUrl));
+                    controller.clearSelection();
+                  },
+                  onBookmark: () => _run(() async {
+                        await ref
+                            .read(feedActionsProvider)
+                            .bookmarkPosts(id, state.selectedPosts.values);
+                        if (mounted) controller.clearSelection();
+                      }),
+                  onDownload: () {
+                    download(state.selectedPosts.values);
+                    controller.clearSelection();
+                  })),
+      ]),
     );
   }
 }

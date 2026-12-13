@@ -163,9 +163,12 @@ Future<void> _waitForStage(
 }
 
 void main() {
-  testWidgets(
-      'vertical gestures hide and restore feed chrome while selection stays pinned and tab changes restore dock',
+  testWidgets('selection follows the scrolling dock and tab changes restore it',
       (tester) async {
+    tester.view.viewPadding = const FakeViewPadding(bottom: 48);
+    tester.view.padding = const FakeViewPadding(bottom: 48);
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
     final app = (await tester.runAsync(() => FeedTestApp.create(
         adapter: WidgetTestAdapter(posts: syntheticPosts(50)))))!;
     addTearDown(app.close);
@@ -222,12 +225,44 @@ void main() {
 
     await tester.longPress(find.byType(PostGridCard).hitTestable().first);
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Select'));
+    await tester.pumpAndSettle();
     final selection = find.byKey(const Key('selection-bar'));
+    expect(selection.hitTestable(), findsOneWidget);
+    expect(tester.getBottomLeft(selection).dy,
+        lessThanOrEqualTo(tester.getTopLeft(nav).dy));
+    expect(tester.getTopLeft(selection).dy,
+        greaterThan(tester.getCenter(scroll).dy));
     final selectionTop = tester.getTopLeft(selection).dy;
+    final safeBottom =
+        (tester.view.physicalSize.height - tester.view.viewPadding.bottom) /
+            tester.view.devicePixelRatio;
     await tester.drag(scroll, const Offset(0, -300));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(selection.hitTestable(), findsOneWidget);
+    expect(tester.getTopLeft(selection).dy, greaterThan(selectionTop));
+    expect(tester.getBottomLeft(selection).dy, lessThan(safeBottom));
+    await tester.pumpAndSettle();
+    expect(selection.hitTestable(), findsOneWidget);
+    expect(tester.getBottomLeft(selection).dy, safeBottom);
+    expect(find.byTooltip('Clear selection').hitTestable(), findsOneWidget);
+    expect(tester.widget<AnimatedSlide>(slide).offset, const Offset(0, 1.6));
+
+    await tester.drag(scroll, const Offset(0, 80));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(selection.hitTestable(), findsOneWidget);
+    expect(tester.getTopLeft(selection).dy, greaterThan(selectionTop));
+    expect(tester.getBottomLeft(selection).dy, lessThan(safeBottom));
     await tester.pumpAndSettle();
     expect(selection.hitTestable(), findsOneWidget);
     expect(tester.getTopLeft(selection).dy, selectionTop);
+    expect(tester.getRect(selection).bottom,
+        lessThanOrEqualTo(tester.getRect(nav).top));
+
+    await tester.drag(scroll, const Offset(0, -80));
+    await tester.pumpAndSettle();
     expect(tester.widget<AnimatedSlide>(slide).offset, const Offset(0, 1.6));
 
     // Navigation can also change via routing while the dock is hidden.

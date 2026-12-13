@@ -435,6 +435,136 @@ void main() {
         1);
   });
 
+  test('one atomic batch shares lookups and reuses queued and active IDs',
+      () async {
+    var sites = 0, settings = 0;
+    container.dispose();
+    final ready = Completer<DownloadSettings>();
+    container = ProviderContainer(overrides: [
+      downloadSiteInfoResolverProvider.overrideWithValue((_) async {
+        sites++;
+        return null;
+      }),
+      downloadSettingsResolverProvider.overrideWithValue((_) {
+        settings++;
+        return ready.future;
+      }),
+      mediaStoreBridgeProvider.overrideWithValue(bridge),
+      downloadTempDirectoryProvider.overrideWithValue(() async => tempDir),
+      downloadDioResolverProvider
+          .overrideWithValue((_) async => Dio()..httpClientAdapter = adapter),
+    ]);
+    final lengths = <int>[];
+    container.listen(
+        downloadQueueControllerProvider, (_, s) => lengths.add(s.tasks.length));
+    final queue = container.read(downloadQueueControllerProvider.notifier);
+    final posts = List.generate(24, (i) => _post.copyWith(postId: '$i'));
+    final ids = queue.enqueuePosts(
+        profileId: 1,
+        profileName: 'A',
+        siteName: 'B',
+        posts: [...posts, posts.first]);
+    String add(int profile, BooruPost post) => queue.enqueuePost(
+        profileId: profile,
+        profileName: 'P$profile',
+        siteName: 'B',
+        post: post);
+    expect(ids.first, ids.last);
+    expect(add(1, posts.last), ids[23]);
+    expect(lengths, [24]);
+    ready.complete(const DownloadSettings(maxConcurrentDownloads: 1));
+    await _until(
+        container, (s) => s.tasks.first.status == DownloadStatus.downloading);
+    expect(add(1, posts.first), ids.first);
+    expect([sites, settings], [1, 1]);
+    expect(add(2, posts.first), isNot(ids.first));
+    await _until(container,
+        (s) => s.tasks.every((t) => t.status == DownloadStatus.completed));
+    expect(bridge.files, hasLength(25));
+    expect([sites, settings], [2, 2]);
+  });
+
+  test('late preparation cannot override policy after cancellation and retry',
+      () async {
+    final old = Completer<DownloadSettings>();
+    var reads = 0;
+    container.dispose();
+    container = ProviderContainer(overrides: [
+      downloadSettingsResolverProvider.overrideWithValue((_) async =>
+          ++reads == 1 ? old.future : const DownloadSettings(wifiOnly: true)),
+      downloadSiteInfoResolverProvider.overrideWithValue((_) async => null),
+      downloadNetworkPolicyCheckerProvider.overrideWithValue(_Wifi(false)),
+    ]);
+    final queue = container.read(downloadQueueControllerProvider.notifier);
+    final id = queue.enqueuePost(
+        profileId: 1, profileName: 'P', siteName: 'S', post: _post);
+    await _until(container, (_) => reads == 1);
+    queue.cancelTask(id);
+    queue.retryAllFailed();
+    old.complete(const DownloadSettings());
+    await _until(
+        container, (s) => s.tasks.single.status == DownloadStatus.paused);
+    expect(reads, 2);
+  });
+
+  test(
+      'one retry per transfer, permanent errors and cancellation release the slot',
+      () async {
+    final attempts = <String, int>{};
+    final blocked = Completer<ResponseBody>();
+    final last = Completer<ResponseBody>();
+    final capture = _CapturingAdapter((o) async {
+      final name = o.uri.pathSegments.last;
+      final n = attempts.update(name, (x) => x + 1, ifAbsent: () => 1);
+      if (name == '0.jpg') return blocked.future;
+      if (name == '5.jpg') return last.future;
+      if (name == '1.jpg' && n == 1) {
+        throw DioException(
+            requestOptions: o, type: DioExceptionType.connectionError);
+      }
+      if (name == '2.jpg') return ResponseBody.fromString('', 503);
+      if (name == '3.jpg') return ResponseBody.fromString('', 404);
+      if (name == '4.jpg' && n == 1) return ResponseBody.fromString('', 502);
+      return ResponseBody.fromBytes([1, 2], 200);
+    });
+    container.dispose();
+    container = ProviderContainer(overrides: [
+      downloadRetryDelayProvider.overrideWithValue(Duration.zero),
+      downloadSettingsResolverProvider.overrideWithValue(
+          (_) async => const DownloadSettings(maxConcurrentDownloads: 1)),
+      downloadSiteInfoResolverProvider.overrideWithValue((_) async => null),
+      mediaStoreBridgeProvider.overrideWithValue(bridge),
+      downloadTempDirectoryProvider.overrideWithValue(() async => tempDir),
+      downloadDioResolverProvider.overrideWithValue(
+          (_) async => KitsuHttpClient.createDio(httpClientAdapter: capture)),
+    ]);
+    final queue = container.read(downloadQueueControllerProvider.notifier);
+    final ids = queue.enqueuePosts(
+        profileId: 1,
+        profileName: 'P',
+        siteName: 'S',
+        posts: List.generate(
+            6,
+            (i) => _post.copyWith(
+                postId: '$i', originalUrl: 'https://example.test/$i.jpg')));
+    await _until(container, (_) => attempts.isNotEmpty);
+    queue.cancelTask(ids.first);
+    blocked.complete(ResponseBody.fromBytes([1], 200));
+    await _until(
+        container, (s) => s.tasks[1].status == DownloadStatus.completed);
+    queue.clearCompleted();
+    queue.cancelTask(ids[1]);
+    queue.retryTask(ids[1]);
+    last.complete(ResponseBody.fromBytes([2], 200));
+    await _until(
+        container, (s) => s.tasks.last.status == DownloadStatus.completed);
+    expect(attempts.values, [1, 2, 2, 1, 2, 1]);
+    expect(container.read(downloadQueueControllerProvider).tasks.first.status,
+        DownloadStatus.cancelled);
+    expect(bridge.files, hasLength(3));
+    await _until(container, (_) => tempDir.listSync().isEmpty);
+  });
+
   test('enforces concurrency cap and supports bulk enqueue', () async {
     final controller = container.read(downloadQueueControllerProvider.notifier);
     controller

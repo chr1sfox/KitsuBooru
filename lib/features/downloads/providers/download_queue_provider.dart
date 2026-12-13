@@ -130,6 +130,12 @@ final downloadSettingsResolverProvider =
   },
 );
 
+final downloadRetryDelayProvider =
+    Provider<Duration>((ref) => const Duration(milliseconds: 450));
+
+bool _inFlight(DownloadTaskItem t) =>
+    t.status == DownloadStatus.queued || t.status == DownloadStatus.downloading;
+
 final downloadQueueControllerProvider =
     NotifierProvider<DownloadQueueController, DownloadQueueState>(
         DownloadQueueController.new);
@@ -171,17 +177,24 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
   bool _disposed = false;
   bool _permissionRequested = false;
   bool _backgroundServiceActive = false;
-  int _backgroundInFlight = 0;
-  int _backgroundProgress = 0;
-  DateTime? _backgroundUpdateTime;
-  int _nextNotificationId = Random().nextInt(1 << 29);
+  final _serviceClock = Stopwatch();
+  Timer? _pendingSync;
+  int _total = 0;
+  int _completed = 0;
+  int _failed = 0;
+  int? _progressId;
+  int _nextNotificationId = 10000 + Random().nextInt(1 << 29);
   final Map<String, int> _notificationIds = {};
   final Map<String, DateTime> _notificationTimes = {};
-  final Map<String, int> _notificationProgress = {};
+
   @override
   DownloadQueueState build() {
     final notificationService = ref.read(downloadNotificationServiceProvider);
     ref.onDispose(() {
+      _pendingSync?.cancel();
+      if (_progressId case final id?) {
+        unawaited(notificationService.cancel(id));
+      }
       if (_backgroundServiceActive) {
         _backgroundServiceActive = false;
         unawaited(notificationService.syncBackgroundService(active: false));
@@ -195,121 +208,154 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
   }
 
   String enqueuePost(
-      {required int profileId,
-      required String profileName,
-      required String siteName,
-      required BooruPost post,
-      BooruApiType? apiType,
-      String? baseUrl}) {
-    if (!_permissionRequested) {
-      _permissionRequested = true;
-      unawaited(
-          ref.read(downloadNotificationServiceProvider).requestPermission());
-    }
-    final id =
-        '${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 20)}';
-    _notificationIds[id] = _nextNotificationId++;
-    final settings = state.settings;
-    final folder = <String>[
-      settings.baseSubfolder,
-      if (settings.separateFolderPerProfile) _safeFolder(profileName)
-    ].where((s) => s.trim().isNotEmpty).join('/');
-    final name = const FilenameTemplateRenderer().render(
-        template: settings.filenameTemplate,
-        post: post,
-        site: siteName,
-        profile: profileName);
-    final now = DateTime.now();
-    final item = DownloadTaskItem(
-        taskId: id,
-        profileId: profileId,
-        profileName: profileName,
-        siteName: siteName,
-        apiType: apiType,
-        baseUrl: baseUrl,
-        postId: post.postId,
-        mediaUrl: resolveDownloadUrl(post),
-        thumbnailUrl: post.bestPreviewUrl,
-        targetSubfolder: folder,
-        fileName: name,
-        sidecarContent: const FilenameTemplateRenderer()
-            .sidecar(format: settings.sidecarFormat, post: post),
-        status: DownloadStatus.queued,
-        createdAt: now,
-        updatedAt: now);
-    _posts[id] = post;
-    state = state.copyWith(tasks: [...state.tasks, item]);
-    _syncBackgroundService(force: true);
-    unawaited(_prepare(item));
-    return id;
-  }
-
-  List<String> enqueuePosts(
           {required int profileId,
           required String profileName,
           required String siteName,
-          required Iterable<BooruPost> posts,
+          required BooruPost post,
           BooruApiType? apiType,
           String? baseUrl}) =>
-      posts
-          .map((post) => enqueuePost(
+      enqueuePosts(
               profileId: profileId,
               profileName: profileName,
               siteName: siteName,
-              post: post,
+              posts: [post],
               apiType: apiType,
-              baseUrl: baseUrl))
-          .toList();
+              baseUrl: baseUrl)
+          .single;
+
+  List<String> enqueuePosts(
+      {required int profileId,
+      required String profileName,
+      required String siteName,
+      required Iterable<BooruPost> posts,
+      BooruApiType? apiType,
+      String? baseUrl}) {
+    final existing = {
+      for (final task in state.tasks)
+        if (task.profileId == profileId && _inFlight(task))
+          task.postId: task.taskId,
+    };
+    final items = <DownloadTaskItem>[];
+    final ids = <String>[];
+    for (final post in posts) {
+      final match = existing[post.postId];
+      if (match != null) {
+        ids.add(match);
+        continue;
+      }
+      final id =
+          '${DateTime.now().microsecondsSinceEpoch}-$_nextNotificationId';
+      _notificationIds[id] = _nextNotificationId++;
+      final settings = state.settings;
+      final folder = <String>[
+        settings.baseSubfolder,
+        if (settings.separateFolderPerProfile) _safeFolder(profileName)
+      ].where((s) => s.trim().isNotEmpty).join('/');
+      final name = const FilenameTemplateRenderer().render(
+          template: settings.filenameTemplate,
+          post: post,
+          site: siteName,
+          profile: profileName);
+      final now = DateTime.now();
+      final item = DownloadTaskItem(
+          taskId: id,
+          profileId: profileId,
+          profileName: profileName,
+          siteName: siteName,
+          apiType: apiType,
+          baseUrl: baseUrl,
+          postId: post.postId,
+          mediaUrl: resolveDownloadUrl(post),
+          thumbnailUrl: post.bestPreviewUrl,
+          targetSubfolder: folder,
+          fileName: name,
+          sidecarContent: const FilenameTemplateRenderer()
+              .sidecar(format: settings.sidecarFormat, post: post),
+          status: DownloadStatus.queued,
+          createdAt: now,
+          updatedAt: now);
+      _posts[id] = post;
+      existing[post.postId] = id;
+      items.add(item);
+      ids.add(id);
+    }
+    if (items.isNotEmpty) {
+      _total += items.length;
+      state = state.copyWith(tasks: [...state.tasks, ...items]);
+      _syncBackgroundService(force: true);
+      if (!_permissionRequested) {
+        _permissionRequested = true;
+        unawaited(_requestPermission());
+      }
+      unawaited(_prepare(items));
+    }
+    return ids;
+  }
+
+  Future<void> _requestPermission() async {
+    try {
+      await ref.read(downloadNotificationServiceProvider).requestPermission();
+      if (!_disposed && _backgroundServiceActive) _syncBackgroundService();
+    } catch (_) {
+      // Permission is optional.
+    }
+  }
+
   void updateSettings(DownloadSettings value) {
     state = state.copyWith(settings: value);
     _pump();
   }
 
+  DownloadTaskItem? _task(String id) =>
+      _disposed ? null : state.tasks.where((t) => t.taskId == id).firstOrNull;
+
   void cancelTask(String taskId) {
-    final notificationId = _notificationIds[taskId];
-    if (notificationId != null) {
-      unawaited(
-          ref.read(downloadNotificationServiceProvider).cancel(notificationId));
-    }
-    _manualRetryTasks.remove(taskId);
-    final token = _tokens[taskId];
-    if (token != null) {
-      token.cancel('Cancelled by user');
-    } else {
-      _replace(
-          taskId,
-          (t) => t.copyWith(
-              status: DownloadStatus.cancelled,
-              errorCode: DownloadErrorCode.cancelled));
-    }
-    _syncBackgroundService(force: true);
-  }
-
-  void retryTask(String taskId) {
-    final task = state.tasks.where((t) => t.taskId == taskId).firstOrNull;
+    final task = _task(taskId);
     if (task == null ||
-        (task.status != DownloadStatus.failed &&
-            task.status != DownloadStatus.cancelled &&
-            task.status != DownloadStatus.paused)) return;
-    _manualRetryTasks.add(taskId);
-    _replace(
-        taskId,
-        (t) => t.copyWith(
-            status: DownloadStatus.queued,
-            clearError: true,
-            receivedBytes: 0,
-            progress: 0));
-    _syncBackgroundService(force: true);
-    // A retry is a new attempt. Re-read inherited Wi-Fi and storage policy.
+        task.status == DownloadStatus.completed ||
+        task.status == DownloadStatus.skippedExists ||
+        task.status == DownloadStatus.cancelled) return;
+    _manualRetryTasks.remove(taskId);
+    if (task.status == DownloadStatus.downloading) {
+      _tokens[taskId]?.cancel('Cancelled by user');
+      return;
+    }
     _taskSettings.remove(taskId);
-    unawaited(_prepare(task));
+    _set(taskId, DownloadStatus.cancelled, error: DownloadErrorCode.cancelled);
+    _pump();
   }
 
-  void retryAllFailed() {
-    for (final item in state.tasks.where((t) =>
-        t.status == DownloadStatus.failed ||
-        t.status == DownloadStatus.cancelled)) {
-      retryTask(item.taskId);
+  void retryTask(String taskId) => _retry(taskId);
+  void retryAllFailed() => _retry(null);
+
+  void _retry(String? id) {
+    final busy = {
+      for (final t in state.tasks.where(_inFlight)) (t.profileId, t.postId)
+    };
+    final batches = <int, List<DownloadTaskItem>>{};
+    final tasks = state.tasks.map((t) {
+      if ((id != null && id != t.taskId) ||
+          !(t.status == DownloadStatus.failed ||
+              t.status == DownloadStatus.cancelled ||
+              (id != null && t.status == DownloadStatus.paused)) ||
+          !busy.add((t.profileId, t.postId))) return t;
+      _taskSettings.remove(t.taskId);
+      _manualRetryTasks.add(t.taskId);
+      final queued = t.copyWith(
+          status: DownloadStatus.queued,
+          clearError: true,
+          receivedBytes: 0,
+          totalBytes: 0,
+          progress: 0);
+      (batches[t.profileId] ??= []).add(queued);
+      _total++;
+      return queued;
+    }).toList();
+    if (batches.isEmpty) return;
+    state = state.copyWith(tasks: tasks);
+    _syncBackgroundService(force: true);
+    for (final batch in batches.values) {
+      unawaited(_prepare(batch));
     }
   }
 
@@ -317,6 +363,7 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
     for (final task in state.tasks.where((t) =>
         t.status == DownloadStatus.completed ||
         t.status == DownloadStatus.skippedExists)) {
+      _notificationIds.remove(task.taskId);
       _posts.remove(task.taskId);
       _taskSettings.remove(task.taskId);
       _lastHttpStatus.remove(task.taskId);
@@ -337,42 +384,44 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
   }
 
   void _syncBackgroundService({bool force = false}) {
-    final inFlight = state.tasks
-        .where((task) =>
-            task.status == DownloadStatus.downloading ||
-            task.status == DownloadStatus.queued)
-        .toList();
+    if (_disposed) return;
     final service = ref.read(downloadNotificationServiceProvider);
-    if (inFlight.isEmpty) {
-      if (_backgroundServiceActive || force) {
+    if (!state.tasks.any(_inFlight)) {
+      _pendingSync?.cancel();
+      _pendingSync = null;
+      if (_backgroundServiceActive) {
         _backgroundServiceActive = false;
         unawaited(service.syncBackgroundService(active: false));
       }
       return;
     }
-    final downloading = inFlight
-        .where((task) => task.status == DownloadStatus.downloading)
-        .toList();
+    if (force && _total > 1 && _progressId != null) {
+      unawaited(service.cancel(_progressId!));
+      _progressId = null;
+    }
+    // Only a new foreground session bypasses the interval. Always deliver the
+    // latest snapshot, including a permission result with no further bytes.
+    const interval = Duration(milliseconds: 550);
+    final remaining = interval - _serviceClock.elapsed;
+    if (_backgroundServiceActive && remaining > Duration.zero) {
+      _pendingSync ??= Timer(remaining, () {
+        _pendingSync = null;
+        _syncBackgroundService();
+      });
+      return;
+    }
+    _pendingSync?.cancel();
+    _pendingSync = null;
+    _serviceClock
+      ..reset()
+      ..start();
+    final inFlight = state.tasks.where(_inFlight).toList();
+    final finished = _total - inFlight.length;
+    final fraction = inFlight.fold<double>(
+        0, (sum, t) => sum + (t.totalBytes > 0 ? t.progress.clamp(0, 1) : 0));
+    final percent = ((finished + fraction) * 100 / _total).floor().clamp(0, 99);
     final indeterminate =
-        downloading.isEmpty || downloading.any((task) => task.totalBytes <= 0);
-    final percent = indeterminate
-        ? 0
-        : (downloading.fold<double>(
-                    0,
-                    (sum, task) =>
-                        sum +
-                        (task.receivedBytes / task.totalBytes).clamp(0, 1)) *
-                100 /
-                downloading.length)
-            .round();
-    final now = DateTime.now();
-    if (_backgroundServiceActive &&
-        !force &&
-        _backgroundInFlight == inFlight.length &&
-        _backgroundUpdateTime != null &&
-        now.difference(_backgroundUpdateTime!) <
-            const Duration(milliseconds: 400) &&
-        (percent - _backgroundProgress).abs() < 5) return;
+        finished == 0 && !inFlight.any((t) => t.totalBytes > 0);
     final localeCode = ref.exists(kitsuSettingsControllerProvider)
         ? ref.read(kitsuSettingsControllerProvider).valueOrNull?.localeCode
         : null;
@@ -381,11 +430,10 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
     final labels =
         lookupAppLocalizations(ui.Locale(language == 'ru' ? 'ru' : 'en'));
     final fileName =
-        downloading.length == 1 ? downloading.single.fileName.trim() : '';
+        _total == 1 && inFlight.single.status == DownloadStatus.downloading
+            ? inFlight.single.fileName.trim()
+            : '';
     _backgroundServiceActive = true;
-    _backgroundInFlight = inFlight.length;
-    _backgroundProgress = percent;
-    _backgroundUpdateTime = now;
     unawaited(service.syncBackgroundService(
       active: true,
       title: fileName.isNotEmpty ? fileName : labels.downloadsBackgroundTitle,
@@ -403,6 +451,10 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
       String? savedMimeType,
       int? httpStatusCode}) {
     if (_disposed) return;
+    final notificationId = _notificationIds[id];
+    if (notificationId == null) return;
+    final task = _task(id);
+    if (task == null) return;
     _replace(
         id,
         (t) => t.copyWith(
@@ -416,12 +468,28 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
             httpStatusCode: httpStatusCode,
             savedUriOrPath: saved,
             savedMimeType: savedMimeType));
-    _syncBackgroundService(force: status != DownloadStatus.downloading);
-    final notificationId = _notificationIds[id];
-    if (notificationId == null) return;
-    final task = state.tasks.where((t) => t.taskId == id).firstOrNull;
-    final fileName = task?.fileName.trim() ?? '';
+
     final service = ref.read(downloadNotificationServiceProvider);
+    final bulk = _total > 2;
+    final multiple = _total > 1;
+    if (status == DownloadStatus.completed) _completed++;
+    if (status == DownloadStatus.failed) _failed++;
+    _syncBackgroundService();
+    final finished = !_backgroundServiceActive;
+    final completed = _completed;
+    final failed = _failed;
+    if (finished) {
+      _total = _completed = _failed = 0;
+      _progressId = null;
+    }
+    if (status != DownloadStatus.downloading) {
+      _notificationTimes.remove(id);
+      if (_progressId == notificationId) _progressId = null;
+    } else if (multiple || total == null || total <= 0) {
+      return;
+    }
+    if (bulk && (!finished || completed + failed == 0)) return;
+    final fileName = task.fileName.trim();
     final localeCode = ref.exists(kitsuSettingsControllerProvider)
         ? ref.read(kitsuSettingsControllerProvider).valueOrNull?.localeCode
         : null;
@@ -429,26 +497,34 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
         localeCode ?? ui.PlatformDispatcher.instance.locale.languageCode;
     final labels =
         lookupAppLocalizations(ui.Locale(language == 'ru' ? 'ru' : 'en'));
+    if (bulk) {
+      final body = [
+        if (completed > 0) '${labels.downloadsCompleted} $completed',
+        if (failed > 0) '${labels.downloadsFailed} $failed',
+      ].join(' \u00b7 ');
+      final summaryId = _nextNotificationId++;
+      unawaited(failed > 0
+          ? service.showFailed(
+              id: summaryId, title: labels.downloadsTitle, body: body)
+          : service.showCompleted(
+              id: summaryId, title: labels.downloadsTitle, body: body));
+      return;
+    }
     if (status == DownloadStatus.downloading) {
-      final percent = total != null && total > 0
-          ? ((received ?? 0) * 100 ~/ total).clamp(0, 100)
-          : 0;
+      final percent = ((received ?? 0) * 100 ~/ total!).clamp(0, 100);
       final now = DateTime.now();
       final previous = _notificationTimes[id];
       if (previous != null &&
-          now.difference(previous) < const Duration(milliseconds: 300) &&
-          (percent - (_notificationProgress[id] ?? 0)).abs() < 5) return;
+          now.difference(previous) < const Duration(milliseconds: 650)) return;
       _notificationTimes[id] = now;
-      _notificationProgress[id] = percent;
+      _progressId = notificationId;
       unawaited(service.showProgress(
           id: notificationId,
           title: fileName.isNotEmpty ? fileName : labels.downloadsTitle,
-          body: total != null && total > 0
-              ? '${labels.downloadsActive} · $percent%'
-              : labels.downloadsActive,
+          body: '${labels.downloadsActive} \u00b7 $percent%',
           progress: percent,
           max: 100,
-          indeterminate: total == null || total <= 0));
+          indeterminate: false));
     } else if (status == DownloadStatus.completed) {
       unawaited(service.showCompleted(
           id: notificationId,
@@ -488,6 +564,8 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
     String mediaUrl, {
     bool resetProgress = false,
   }) {
+    final settings = _taskSettings[taskId];
+    if (settings == null) return;
     final post = _posts[taskId];
     if (post != null) {
       _posts[taskId] = post.copyWith(originalUrl: mediaUrl);
@@ -499,7 +577,7 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
         fileName: post == null
             ? null
             : const FilenameTemplateRenderer().render(
-                template: _taskSettings[taskId]!.filenameTemplate,
+                template: settings.filenameTemplate,
                 post: post.copyWith(originalUrl: mediaUrl),
                 site: t.siteName,
                 profile: t.profileName),
@@ -510,65 +588,82 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
     );
   }
 
-  Future<void> _prepare(DownloadTaskItem task) async {
+  // A queued snapshot belongs to exactly one attempt. Cancelling and retrying
+  // replaces it, so late profile lookups cannot overwrite the new policy.
+  Future<void> _prepare(List<DownloadTaskItem> batch) async {
+    final profileId = batch.first.profileId;
     try {
-      var apiType = task.apiType;
-      var baseUrl = task.baseUrl;
-      if (apiType == null || baseUrl == null) {
-        final siteInfo =
-            await ref.read(downloadSiteInfoResolverProvider)(task.profileId);
-        if (_disposed ||
-            !state.tasks.any((t) =>
-                t.taskId == task.taskId && t.status == DownloadStatus.queued)) {
-          return;
+      final site = batch.any((t) => t.apiType == null || t.baseUrl == null)
+          ? await ref.read(downloadSiteInfoResolverProvider)(profileId)
+          : null;
+      if (_disposed) return;
+      final pending = batch.toSet()..retainAll(state.tasks);
+      pending.removeWhere((task) {
+        if (task.mediaUrl.isNotEmpty ||
+            (task.apiType ?? site?.apiType) == BooruApiType.sankaku) {
+          return false;
         }
-        apiType ??= siteInfo?.apiType;
-        baseUrl ??= siteInfo?.baseUrl;
-      }
-
-      if (task.mediaUrl.trim().isEmpty && apiType != BooruApiType.sankaku) {
         _set(task.taskId, DownloadStatus.failed,
             error: DownloadErrorCode.missingUrl);
-        return;
-      }
+        return true;
+      });
+      if (pending.isEmpty) return;
       final settings =
-          await ref.read(downloadSettingsResolverProvider)(task.profileId);
-      if (_disposed ||
-          !state.tasks.any((t) =>
-              t.taskId == task.taskId && t.status == DownloadStatus.queued)) {
-        return;
+          await ref.read(downloadSettingsResolverProvider)(profileId);
+      if (_disposed) return;
+
+      final errors = <String, DownloadErrorCode>{};
+      final tasks = state.tasks.map((task) {
+        if (!pending.contains(task)) return task;
+        final id = task.taskId;
+        final post = _posts[id];
+        final apiType = task.apiType ?? site?.apiType;
+        if (post == null) {
+          errors[id] = DownloadErrorCode.missingUrl;
+          return task;
+        }
+        try {
+          final folder = [
+            settings.baseSubfolder,
+            if (settings.separateFolderPerProfile) _safeFolder(task.profileName)
+          ].where((s) => s.trim().isNotEmpty).join('/');
+          const renderer = FilenameTemplateRenderer();
+          final sidecar =
+              renderer.sidecar(format: settings.sidecarFormat, post: post);
+          final prepared = task.copyWith(
+              apiType: apiType,
+              baseUrl: task.baseUrl ?? site?.baseUrl,
+              targetSubfolder: folder,
+              fileName: renderer.render(
+                  template: settings.filenameTemplate,
+                  post: post,
+                  site: task.siteName,
+                  profile: task.profileName),
+              sidecarContent: sidecar,
+              clearSidecarContent: sidecar == null);
+          _taskSettings[id] = settings;
+          return prepared;
+        } catch (_) {
+          errors[id] = DownloadErrorCode.storageError;
+          return task;
+        }
+      }).toList();
+      state = state.copyWith(tasks: tasks);
+      for (final task in batch) {
+        final error = errors[task.taskId];
+        if (error != null && identical(_task(task.taskId), task)) {
+          _set(task.taskId, DownloadStatus.failed, error: error);
+        }
       }
-      _taskSettings[task.taskId] = settings;
-      final post = _posts[task.taskId]!;
-      final folder = [
-        settings.baseSubfolder,
-        if (settings.separateFolderPerProfile) _safeFolder(task.profileName)
-      ].where((s) => s.trim().isNotEmpty).join('/');
-      final sidecar = const FilenameTemplateRenderer()
-          .sidecar(format: settings.sidecarFormat, post: post);
-      _replace(
-        task.taskId,
-        (current) => current.copyWith(
-          apiType: apiType,
-          baseUrl: baseUrl,
-          targetSubfolder: folder,
-          fileName: const FilenameTemplateRenderer().render(
-              template: settings.filenameTemplate,
-              post: post,
-              site: current.siteName,
-              profile: current.profileName),
-          sidecarContent: sidecar,
-          clearSidecarContent: sidecar == null,
-        ),
-      );
-      _pump();
     } catch (_) {
-      if (!_disposed &&
-          state.tasks.any((t) =>
-              t.taskId == task.taskId && t.status == DownloadStatus.queued)) {
-        _set(task.taskId, DownloadStatus.failed,
-            error: DownloadErrorCode.storageError);
+      for (final task in batch) {
+        if (identical(_task(task.taskId), task)) {
+          _set(task.taskId, DownloadStatus.failed,
+              error: DownloadErrorCode.storageError);
+        }
       }
+    } finally {
+      _pump();
     }
   }
 
@@ -582,20 +677,21 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
               _taskSettings.containsKey(t.taskId))
           .firstOrNull;
       if (next == null) return;
+      final settings = _taskSettings[next.taskId];
+      if (settings == null) return;
       final cap = [
-        _taskSettings[next.taskId]!.maxConcurrentDownloads,
+        settings.maxConcurrentDownloads,
         for (final id in _active)
           if (_taskSettings[id] case final active?)
             active.maxConcurrentDownloads,
       ].reduce(min);
       if (_active.length >= max(1, cap)) return;
       _active.add(next.taskId);
-      unawaited(_run(next));
+      unawaited(_run(next, settings));
     }
   }
 
-  Future<void> _run(DownloadTaskItem task) async {
-    final bridge = ref.read(mediaStoreBridgeProvider);
+  Future<void> _run(DownloadTaskItem task, DownloadSettings settings) async {
     String? temp;
     Dio? attemptClient;
     final token = CancelToken();
@@ -604,8 +700,8 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
     final previousHttpStatus = _lastHttpStatus.remove(task.taskId);
     var activeUrl = task.mediaUrl.trim();
     try {
-      final settings = _taskSettings[task.taskId]!;
       _set(task.taskId, DownloadStatus.downloading);
+      final bridge = ref.read(mediaStoreBridgeProvider);
       if (settings.wifiOnly &&
           !await ref.read(downloadNetworkPolicyCheckerProvider).isWifi()) {
         _throwIfCancelled(token, activeUrl);
@@ -613,27 +709,9 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
             error: DownloadErrorCode.wifiRequired);
         return;
       }
-      var resolvedApiType = task.apiType;
-      var resolvedBaseUrl = task.baseUrl;
-      if (resolvedApiType == null || resolvedBaseUrl == null) {
-        final siteInfo =
-            await ref.read(downloadSiteInfoResolverProvider)(task.profileId);
-        _throwIfCancelled(token, activeUrl);
-        resolvedApiType ??= siteInfo?.apiType;
-        resolvedBaseUrl ??= siteInfo?.baseUrl;
-        if (resolvedApiType != task.apiType ||
-            resolvedBaseUrl != task.baseUrl) {
-          _replace(
-            task.taskId,
-            (t) => t.copyWith(
-              apiType: resolvedApiType,
-              baseUrl: resolvedBaseUrl,
-            ),
-          );
-        }
-      }
-
-      final effectiveApiType = resolvedApiType ?? BooruApiType.unknown;
+      _throwIfCancelled(token, activeUrl);
+      final resolvedBaseUrl = task.baseUrl;
+      final effectiveApiType = task.apiType ?? BooruApiType.unknown;
       final isSankaku = effectiveApiType == BooruApiType.sankaku;
       var attemptedLiveSankakuRefresh = false;
 
@@ -700,7 +778,9 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
         return;
       }
 
-      task = state.tasks.firstWhere((t) => t.taskId == task.taskId);
+      final prepared = _task(task.taskId);
+      if (prepared == null) return;
+      task = prepared;
       var mime =
           downloadMimeType(p.extension(task.fileName).replaceFirst('.', ''));
       var isVideo = mime.startsWith('video/');
@@ -724,37 +804,73 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
       // Resolve current credentials per transfer, including manual retries.
       final dio = await ref.read(downloadDioResolverProvider)(task.profileId);
       attemptClient = dio;
+      // The queue owns the retry budget, including failures mid-stream.
+      dio.interceptors.removeWhere((i) => i is RetryInterceptor);
       _throwIfCancelled(token, activeUrl);
       final dir = await ref.read(downloadTempDirectoryProvider)();
       _throwIfCancelled(token, activeUrl);
       temp = p.join(dir.path,
           'kitsu_download_${task.taskId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}.part');
-      _set(task.taskId, DownloadStatus.downloading);
-
-      Future<void> downloadOnce(String url) => dio.download(
-            url,
-            temp!,
-            cancelToken: token,
-            options: Options(
-              receiveDataWhenStatusError: false,
-              validateStatus: (status) =>
-                  status != null && status >= 200 && status < 300,
-              headers: {
-                'Accept': '*/*',
-                ...buildMediaRequestHeaders(
-                  apiType: effectiveApiType,
-                  baseUrl: resolvedBaseUrl,
-                  mediaUrl: url,
-                ),
+      final progressClock = Stopwatch();
+      var retried = false;
+      Future<void> downloadOnce(String url) async {
+        while (true) {
+          _throwIfCancelled(token, url);
+          try {
+            await dio.download(
+              url,
+              temp!,
+              cancelToken: token,
+              options: Options(
+                receiveDataWhenStatusError: false,
+                validateStatus: (status) =>
+                    status != null && status >= 200 && status < 300,
+                headers: {
+                  'Accept': '*/*',
+                  ...buildMediaRequestHeaders(
+                    apiType: effectiveApiType,
+                    baseUrl: resolvedBaseUrl,
+                    mediaUrl: url,
+                  ),
+                },
+              ),
+              onReceiveProgress: (received, total) {
+                if (token.isCancelled ||
+                    _disposed ||
+                    (received != total &&
+                        progressClock.isRunning &&
+                        progressClock.elapsedMilliseconds < 80)) return;
+                progressClock
+                  ..reset()
+                  ..start();
+                _set(task.taskId, DownloadStatus.downloading,
+                    received: received, total: total);
               },
-            ),
-            onReceiveProgress: (received, total) => _set(
-              task.taskId,
-              DownloadStatus.downloading,
-              received: received,
-              total: total,
-            ),
-          );
+            );
+            return;
+          } on DioException catch (e) {
+            if (retried || token.isCancelled || !_transient(e)) rethrow;
+            retried = true;
+            final delay = ref.read(downloadRetryDelayProvider);
+            await _deleteFileQuietly(temp!);
+            _throwIfCancelled(token, url);
+            _replace(
+                task.taskId,
+                (t) =>
+                    t.copyWith(receivedBytes: 0, totalBytes: 0, progress: 0));
+            progressClock.stop();
+            await Future.any([Future<void>.delayed(delay), token.whenCancel]);
+            _throwIfCancelled(token, url);
+            if (settings.wifiOnly &&
+                !await ref
+                    .read(downloadNetworkPolicyCheckerProvider)
+                    .isWifi()) {
+              _throwIfCancelled(token, url);
+              throw const _WifiRequired();
+            }
+          }
+        }
+      }
 
       try {
         await downloadOnce(activeUrl);
@@ -800,7 +916,9 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
         }
       }
 
-      task = state.tasks.firstWhere((t) => t.taskId == task.taskId);
+      final downloaded = _task(task.taskId);
+      if (downloaded == null) return;
+      task = downloaded;
       mime = downloadMimeType(p.extension(task.fileName).replaceFirst('.', ''));
       isVideo = mime.startsWith('video/');
       final bytes = await File(temp).length();
@@ -832,34 +950,42 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
               isVideo: isVideo,
               sidecarFileName: sidecarName,
               sidecarContent: task.sidecarContent);
-      _throwIfCancelled(token, activeUrl);
+      // A completed native save cannot be rolled back by a late cancel.
       _set(task.taskId, DownloadStatus.completed,
           received: bytes, total: bytes, saved: uri, savedMimeType: mime);
     } on DioException catch (e) {
       final statusCode = e.response?.statusCode;
-      if (!CancelToken.isCancel(e) && _isExpiryHttpStatus(statusCode)) {
+      final cancelled = token.isCancelled || CancelToken.isCancel(e);
+      if (!cancelled && _isExpiryHttpStatus(statusCode)) {
         _lastHttpStatus[task.taskId] = statusCode!;
       }
-      _set(
-          task.taskId,
-          CancelToken.isCancel(e)
-              ? DownloadStatus.cancelled
-              : DownloadStatus.failed,
+      _set(task.taskId,
+          cancelled ? DownloadStatus.cancelled : DownloadStatus.failed,
           httpStatusCode: statusCode,
-          error: CancelToken.isCancel(e)
+          error: cancelled
               ? DownloadErrorCode.cancelled
               : DownloadErrorCode.networkError);
+    } on _WifiRequired {
+      _set(task.taskId, DownloadStatus.paused,
+          error: DownloadErrorCode.wifiRequired);
     } catch (_) {
-      _set(task.taskId, DownloadStatus.failed,
-          error: DownloadErrorCode.storageError);
+      _set(task.taskId,
+          token.isCancelled ? DownloadStatus.cancelled : DownloadStatus.failed,
+          error: token.isCancelled
+              ? DownloadErrorCode.cancelled
+              : DownloadErrorCode.storageError);
     } finally {
-      attemptClient?.close();
+      try {
+        attemptClient?.close();
+      } catch (_) {
+        // A transport teardown failure must not retain the slot or temp file.
+      }
       _tokens.remove(task.taskId);
       if (temp != null) {
         await _deleteFileQuietly(temp);
       }
       _active.remove(task.taskId);
-      _pump();
+      scheduleMicrotask(_pump);
     }
   }
 
@@ -890,6 +1016,24 @@ class DownloadQueueController extends Notifier<DownloadQueueState> {
       return null;
     }
   }
+}
+
+class _WifiRequired implements Exception {
+  const _WifiRequired();
+}
+
+bool _transient(DioException e) {
+  if (CancelToken.isCancel(e)) return false;
+  final status = e.response?.statusCode;
+  if (status != null && status >= 400) {
+    return const {502, 503, 504}.contains(status);
+  }
+  return const {
+    DioExceptionType.connectionTimeout,
+    DioExceptionType.receiveTimeout,
+    DioExceptionType.connectionError,
+    DioExceptionType.sendTimeout,
+  }.contains(e.type);
 }
 
 bool _isExpiryHttpStatus(int? statusCode) =>

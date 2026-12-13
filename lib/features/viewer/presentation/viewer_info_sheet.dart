@@ -344,41 +344,34 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
           if (post.rawMetadata?['file_size'] is num)
             Text(
                 '${widget.labels.fileSize}: ${post.rawMetadata!['file_size']} B'),
-          if (postLink != null || sourceLink != null) ...[
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 4, children: [
-              if (postLink != null) _linkButton(postLink, isPost: true),
-              if (sourceLink != null && sourceLink != postLink)
-                _linkButton(sourceLink, isPost: false),
-            ]),
-          ],
-          Wrap(spacing: 8, runSpacing: 4, children: [
-            TextButton.icon(
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            if (postLink != null) _linkButton(postLink, isPost: true),
+            if (sourceLink != null && sourceLink != postLink)
+              _linkButton(sourceLink, isPost: false),
+            _actionButton(
+                icon: Icons.copy_all_rounded,
+                label: l.tagsCopyAll,
                 onPressed: () => widget.run(() => Clipboard.setData(
-                    ClipboardData(text: copyFullTagList(post.tags)))),
-                icon: const Icon(Icons.copy_all_rounded),
-                label: Text(l.tagsCopyAll)),
-            if (post.sourceUrl != null)
-              TextButton.icon(
-                  onPressed: () => widget.run(() =>
-                      Clipboard.setData(ClipboardData(text: post.sourceUrl!))),
-                  icon: const Icon(Icons.link_rounded),
-                  label: Text(widget.labels.copyLink)),
+                    ClipboardData(text: copyFullTagList(post.tags))))),
             if (post.parentId != null && !_hasRelatedPreview)
-              TextButton(
+              _actionButton(
                   key: const Key('viewer-parent'),
+                  icon: Icons.arrow_upward_rounded,
+                  label: '${widget.labels.parentPost} ${post.parentId}',
                   onPressed: args.onOpenRelatedPost == null
                       ? null
-                      : () => _navigate(args.onOpenRelatedPost, post.parentId!),
-                  child: Text('${widget.labels.parentPost} ${post.parentId}')),
+                      : () =>
+                          _navigate(args.onOpenRelatedPost, post.parentId!)),
             if (post.hasChildren && !_hasRelatedPreview)
-              TextButton(
+              _actionButton(
                   key: const Key('viewer-children'),
+                  icon: Icons.account_tree_outlined,
+                  label: widget.labels.childPosts,
                   onPressed: args.onSearchTag == null
                       ? null
                       : () =>
-                          _navigate(args.onSearchTag, 'parent:${post.postId}'),
-                  child: Text(widget.labels.childPosts)),
+                          _navigate(args.onSearchTag, 'parent:${post.postId}')),
           ]),
           if (_hasRelations) _relatedSection(theme),
           if (_pools.isNotEmpty) ...[
@@ -542,18 +535,52 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
     return uri.scheme == 'http' ? uri.replace(scheme: 'https') : uri;
   }
 
+  Widget _actionButton({
+    Key? key,
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+    VoidCallback? onLongPress,
+  }) =>
+      OutlinedButton.icon(
+        key: key,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Theme.of(context).colorScheme.primary,
+          minimumSize: const Size(48, 40),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          tapTargetSize: MaterialTapTargetSize.padded,
+          shape: const StadiumBorder(),
+        ),
+        onPressed: onPressed,
+        onLongPress: onLongPress,
+        icon: Icon(icon, size: 18),
+        label: Text(label),
+      );
+
+  final _postFeedback = GlobalKey<TooltipState>();
+  final _sourceFeedback = GlobalKey<TooltipState>();
+
   Widget _linkButton(Uri uri, {required bool isPost}) {
     final url = uri.toString();
+    final feedback = isPost ? _postFeedback : _sourceFeedback;
     return Tooltip(
-      message: widget.labels.openSource,
-      child: OutlinedButton.icon(
-        key: Key(isPost ? 'viewer-post-link' : 'viewer-source-link'),
-        onPressed: () => widget.run(() => widget.onOpenExternal(url)),
-        onLongPress: () =>
-            widget.run(() => Clipboard.setData(ClipboardData(text: url))),
-        icon: Icon(isPost ? Icons.open_in_new_rounded : Icons.link_rounded,
-            size: 18),
-        label: Text(uri.host, softWrap: true),
+      key: feedback,
+      triggerMode: TooltipTriggerMode.manual,
+      excludeFromSemantics: true,
+      message: AppLocalizations.of(context).linkCopied,
+      child: Semantics(
+        hint: widget.labels.openSource,
+        onLongPressHint: widget.labels.copyLink,
+        child: _actionButton(
+          key: Key(isPost ? 'viewer-post-link' : 'viewer-source-link'),
+          icon: isPost ? Icons.open_in_new_rounded : Icons.link_rounded,
+          label: uri.host,
+          onPressed: () => widget.run(() => widget.onOpenExternal(url)),
+          onLongPress: () => widget.run(() async {
+            await Clipboard.setData(ClipboardData(text: url));
+            feedback.currentState?.ensureTooltipVisible();
+          }),
+        ),
       ),
     );
   }

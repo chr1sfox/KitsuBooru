@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kitsu/app/app.dart';
@@ -12,6 +13,18 @@ import 'package:kitsu/core/providers/core_providers.dart';
 import 'package:kitsu/features/booru_adapters/booru_adapters.dart';
 import 'package:kitsu/features/feed/feed.dart';
 import 'package:kitsu/features/search/search.dart';
+
+List<String> recordClipboardWrites(WidgetTester tester) {
+  final writes = <String>[];
+  tester.binding.defaultBinaryMessenger
+      .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      writes.add((call.arguments as Map)['text'] as String);
+    }
+    return null;
+  });
+  return writes;
+}
 
 /// Synthetic, metadata-only posts: widget tests never request remote images.
 List<BooruPost> syntheticPosts(int count, {int offset = 0}) => List.generate(
@@ -106,6 +119,7 @@ class FeedTestApp {
   FeedState get state => container.read(feedControllerProvider(profileId));
   static Future<FeedTestApp> create(
       {WidgetTestAdapter? adapter,
+      List<Override> overrides = const [],
       bool withProfile = true,
       bool waitForFeed = true,
       Future<BooruAdapter> Function()? adapterResolver,
@@ -127,6 +141,7 @@ class FeedTestApp {
     }
     final fake = adapter ?? WidgetTestAdapter();
     final container = ProviderContainer(overrides: [
+      ...overrides,
       kitsuDatabaseProvider.overrideWithValue(db),
       booruAdapterForProfileProvider.overrideWith((ref, id) async =>
           adapterResolver == null ? fake : await adapterResolver()),

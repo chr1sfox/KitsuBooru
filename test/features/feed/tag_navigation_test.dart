@@ -55,7 +55,8 @@ Future<void> openViewer(WidgetTester tester) async {
 
 Future<void> tapViewerTag(WidgetTester tester, String tag) async {
   await tester.tap(find.byKey(const Key('viewer-info')));
-  await tester.pumpAndSettle();
+  // Category loading reads SQLite while the sorting indicator animates.
+  await flushUi(tester);
   final chip = find.descendant(
       of: find.byKey(Key('viewer-tag-$tag')),
       matching: find.byType(ActionChip));
@@ -105,8 +106,8 @@ void main() {
         return config.future;
       }),
       kitsuSettingsControllerProvider.overrideWith(() =>
-          _PendingSettingsController(preferences.future,
-              () => started.add('preferences'))),
+          _PendingSettingsController(
+              preferences.future, () => started.add('preferences'))),
       booruAdapterForProfileProvider(app.profileId).overrideWith((_) {
         started.add('adapter');
         return adapter.future;
@@ -137,7 +138,8 @@ void main() {
     expect(state.hideViewed, isTrue);
     expect(controller.maxPosts, 5);
     expect(state.uniqueHiddenCount, 1);
-    expect(state.visiblePosts.any((p) => p.tags.contains('blocked_tag')), isFalse);
+    expect(
+        state.visiblePosts.any((p) => p.tags.contains('blocked_tag')), isFalse);
   });
 
   test(
@@ -279,6 +281,47 @@ void main() {
     expect(session!.searchQuery, 'original_query');
   });
 
+  testWidgets('tag selection copies one post page and clears selection',
+      (tester) async {
+    const page = 'https://site.example.test/posts/1000';
+    final posts = syntheticPosts(6);
+    posts[0] = posts.first.copyWith(sourceUrl: page);
+    await boot(tester, adapter: WidgetTestAdapter(posts: posts));
+    await openViewer(tester);
+    await tapViewerTag(tester, 'blocked_tag');
+    await flushUi(tester);
+    final writes = recordClipboardWrites(tester);
+    await tester.longPress(find.byType(PostGridCard).hitTestable().first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Copy links'));
+    await tester.pumpAndSettle();
+    expect(writes, [page]);
+    expect(find.text('Link copied'), findsOneWidget);
+    expect(find.byKey(const Key('selection-bar')), findsNothing);
+  });
+
+  testWidgets('tag menu starts selection and downloads the selected posts',
+      (tester) async {
+    await boot(tester);
+    await openViewer(tester);
+    await tapViewerTag(tester, 'blocked_tag');
+    await flushUi(tester);
+    await tester.longPress(find.byType(PostGridCard).hitTestable().first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select'));
+    await tester.pumpAndSettle();
+    final bar = find.byKey(const Key('selection-bar'));
+    expect(bar.hitTestable(), findsOneWidget);
+    expect(tester.getBottomLeft(bar).dy,
+        tester.getBottomLeft(find.byKey(const Key('tag-feed-scroll'))).dy);
+    await tester.ensureVisible(find.byTooltip('Download selected'));
+    await tester.tap(find.byTooltip('Download selected'));
+    await tester.pumpAndSettle();
+    expect(find.text('Added to downloads: 1'), findsOneWidget);
+  });
+
   testWidgets('chained tag feeds pop through both viewers and keep each scroll',
       (tester) async {
     final app = await boot(tester);
@@ -410,13 +453,19 @@ void main() {
         .read(kitsuSettingsControllerProvider.notifier)
         .setFeedConfig(const FeedViewConfig(columnCount: 4)));
     await flushUi(tester);
-    expect(tester.widgetList<PostGridCard>(find.byType(PostGridCard))
-        .every((card) => card.columnCount == 4), isTrue);
+    expect(
+        tester
+            .widgetList<PostGridCard>(find.byType(PostGridCard))
+            .every((card) => card.columnCount == 4),
+        isTrue);
     await openViewer(tester);
     await viewer(tester).args.onSearchTag!('dense_grid_tag');
     await flushUi(tester);
-    expect(tester.widgetList<PostGridCard>(find.byType(PostGridCard))
-        .every((card) => card.columnCount == 4), isTrue);
+    expect(
+        tester
+            .widgetList<PostGridCard>(find.byType(PostGridCard))
+            .every((card) => card.columnCount == 4),
+        isTrue);
   });
 
   testWidgets('fast Back cancels HTTP, disposes state and ignores late success',

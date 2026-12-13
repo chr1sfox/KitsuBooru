@@ -1312,6 +1312,49 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsFeedLongPress => 'Feed card long press';
 
   @override
+  String get settingsGestureMenu => 'Action menu';
+
+  @override
+  String get quickSelect => 'Select';
+
+  @override
+  String get quickDownload => 'Download';
+
+  @override
+  String get quickBookmark => 'Bookmark';
+
+  @override
+  String get quickRemoveBookmark => 'Remove from bookmarks';
+
+  @override
+  String get viewerOriginalLink => 'Original link';
+
+  @override
+  String get originalFileLink => 'Original file link';
+
+  @override
+  String get quickPostPage => 'Post page';
+
+  @override
+  String get linkCopied => 'Link copied';
+
+  @override
+  String get copyLinks => 'Copy links';
+
+  @override
+  String linksCopied(int count) {
+    return 'Copied $count links';
+  }
+
+  @override
+  String addedToDownloads(int count) {
+    return 'Added to downloads: $count';
+  }
+
+  @override
+  String get openDownloads => 'Open';
+
+  @override
   String get settingsGestureSelect => 'Multi-select';
 
   @override

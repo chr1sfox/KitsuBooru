@@ -66,7 +66,7 @@ void main() {
       final saved = await db.settingsDao
           .updateSettings(AppSettingsCompanion(cacheSettingsJson: Value(json)));
       final restored = KitsuAppPreferences.fromAppSetting(saved);
-      expect(restored.feedLongPressAction, FeedLongPressAction.select);
+      expect(restored.feedLongPressAction, FeedLongPressAction.menu);
       expect(restored.feedBookmarkButtonMode, FeedBookmarkButtonMode.always);
       expect(restored.viewerLongPressAction, ViewerLongPressAction.none);
     }
@@ -136,6 +136,19 @@ void main() {
     return app;
   }
 
+  testWidgets('direct selection without post links leaves clipboard untouched',
+      (tester) async {
+    final app = await boot(tester, action: FeedLongPressAction.select);
+    final writes = recordClipboardWrites(tester);
+    await tester.longPress(find.byType(PostGridCard).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Copy links'));
+    await tester.pumpAndSettle();
+    expect(writes, isEmpty);
+    expect(find.text('Unable to complete this action.'), findsOneWidget);
+    expect(app.state.selectedPostIds, isEmpty);
+  });
+
   testWidgets('feed long press bookmarks and unbookmarks with floating toast',
       (tester) async {
     final app = await boot(tester, buttonMode: FeedBookmarkButtonMode.hidden);
@@ -188,6 +201,23 @@ void main() {
         isEmpty);
     expect(find.text('Added to bookmarks'), findsNothing);
   });
+
+  for (final action in [
+    FeedLongPressAction.select,
+    FeedLongPressAction.download
+  ]) {
+    testWidgets('explicit $action bypasses quick menu', (tester) async {
+      final app = await boot(tester, action: action);
+      await tester.longPress(find.byType(PostGridCard).hitTestable().first);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      if (action == FeedLongPressAction.select) {
+        expect(app.state.selectedPostIds, hasLength(1));
+      } else {
+        expect(find.text('Added to downloads: 1'), findsOneWidget);
+      }
+    });
+  }
 
   testWidgets('feed info gesture opens post information without selection',
       (tester) async {

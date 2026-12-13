@@ -92,6 +92,12 @@ class RecordingNotifications extends NoopDownloadNotificationService {
   }
 }
 
+class PendingPermission extends RecordingNotifications {
+  final answer = Completer<void>();
+  @override
+  Future<void> requestPermission() => answer.future;
+}
+
 class Media extends InMemoryMediaStoreBridge {
   @override
   Future<String> saveFileToMediaStore(
@@ -329,16 +335,81 @@ void main() {
     final first = controller.enqueuePost(
         profileId: 1, profileName: 'x', siteName: 'x', post: post);
     final second = controller.enqueuePost(
-        profileId: 1, profileName: 'x', siteName: 'x', post: post);
+        profileId: 1,
+        profileName: 'x',
+        siteName: 'x',
+        post: BooruPost(postId: '2', originalUrl: post.originalUrl));
+    await Future<void>.delayed(const Duration(milliseconds: 650));
     expect(notices.background.last.body, 'Remaining: 2');
     controller.cancelTask(first);
     expect(notices.background.last.active, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 650));
     expect(notices.background.last.body, 'Remaining: 1');
     expect(notices.background.every((n) => n.active), isTrue);
     controller.cancelTask(second);
     expect(notices.background.last.active, isFalse);
     settings.complete(const DownloadSettings());
   });
+  test(
+      'bulk sync follows permission, coalesces progress and ends with one summary',
+      () async {
+    final notices = PendingPermission();
+    final dir = await Directory.systemTemp.createTemp();
+    final media = ControlledMedia();
+    final container = ProviderContainer(overrides: [
+      downloadNotificationServiceProvider.overrideWithValue(notices),
+      downloadSettingsResolverProvider
+          .overrideWithValue((_) async => const DownloadSettings()),
+      downloadSiteInfoResolverProvider.overrideWithValue((_) async => null),
+      downloadTempDirectoryProvider.overrideWithValue(() async => dir),
+      mediaStoreBridgeProvider.overrideWithValue(media),
+      downloadDioResolverProvider
+          .overrideWithValue((_) async => Dio()..httpClientAdapter = Adapter()),
+    ]);
+    addTearDown(() async {
+      container.dispose();
+      await dir.delete(recursive: true);
+    });
+    final queue = container.read(downloadQueueControllerProvider.notifier);
+    final ids = queue.enqueuePosts(
+        profileId: 1,
+        profileName: 'A',
+        siteName: 'B',
+        posts: List.generate(
+            24,
+            (i) => BooruPost(
+                postId: '$i', originalUrl: 'https://example.test/$i.jpg')));
+    expect(notices.background.single.body, 'Remaining: 24');
+    for (var i = 0; i < 500 && media.saves.length < 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(media.saves, hasLength(2));
+    await Future<void>.delayed(const Duration(milliseconds: 650));
+    final before = notices.background.length;
+    expect(before, lessThanOrEqualTo(3));
+    notices.answer.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 650));
+    expect(notices.background, hasLength(before + 1));
+    expect(notices.background.last.progress, 8);
+    for (final id in ids.skip(2)) {
+      queue.cancelTask(id);
+    }
+    media.saves.first.complete('content://media/1');
+    await Future<void>.delayed(const Duration(milliseconds: 650));
+    expect(notices.background.last.body, 'Remaining: 1');
+    expect(notices.background.every((n) => n.active), isTrue);
+    expect(notices.background.length, lessThanOrEqualTo(before + 3));
+    expect(notices.completed, isEmpty);
+    queue.clearCompleted();
+    media.saves.last.complete('content://media/2');
+    for (var i = 0; i < 500 && notices.completed.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(notices.progress, isEmpty);
+    expect(notices.completedText.single.body, contains('2'));
+    expect(notices.background.last.active, isFalse);
+  });
+
   test('multiple downloads keep the service running until the last completes',
       () async {
     final dir = await Directory.systemTemp.createTemp();
@@ -377,6 +448,7 @@ void main() {
     }
     expect(notices.completed, hasLength(1));
     expect(notices.background.last.active, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 650));
     expect(notices.background.last.body, 'Remaining: 1');
     media.saves.last.complete('content://media/2');
     for (var i = 0; i < 500 && notices.completed.length < 2; i++) {

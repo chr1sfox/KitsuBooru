@@ -1591,8 +1591,9 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('viewer-parent')), findsOneWidget);
-      expect(find.byKey(const Key('viewer-children')), findsOneWidget);
+      for (final key in ['viewer-parent', 'viewer-children']) {
+        expect(tester.widget(find.byKey(Key(key))), isA<OutlinedButton>());
+      }
     });
   }
 
@@ -1624,13 +1625,14 @@ void main() {
     }
   });
 
-  testWidgets('info links open exact URLs and source long press copies URL',
+  testWidgets('info pills open exact URLs and long press copies each link',
       (tester) async {
     final h = Harness();
     const post = BooruPost(
         postId: '42',
         sourceUrl:
             'https://booru.example.test/index.php?page=post&s=view&id=42',
+        originalUrl: 'https://media.example.test/original.png',
         realSourceUrl: 'https://artist.example.test/artworks/123?view=full');
     await h.boot(tester, launch(posts: [post]));
     final copied = <String>[];
@@ -1647,6 +1649,25 @@ void main() {
     expect(find.text('artist.example.test'), findsOneWidget);
     expect(find.text(post.sourceUrl!), findsNothing);
     expect(find.text(post.realSourceUrl!), findsNothing);
+    expect(find.byKey(const Key('viewer-original-link')), findsNothing);
+    expect(find.text('Copy link'), findsNothing);
+    final actions = tester.widget<Wrap>(find.ancestor(
+        of: find.text('Copy all tags'), matching: find.byType(Wrap)));
+    expect(actions.spacing, 8);
+    expect(actions.runSpacing, 8);
+    expect(actions.children, hasLength(3));
+    final pills = tester.widgetList<OutlinedButton>(find.descendant(
+        of: find.byWidget(actions),
+        matching: find.byWidgetPredicate((w) => w is OutlinedButton)));
+    expect(pills, hasLength(3));
+    for (final pill in pills) {
+      final style = pill.style!;
+      expect(style.minimumSize?.resolve({}), const Size(48, 40));
+      expect(style.padding?.resolve({}),
+          const EdgeInsets.symmetric(horizontal: 14));
+      expect(style.shape?.resolve({}), isA<StadiumBorder>());
+      expect(style.tapTargetSize, MaterialTapTargetSize.padded);
+    }
     await tester.tap(find.byKey(const Key('viewer-post-link')));
     await tester.tap(find.byKey(const Key('viewer-source-link')));
     await frames(tester);
@@ -1655,9 +1676,11 @@ void main() {
     await frames(tester);
     expect(copied, [post.realSourceUrl]);
     expect(h.actions.opened, hasLength(2));
-    await tester.tap(find.text('Copy link'));
+    expect(find.text('Link copied'), findsOneWidget);
+    await tester.longPress(find.byKey(const Key('viewer-post-link')));
     await frames(tester);
-    expect(copied.last, post.sourceUrl);
+    expect(copied, [post.realSourceUrl, post.sourceUrl]);
+    expect(h.actions.opened, hasLength(2));
   });
 
   testWidgets('info links omit invalid or duplicate sources and upgrade HTTP',
@@ -1676,11 +1699,13 @@ void main() {
             BooruPost(
               postId: '42',
               sourceUrl: 'http://booru.example.test/posts/42',
+              originalUrl: source,
               realSourceUrl: source,
             )
           ]));
       await tester.tap(find.byKey(const Key('viewer-info')));
       await frames(tester);
+      expect(find.byKey(const Key('viewer-original-link')), findsNothing);
       expect(find.byKey(const Key('viewer-source-link')), findsNothing);
       await tester.tap(find.byKey(const Key('viewer-post-link')));
       await frames(tester);
@@ -2345,8 +2370,9 @@ void main() {
                   .post
                   .sourceUrl,
               expected);
-          await tester.ensureVisible(find.text('Copy link'));
-          await tester.tap(find.text('Copy link'));
+          final link = find.byKey(const Key('viewer-post-link'));
+          await tester.ensureVisible(link);
+          await tester.longPress(link);
           await frames(tester);
           expect(copied, expected);
           await tester.tap(find.byKey(const Key('viewer-post-link')));
@@ -2615,6 +2641,7 @@ void main() {
     expect(searches, ['parent:101']);
     await tester.tap(find.byKey(const Key('viewer-info')));
     await frames(tester);
+    await tester.ensureVisible(find.text('synthetic_artist'));
     await tester.tap(find.text('synthetic_artist'));
     await frames(tester);
     expect(searches.last, 'synthetic_artist');
@@ -2641,8 +2668,9 @@ void main() {
       return null;
     });
     Future<void> menu(String choice) async {
-      await tester
-          .longPress(find.byKey(const Key('viewer-tag-synthetic_artist')));
+      final tag = find.byKey(const Key('viewer-tag-synthetic_artist'));
+      await tester.ensureVisible(tag);
+      await tester.longPress(tag);
       await frames(tester);
       expect(
           find.byWidgetPredicate((widget) =>

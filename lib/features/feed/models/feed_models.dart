@@ -82,7 +82,7 @@ class FeedState {
     this.nextPage = 1,
     this.anchorPostId,
     this.scrollOffset = 0,
-    this.selectedPostIds = const {},
+    this.selectedPosts = const {},
     this.hideBookmarked = false,
     this.hideViewed = false,
     this.viewedPostIds = const {},
@@ -111,7 +111,9 @@ class FeedState {
   final int? nextPage;
   final String? anchorPostId;
   final double scrollOffset;
-  final Set<String> selectedPostIds;
+  // Only selected posts survive eviction from the scrolling window.
+  final Map<String, BooruPost> selectedPosts;
+  Set<String> get selectedPostIds => selectedPosts.keys.toSet();
   final bool hideBookmarked;
   final bool hideViewed;
   final Set<String> viewedPostIds;
@@ -144,7 +146,7 @@ class FeedState {
     String? anchorPostId,
     bool clearAnchorPostId = false,
     double? scrollOffset,
-    Set<String>? selectedPostIds,
+    Map<String, BooruPost>? selectedPosts,
     bool? hideBookmarked,
     bool? hideViewed,
     Set<String>? viewedPostIds,
@@ -175,7 +177,7 @@ class FeedState {
         anchorPostId:
             clearAnchorPostId ? null : anchorPostId ?? this.anchorPostId,
         scrollOffset: scrollOffset ?? this.scrollOffset,
-        selectedPostIds: selectedPostIds ?? this.selectedPostIds,
+        selectedPosts: selectedPosts ?? this.selectedPosts,
         hideBookmarked: hideBookmarked ?? this.hideBookmarked,
         hideViewed: hideViewed ?? this.hideViewed,
         viewedPostIds: viewedPostIds ?? this.viewedPostIds,

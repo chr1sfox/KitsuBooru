@@ -2561,6 +2561,84 @@ abstract class AppLocalizations {
   /// **'Feed card long press'**
   String get settingsFeedLongPress;
 
+  /// No description provided for @settingsGestureMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Action menu'**
+  String get settingsGestureMenu;
+
+  /// No description provided for @quickSelect.
+  ///
+  /// In en, this message translates to:
+  /// **'Select'**
+  String get quickSelect;
+
+  /// No description provided for @quickDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Download'**
+  String get quickDownload;
+
+  /// No description provided for @quickBookmark.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmark'**
+  String get quickBookmark;
+
+  /// No description provided for @quickRemoveBookmark.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from bookmarks'**
+  String get quickRemoveBookmark;
+
+  /// No description provided for @viewerOriginalLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Original link'**
+  String get viewerOriginalLink;
+
+  /// No description provided for @originalFileLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Original file link'**
+  String get originalFileLink;
+
+  /// No description provided for @quickPostPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Post page'**
+  String get quickPostPage;
+
+  /// No description provided for @linkCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Link copied'**
+  String get linkCopied;
+
+  /// No description provided for @copyLinks.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy links'**
+  String get copyLinks;
+
+  /// No description provided for @linksCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied {count} links'**
+  String linksCopied(int count);
+
+  /// No description provided for @addedToDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'Added to downloads: {count}'**
+  String addedToDownloads(int count);
+
+  /// No description provided for @openDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get openDownloads;
+
   /// No description provided for @settingsGestureSelect.
   ///
   /// In en, this message translates to:

@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+
+import '../../../app/router/navigation_dock.dart';
+import '../../../app/router/download_feedback.dart';
+import '../../feed/presentation/post_quick_actions_sheet.dart';
+import '../../feed/presentation/selection_action_bar.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../../core/network/booru_media_headers.dart';
 import '../../booru_adapters/sankaku/sankaku_url_utils.dart';
@@ -6,12 +11,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../../core/booru/booru.dart';
 import '../../../core/models/booru_api_type.dart';
+import '../../downloads/downloads.dart';
 import '../../feed/presentation/nsfw_blur_overlay.dart';
 import '../../feed/presentation/post_grid_card.dart'
     show MediaTypeBadge, isUsableGridImageUrl, isAvifGridImageUrl;
 import '../../search/presentation/tag_search_composer.dart';
-import '../../search/utils/search_query_utils.dart';
-import '../../search/providers/active_profile_provider.dart';
+import '../../search/search.dart';
+import '../../../app/router/stage4_actions.dart';
 import '../../settings/settings.dart';
 import '../models/bookmark_models.dart';
 import '../providers/bookmarks_providers.dart';
@@ -109,7 +115,24 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
           error: (error, stack) => Center(child: Text(labels.networkError)),
           data: (data) {
             final filter = data.filter;
-            return NotificationListener<ScrollNotification>(
+            void download(List<BookmarkEntry> entries) {
+              // The queue reuses active tasks, including across folder views.
+              final active = {
+                for (final task
+                    in ref.read(downloadQueueControllerProvider).tasks)
+                  if (task.status == DownloadStatus.downloading ||
+                      task.status == DownloadStatus.queued)
+                    (task.profileId, task.postId),
+              };
+              final added = entries
+                  .where((e) => !active
+                      .contains((e.bookmark.profileId, e.bookmark.postId)))
+                  .length;
+              widget.onBulkDownload(entries);
+              showDownloadFeedback(context, added);
+            }
+
+            final scroll = NotificationListener<ScrollNotification>(
               onNotification: (notification) {
                 // Horizontal filter/action strips must not trigger pagination.
                 if (notification.depth == 0 &&
@@ -128,7 +151,6 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                   SliverAppBar(
                     floating: true,
                     snap: true,
-                    pinned: data.selectedIds.isNotEmpty,
                     primary: false,
                     automaticallyImplyLeading: false,
                     toolbarHeight: 56,
@@ -276,69 +298,6 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                         ),
                       ]),
                     ),
-                    bottom: data.selectedIds.isNotEmpty
-                        ? PreferredSize(
-                            preferredSize: const Size.fromHeight(40),
-                            child: SizedBox(
-                                height: 40,
-                                child: SingleChildScrollView(
-                                    scrollDirection: Axis.horizontal,
-                                    child: Row(children: [
-                                      Text('${data.selectedIds.length}'),
-                                      TextButton(
-                                          onPressed: controller.selectAllLoaded,
-                                          child: Text(labels.selectAll)),
-                                      TextButton(
-                                          onPressed: () async {
-                                            final id =
-                                                await showModalBottomSheet<int>(
-                                                    context: context,
-                                                    useRootNavigator: true,
-                                                    builder:
-                                                        (context) => ListView(
-                                                                shrinkWrap:
-                                                                    true,
-                                                                children: [
-                                                                  for (final folder
-                                                                      in data
-                                                                          .folders)
-                                                                    ListTile(
-                                                                        title: Text(folder
-                                                                            .name),
-                                                                        onTap: () => Navigator.pop(
-                                                                            context,
-                                                                            folder.id))
-                                                                ]));
-                                            if (id != null) {
-                                              await controller
-                                                  .moveBookmarksToFolder(
-                                                      filter.selectedFolderId,
-                                                      id,
-                                                      data.selectedIds);
-                                            }
-                                          },
-                                          child: Text(labels.move)),
-                                      TextButton(
-                                          onPressed: () =>
-                                              widget.onBulkDownload(data.entries
-                                                  .where((e) => data.selectedIds
-                                                      .contains(e.bookmark.id))
-                                                  .toList()),
-                                          child: Text(labels.download)),
-                                      TextButton(
-                                          onPressed: () async {
-                                            if (await _confirm(context)) {
-                                              await controller
-                                                  .deleteSelectedBookmarks();
-                                            }
-                                          },
-                                          child: Text(labels.delete)),
-                                      TextButton(
-                                          onPressed: controller.clearSelection,
-                                          child: Text(labels.clear))
-                                    ]))),
-                          )
-                        : null,
                   ),
                   if (data.entries.isEmpty && !data.hasMore)
                     SliverFillRemaining(
@@ -351,7 +310,10 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                           8 + config.cardPadding,
                           8 + config.cardPadding,
                           8 + config.cardPadding,
-                          108 + config.cardPadding),
+                          (data.selectedIds.isEmpty
+                                  ? 108
+                                  : SelectionActionBar.bottomInset(context)) +
+                              config.cardPadding),
                       sliver: SliverMainAxisGroup(slivers: [
                         SliverMasonryGrid.count(
                           crossAxisCount: config.columnCount,
@@ -398,8 +360,50 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                                           entry.bookmark.profileId,
                                           entry.apiType);
                                     },
-                                    onLongPress: () => controller
-                                        .toggleSelection(entry.bookmark.id),
+                                    onLongPress: () => handlePostLongPress(
+                                        this.context, ref,
+                                        action: data.selectedIds.isNotEmpty
+                                            ? FeedLongPressAction.select
+                                            : settings?.feedLongPressAction ??
+                                                FeedLongPressAction.menu,
+                                        post: post,
+                                        apiType: entry.apiType,
+                                        baseUrl: entry.serverBaseUrl,
+                                        bookmarked: true,
+                                        blurred: shouldBlurPostRating(
+                                            post.rating, blurMode),
+                                        select: () => controller
+                                            .toggleSelection(entry.bookmark.id),
+                                        download: () => download([entry]),
+                                        bookmark: () async {
+                                          if (await _confirm(this.context) &&
+                                              mounted) {
+                                            await controller
+                                                .deleteSelectedBookmarks(
+                                                    only: entry.bookmark.id);
+                                          }
+                                        },
+                                        viewerArgs: () {
+                                          final profile = data.profiles
+                                              .firstWhere((p) =>
+                                                  p.id ==
+                                                  entry.bookmark.profileId);
+                                          final server = data.servers
+                                              .firstWhere((s) =>
+                                                  s.id == profile.serverId);
+                                          return collectionViewerArgs(
+                                              context: this.context,
+                                              ref: ref,
+                                              profile: ProfileWithServer(
+                                                  profile: profile,
+                                                  server: server,
+                                                  alwaysIncludeTags:
+                                                      parseAlwaysIncludeTags(profile
+                                                          .alwaysIncludeTagsJson)),
+                                              posts: [post],
+                                              index: 0,
+                                              bookmarkedIds: {post.postId});
+                                        }),
                                     onLoadError: () => controller
                                         .refreshExpiredMediaForBookmark(entry,
                                             afterLoadError: true),
@@ -426,6 +430,54 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                 ],
               ),
             );
+            return Stack(alignment: Alignment.bottomCenter, children: [
+              scroll,
+              if (data.selectedIds.isNotEmpty)
+                DockAwareSafeArea(
+                    child: SelectionActionBar(
+                        key: const Key('selection-bar'),
+                        count: data.selectedIds.length,
+                        onSelectAll: controller.selectAllLoaded,
+                        onClear: controller.clearSelection,
+                        onCopyLinks: () {
+                          final urls = {
+                            for (final entry in data.entries)
+                              entry.bookmark.id: entry.bookmark.sourceUrl,
+                          };
+                          copyPostLinks(context,
+                              data.selectedIds.map((id) => urls[id]));
+                          controller.clearSelection();
+                        },
+                        downloadLabel: labels.download,
+                        moveLabel: labels.move,
+                        deleteLabel: labels.delete,
+                        onDownload: () => download(data.entries
+                            .where(
+                                (e) => data.selectedIds.contains(e.bookmark.id))
+                            .toList()),
+                        onMove: () async {
+                          final id = await showModalBottomSheet<int>(
+                              context: context,
+                              useRootNavigator: true,
+                              builder: (context) =>
+                                  ListView(shrinkWrap: true, children: [
+                                    for (final folder in data.folders)
+                                      ListTile(
+                                          title: Text(folder.name),
+                                          onTap: () =>
+                                              Navigator.pop(context, folder.id))
+                                  ]));
+                          if (id != null) {
+                            await controller.moveBookmarksToFolder(
+                                filter.selectedFolderId, id, data.selectedIds);
+                          }
+                        },
+                        onDelete: () async {
+                          if (await _confirm(context)) {
+                            await controller.deleteSelectedBookmarks();
+                          }
+                        })),
+            ]);
           },
         ),
       ),

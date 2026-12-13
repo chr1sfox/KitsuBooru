@@ -386,12 +386,13 @@ void main() {
     expect(navigation, ['profiles', 'blacklists', 'backup', 'about']);
     expect(find.byKey(const ValueKey('backupImport')), findsNothing);
     expect(find.text('Backup & Import'), findsOneWidget);
-    expect(find.text('1.0.0-rc.2+2'), findsOneWidget);
+    expect(find.text('1.0.0-rc.4+4'), findsOneWidget);
   });
 
   testWidgets('gesture choices persist and preserve other preferences',
       (tester) async {
     await mount(tester);
+    expect(current().feedLongPressAction, FeedLongPressAction.menu);
     await select(tester, 'feedLongPressAction', 'Toggle bookmark');
     await select(tester, 'feedBookmarkButtonMode', 'Saved only');
     await select(tester, 'viewerLongPressAction', 'Post info & tags');
@@ -414,7 +415,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AboutDialog), findsOneWidget);
     expect(find.text('localized:applicationName'), findsOneWidget);
-    expect(find.text('1.0.0-rc.2+2'), findsWidgets);
+    expect(find.text('1.0.0-rc.4+4'), findsWidgets);
     await tester.tap(find.text('View licenses'));
     await tester.pumpAndSettle();
     expect(find.byType(LicensePage), findsOneWidget);

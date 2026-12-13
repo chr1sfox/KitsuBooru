@@ -630,8 +630,9 @@ class BookmarksController extends AsyncNotifier<BookmarksState> {
     if (current != null) state = AsyncData(current.copyWith(selectedIds: {}));
   }
 
-  Future<void> deleteSelectedBookmarks() async {
-    final ids = state.valueOrNull?.selectedIds.toList() ?? [];
+  Future<void> deleteSelectedBookmarks({int? only}) async {
+    final ids =
+        only == null ? state.valueOrNull?.selectedIds.toList() ?? [] : [only];
     await _suppressTableUpdates(() => db.transaction(() async {
           for (final id in ids) {
             await ref.read(bookmarksDaoProvider).deleteBookmark(id);

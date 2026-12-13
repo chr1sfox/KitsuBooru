@@ -11,6 +11,7 @@ import '../../features/feed/presentation/tag_search_feed_screen.dart';
 import '../../features/viewer/viewer.dart';
 import '../../features/search/search.dart';
 import '../../l10n/generated/app_localizations.dart';
+import 'navigation_dock.dart';
 import 'stage4_labels.dart';
 import 'stage5_labels.dart';
 import '../../features/settings/settings.dart';
@@ -189,6 +190,8 @@ class _BookmarksRoute extends ConsumerWidget {
               profileId: profileId,
               profileName: group.first.profileName,
               siteName: group.first.serverName,
+              apiType: group.first.apiType,
+              baseUrl: group.first.serverBaseUrl,
               posts: group.map((e) => e.toBooruPost()));
         }
       });
@@ -217,53 +220,15 @@ class _NavigationShellState extends ConsumerState<_NavigationShell> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final colors = Theme.of(context).colorScheme;
-    ref.listen(downloadQueueControllerProvider, (previous, next) {
-      final added = next.tasks.length - (previous?.tasks.length ?? 0);
-      if (added > 0) {
-        final messenger = ScaffoldMessenger.of(context);
-        messenger.hideCurrentSnackBar();
-        messenger.showSnackBar(SnackBar(
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(milliseconds: 1800),
-          margin: const EdgeInsets.fromLTRB(24, 0, 24, 88),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-            side: BorderSide(color: colors.outlineVariant.withOpacity(0.45)),
-          ),
-          backgroundColor: colors.surfaceContainerHigh.withOpacity(0.94),
-          elevation: 4,
-          content: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.download_rounded, size: 18, color: colors.primary),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  '${l.downloadsTitle}: ${l.downloadsQueued} (+$added)',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: colors.onSurface,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ));
-      }
-    });
-    final activeCount = ref
-        .watch(downloadQueueControllerProvider)
-        .tasks
-        .where((t) =>
-            t.status == DownloadStatus.downloading ||
-            t.status == DownloadStatus.queued)
-        .length;
+    final activeCount = ref.watch(downloadQueueControllerProvider.select(
+        (queue) => queue.tasks
+            .where((task) =>
+                task.status == DownloadStatus.downloading ||
+                task.status == DownloadStatus.queued)
+            .length));
     final reduceMotion = ref.watch(kitsuSettingsControllerProvider
-        .select((p) => p.valueOrNull?.reduceAnimations ?? false));
+            .select((p) => p.valueOrNull?.reduceAnimations ?? false)) ||
+        MediaQuery.disableAnimationsOf(context);
     final dockDuration =
         reduceMotion ? Duration.zero : const Duration(milliseconds: 220);
     return Scaffold(
@@ -282,18 +247,23 @@ class _NavigationShellState extends ConsumerState<_NavigationShell> {
           }
           return false;
         },
-        child: widget.shell,
+        child: NavigationDockScope(
+          hiddenBottom:
+              _dockVisible ? null : MediaQuery.viewPaddingOf(context).bottom,
+          duration: dockDuration,
+          child: widget.shell,
+        ),
       ),
       bottomNavigationBar: IgnorePointer(
         ignoring: !_dockVisible,
         child: AnimatedSlide(
           offset: _dockVisible ? Offset.zero : const Offset(0, 1.6),
           duration: dockDuration,
-          curve: Curves.easeOutCubic,
+          curve: NavigationDockScope.curve,
           child: AnimatedOpacity(
             opacity: _dockVisible ? 1 : 0,
             duration: dockDuration,
-            curve: Curves.easeOutCubic,
+            curve: NavigationDockScope.curve,
             child: SafeArea(
               top: false,
               child: Padding(

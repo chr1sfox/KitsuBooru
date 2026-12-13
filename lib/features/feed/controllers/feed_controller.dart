@@ -152,7 +152,7 @@ class FeedController extends StateNotifier<FeedState> {
       hiddenPosts: const [],
       uniqueHiddenCount: 0,
       matchesByRuleId: const {},
-      selectedPostIds: const {},
+      selectedPosts: const {},
       hasMore: true,
       nextPage: 1,
       clearNextCursor: true,
@@ -292,17 +292,25 @@ class FeedController extends StateNotifier<FeedState> {
       state = state.copyWith(isShowingHidden: value);
 
   void toggleSelection(String postId) {
-    final ids = {...state.selectedPostIds};
-    if (!ids.add(postId)) ids.remove(postId);
-    state = state.copyWith(selectedPostIds: Set.unmodifiable(ids));
+    final selected = {...state.selectedPosts};
+    if (selected.remove(postId) == null) {
+      final post = state.rawPosts.where((p) => p.postId == postId).firstOrNull;
+      if (post == null) return;
+      selected[postId] = post;
+    }
+    state = state.copyWith(selectedPosts: Map.unmodifiable(selected));
   }
 
   void selectAllVisible() => state = state.copyWith(
-        selectedPostIds:
-            Set.unmodifiable(state.visiblePosts.map((post) => post.postId)),
+        selectedPosts: Map.unmodifiable({
+          ...state.selectedPosts,
+          for (final post
+              in state.isShowingHidden ? state.rawPosts : state.visiblePosts)
+            post.postId: post,
+        }),
       );
 
-  void clearSelection() => state = state.copyWith(selectedPostIds: const {});
+  void clearSelection() => state = state.copyWith(selectedPosts: const {});
 
   void updateScrollAnchor(
       {required String? visiblePostId, required double scrollOffset}) {
@@ -397,7 +405,6 @@ class FeedController extends StateNotifier<FeedState> {
         hiddenPosts: filtered.hiddenPosts,
         uniqueHiddenCount: filtered.uniqueHiddenCount,
         matchesByRuleId: filtered.matchesByRuleId,
-        selectedPostIds: const {},
         clearAnchorPostId: true,
         scrollOffset: 0,
       );
@@ -418,9 +425,6 @@ class FeedController extends StateNotifier<FeedState> {
       hiddenPosts: filtered.hiddenPosts,
       uniqueHiddenCount: filtered.uniqueHiddenCount,
       matchesByRuleId: filtered.matchesByRuleId,
-      selectedPostIds: Set.unmodifiable(
-        state.selectedPostIds.where(retainedIds.contains),
-      ),
       anchorPostId: keepAnchor ? state.anchorPostId : retained.first.postId,
       scrollOffset: keepAnchor ? state.scrollOffset : 0,
     );
@@ -556,7 +560,7 @@ class FeedController extends StateNotifier<FeedState> {
         hiddenPosts: filtered.hiddenPosts,
         uniqueHiddenCount: filtered.uniqueHiddenCount,
         matchesByRuleId: filtered.matchesByRuleId,
-        selectedPostIds: replacingFirstPage ? const {} : state.selectedPostIds,
+        selectedPosts: replacingFirstPage ? const {} : state.selectedPosts,
         hasMore: hasMore,
         nextCursor: nextCursor,
         clearNextCursor: nextCursor == null,

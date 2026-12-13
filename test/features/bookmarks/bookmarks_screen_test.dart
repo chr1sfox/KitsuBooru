@@ -109,6 +109,35 @@ void main() {
                   onOpenBookmark: (_, __, ___, ____) {},
                   onBulkDownload: download ?? (_) {})));
 
+  testWidgets(
+      'copy bookmark links respects selection order and skips missing or HTTP URLs',
+      (tester) async {
+    useNoIoMediaCache();
+    const first = 'https://site.example.test/posts/1';
+    const second = 'https://site.example.test/posts/2';
+    Future<int> save(String id, String url) =>
+        db.bookmarksDao.insertBookmark(BookmarksCompanion.insert(
+            profileId: profile, postId: id, sourceUrl: Value(url)));
+    final a = await save('1', first);
+    final b = await save('2', second);
+    final invalid = await save('3', 'http://site.example.test/posts/3');
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final container =
+        ProviderScope.containerOf(tester.element(find.byType(BookmarksScreen)));
+    final controller = container.read(bookmarksControllerProvider.notifier);
+    for (final id in [a, bookmark, invalid, b]) {
+      controller.toggleSelection(id);
+    }
+    await tester.pumpAndSettle();
+    final writes = recordClipboardWrites(tester);
+    await tester.tap(find.byTooltip('Copy links'));
+    await tester.pumpAndSettle();
+    expect(writes, ['$first\n$second']);
+    expect(find.text('Copied 2 links'), findsOneWidget);
+    expect(find.byKey(const Key('selection-bar')), findsNothing);
+  });
+
   testWidgets('Sankaku video uses image thumbnail and prefers webp to avif',
       (tester) async {
     useNoIoMediaCache();
@@ -1120,14 +1149,19 @@ void main() {
     expect(search.hitTestable(), findsNothing);
     await tester.longPress(find.byType(BookmarkScreenTile).hitTestable().first);
     await tester.pumpAndSettle();
-    expect(find.text('Download').hitTestable(), findsOneWidget);
-    final selectionHeader =
-        tester.widget<SliverAppBar>(find.byType(SliverAppBar));
-    expect(selectionHeader.pinned, isTrue);
-    expect(selectionHeader.bottom!.preferredSize.height, 40);
+    expect(find.text('Remove from bookmarks'), findsOneWidget);
+    await tester.tap(find.text('Select'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('selection-bar')), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Download'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Download').hitTestable(), findsOneWidget);
+    expect(search.hitTestable(), findsNothing);
+    final bar = find.byKey(const Key('selection-bar'));
+    expect(tester.getTopLeft(bar).dy, greaterThan(tester.getCenter(scroll).dy));
     await tester.drag(scroll, const Offset(0, -400));
     await tester.pumpAndSettle();
-    expect(find.text('Download').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('Download').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets('selection moves to a folder and invokes download',
@@ -1138,9 +1172,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.longPress(find.byType(BookmarkScreenTile));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Download'));
+    expect(find.text('Remove from bookmarks'), findsOneWidget);
+    await tester.tap(find.text('Select'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('selection-bar')), findsOneWidget);
+    await tester.tap(find.byTooltip('Download'));
     expect(downloaded!.single.bookmark.id, bookmark);
-    await tester.tap(find.text('Move'));
+    await tester.pumpAndSettle();
+    expect(find.text('Added to downloads: 1'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Move'));
+    await tester.tap(find.byTooltip('Move'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cats').last);
     await tester.pumpAndSettle();

@@ -34,7 +34,7 @@ enum KitsuColorPalette {
 
 enum NsfwBlurMode { off, explicitOnly, questionableAndExplicit }
 
-enum FeedLongPressAction { select, bookmark, download, info }
+enum FeedLongPressAction { menu, select, bookmark, download, info }
 
 enum FeedBookmarkButtonMode { always, bookmarkedOnly, hidden }
 
@@ -428,7 +428,7 @@ class KitsuAppPreferences {
     this.maxDiskCacheBytes = defaultMaxDiskCacheBytes,
     this.activeProfileId,
     this.nsfwBlurMode = NsfwBlurMode.off,
-    this.feedLongPressAction = FeedLongPressAction.select,
+    this.feedLongPressAction = FeedLongPressAction.menu,
     this.feedBookmarkButtonMode = FeedBookmarkButtonMode.always,
     this.viewerLongPressAction = ViewerLongPressAction.none,
   });
@@ -482,7 +482,7 @@ class KitsuAppPreferences {
       activeIconSkin: row.activeIconSkin,
       feedLongPressAction:
           _enum(FeedLongPressAction.values, cache['feedLongPressAction']) ??
-              FeedLongPressAction.select,
+              FeedLongPressAction.menu,
       feedBookmarkButtonMode: _enum(
               FeedBookmarkButtonMode.values, cache['feedBookmarkButtonMode']) ??
           FeedBookmarkButtonMode.always,

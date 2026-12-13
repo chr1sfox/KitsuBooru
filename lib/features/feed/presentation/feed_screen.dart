@@ -1,5 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+
+import '../../../app/router/navigation_dock.dart';
+import '../../../app/router/download_feedback.dart';
+import 'post_quick_actions_sheet.dart';
+import 'selection_action_bar.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
@@ -21,7 +26,6 @@ import 'nsfw_blur_overlay.dart';
 import 'post_grid_card.dart';
 import 'post_info_sheet.dart';
 import '../../../app/router/stage4_actions.dart';
-import '../../downloads/downloads.dart';
 import 'profile_switcher.dart';
 
 class FeedScreen extends ConsumerStatefulWidget {
@@ -522,7 +526,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                                   ? state.rawPosts
                                   : state.visiblePosts;
                               Navigator.pop(sheetContext);
-                              if (state.selectedPostIds.isEmpty) {
+                              if (state.selectedPosts.isEmpty) {
                                 controller.toggleSelection(posts.first.postId);
                               }
                             },
@@ -739,14 +743,14 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
             ? GridThumbnailQuality.high
             : GridThumbnailQuality.medium;
     final maxDecodePx = appPrefs?.ramBudgetConfig.maxThumbnailDecodePx ?? 720;
-    final feedLongPressAction = ref.watch(
-        kitsuSettingsControllerProvider.select((value) =>
-            value.valueOrNull?.feedLongPressAction ??
-            FeedLongPressAction.select));
+    final selecting = state.selectedPosts.isNotEmpty;
     final bookmarkButtonMode = ref.watch(kitsuSettingsControllerProvider.select(
         (value) =>
             value.valueOrNull?.feedBookmarkButtonMode ??
             FeedBookmarkButtonMode.always));
+
+    void download(Iterable<BooruPost> items) => enqueueDownloads(context, ref,
+        profile: widget.profile, apiType: state.apiType, posts: items);
 
     Widget card(BuildContext context, int index) {
       final post = posts[index];
@@ -768,39 +772,40 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
               blurred: shouldBlurPostRating(post.rating, blurMode),
               bookmarked: bookmarks.contains(post.postId),
               bookmarkButtonMode: bookmarkButtonMode,
-              selected: state.selectedPostIds.contains(post.postId),
+              selected: state.selectedPosts.containsKey(post.postId),
               onLongPress: () {
-                if (state.selectedPostIds.isNotEmpty ||
-                    feedLongPressAction == FeedLongPressAction.select) {
-                  controller.toggleSelection(post.postId);
-                  return;
+                final action = selecting
+                    ? FeedLongPressAction.select
+                    : appPrefs?.feedLongPressAction ?? FeedLongPressAction.menu;
+                if (action != FeedLongPressAction.select) {
+                  unawaited(HapticFeedback.lightImpact());
                 }
-                unawaited(HapticFeedback.lightImpact());
-                switch (feedLongPressAction) {
-                  case FeedLongPressAction.select:
-                    break;
-                  case FeedLongPressAction.bookmark:
-                    unawaited(_toggleBookmarkWithToast(
-                        post, bookmarks.contains(post.postId)));
-                  case FeedLongPressAction.download:
-                    ref
-                        .read(downloadQueueControllerProvider.notifier)
-                        .enqueuePost(
-                          profileId: id,
-                          profileName: widget.profile.profile.name,
-                          siteName: widget.profile.server.name,
-                          apiType: state.apiType,
-                          baseUrl: widget.profile.server.baseUrl,
-                          post: post,
-                        );
-                  case FeedLongPressAction.info:
-                    _showInfo(post);
-                }
+                unawaited(handlePostLongPress(this.context, ref,
+                    action: action,
+                    post: post,
+                    apiType: state.apiType,
+                    baseUrl: widget.profile.server.baseUrl,
+                    bookmarked: bookmarks.contains(post.postId),
+                    blurred: shouldBlurPostRating(post.rating, blurMode),
+                    select: () => controller.toggleSelection(post.postId),
+                    download: () => download([post]),
+                    bookmark: () => unawaited(_toggleBookmarkWithToast(
+                        post, bookmarks.contains(post.postId))),
+                    directInfo: () => _showInfo(post),
+                    viewerArgs: () => collectionViewerArgs(
+                        context: this.context,
+                        ref: ref,
+                        profile: widget.profile,
+                        posts: [post],
+                        index: 0,
+                        bookmarkedIds: bookmarks,
+                        sortOrder: state.sortOrder,
+                        ratingFilter: state.ratingFilter)));
               },
               onBookmark: () => _run(
                   () => ref.read(feedActionsProvider).toggleBookmark(id, post)),
               onTap: () {
-                if (state.selectedPostIds.isNotEmpty) {
+                if (state.selectedPosts.isNotEmpty) {
                   controller.toggleSelection(post.postId);
                   return;
                 }
@@ -961,54 +966,10 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         : null;
 
     return Scaffold(
+      extendBody: true,
       body: SafeArea(
           bottom: false,
           child: Column(children: [
-            if (state.selectedPostIds.isNotEmpty)
-              SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(key: const Key('selection-bar'), children: [
-                    Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Text(
-                            l.selectionCount(state.selectedPostIds.length))),
-                    TextButton(
-                        onPressed: () {
-                          for (final post in posts) {
-                            if (!state.selectedPostIds.contains(post.postId)) {
-                              controller.toggleSelection(post.postId);
-                            }
-                          }
-                        },
-                        child: Text(l.selectAll)),
-                    TextButton(
-                        onPressed: controller.clearSelection,
-                        child: Text(l.selectionClear)),
-                    TextButton(
-                        onPressed: () => _run(() async {
-                              await ref.read(feedActionsProvider).bookmarkPosts(
-                                  id,
-                                  state.rawPosts.where((p) => state
-                                      .selectedPostIds
-                                      .contains(p.postId)));
-                              if (mounted) controller.clearSelection();
-                            }),
-                        child: Text(l.bulkBookmark)),
-                    TextButton(
-                        onPressed: () {
-                          ref
-                              .read(downloadQueueControllerProvider.notifier)
-                              .enqueuePosts(
-                                  profileId: id,
-                                  profileName: widget.profile.profile.name,
-                                  siteName: widget.profile.server.name,
-                                  posts: state.rawPosts.where((p) => state
-                                      .selectedPostIds
-                                      .contains(p.postId)));
-                          controller.clearSelection();
-                        },
-                        child: Text(l.bulkDownload)),
-                  ])),
             if (posts.isNotEmpty &&
                 state.error != null &&
                 !state.error!.isPaginationError)
@@ -1194,7 +1155,11 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                               )
                             else
                               SliverPadding(
-                                padding: const EdgeInsets.only(bottom: 104),
+                                padding: EdgeInsets.only(
+                                    bottom: selecting
+                                        ? SelectionActionBar.bottomInset(
+                                            context)
+                                        : 104),
                                 sliver: SliverToBoxAdapter(
                                     child: buildInlineFooter()),
                               ),
@@ -1203,6 +1168,29 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                       ),
                     ))),
           ])),
+      bottomNavigationBar: selecting
+          ? DockAwareSafeArea(
+              child: SelectionActionBar(
+                  key: const Key('selection-bar'),
+                  count: state.selectedPosts.length,
+                  onSelectAll: controller.selectAllVisible,
+                  onClear: controller.clearSelection,
+                  onCopyLinks: () {
+                    copyPostLinks(context,
+                        state.selectedPosts.values.map((post) => post.sourceUrl));
+                    controller.clearSelection();
+                  },
+                  onBookmark: () => _run(() async {
+                        await ref
+                            .read(feedActionsProvider)
+                            .bookmarkPosts(id, state.selectedPosts.values);
+                        if (mounted) controller.clearSelection();
+                      }),
+                  onDownload: () {
+                    download(state.selectedPosts.values);
+                    controller.clearSelection();
+                  }))
+          : null,
     );
   }
 }

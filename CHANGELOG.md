@@ -5,11 +5,16 @@ All notable changes to **Kitsu** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0-rc.4] - 2026-12-11
 
 ### Added
-- Localized tag-sorting status with **Show unsorted**; fully categorized API/cached posts appear immediately.
-- User-initiated Android WebView site verification with HTTPS site-scoped sessions, secure cookie/User-Agent storage, immediate sorting retry, and a Settings control to clear verification sessions. Challenges are completed manually by the user.
+- Copy a post page from the long-press menu or copy selected links in Feed, Tag Search and Bookmarks. Each unique HTTPS link appears on its own line in selection order.
+- Long press opens `PostQuickActionsSheet` by default to open or copy the original file's HTTPS link. `ViewerInfoSheet` groups site, source, tag-copy and related-post actions in matching pills. Long-press either link to copy it.
+- The `SelectionActionBar` follows the navigation dock in Feed and Bookmarks and stays above the system inset in Tag Search Feed. Feed selection survives page pruning. The bulk download SnackBar includes **Open**.
+- `DownloadQueueController` batches by profile, deduplicates active downloads and retries once on connection errors, timeouts or HTTP 502/503/504. The queue resyncs the active service after `MainActivity` returns the notification permission result. `DownloadForegroundService` consolidates bulk notifications. `DownloadsScreen` shows active and queued counts.
+- Localized **Sorting tags... / Show unsorted** in viewer info; fully categorized posts render immediately, while partially cached posts wait for sorting. Site verification appears only after loading ends with unresolved tags.
+- User-initiated Material 3 `SiteVerificationBottomSheet` using `webview_flutter` replaces `SiteVerificationActivity.kt`. It includes safe-area layout, progress, Reload, Cancel/Close and reliable Done, plus read-only checks every 700 ms that auto-close after a clean site sidebar appears. Challenge interaction remains manual.
+- Site-scoped verification sessions retain cookies and the browser User-Agent exclusively in secure storage, with a Settings cleanup control and native browser storage scrubbing. Done supports cookie-free sessions and optional sidebar metadata; matching post categories and Statistics rating immediately populate the viewer, persistent cache and bookmarks.
 
 ### Fixed
 - Profile and feed settings show where layout, column count and visibility come from. Reset buttons preview the site or global value before applying it. Bookmarks follow the effective grid settings.
@@ -19,20 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Download retries reload Wi-Fi preferences and each transfer resolves current credentials. Basic sign-in uses the selected password. Changing the site or API origin clears saved credentials after confirmation.
 - App Lock checks elapsed time when Android resumes before a long-running file picker finishes.
 - Material You uses Android 14+ system color roles for the selected style, including Monochrome. Older Android palettes with gray accents stay neutral in light, dark and AMOLED themes.
-- Partially cached viewer tags now wait for sorting (with **Show unsorted**); site verification is hidden while loading and whenever all categories are known.
-- Android verification renders HTTPS CDN/Turnstile resources and `data:`/`blob:` assets, respects system bars/cutouts, accepts clean bare/www post pages without cookies, and returns all sidebar categories plus optional Statistics rating using read-only inspection. Challenge interaction remains entirely manual.
-- Public Gelbooru/Rule34 HTML uses the stored or OS WebView User-Agent and browser Accept/Accept-Language headers, follows at most two validated HTTPS bare/www redirects, and excludes API credentials from HTML URLs. Secure browser sessions remain scoped to that site's HTML endpoints.
-- Verified sidebar metadata immediately populates the persistent category cache, viewer post and bookmark metadata, including 160+ tags without requiring another Dart HTML request. UA-only sessions are valid and do not add an empty Cookie header.
-- Nothing Phone 2 fix checks: analysis exit `0` with no issues; requested adapter/viewer/secure-store/bookmarks tests **256/256 passed**, network-security tests **38/38 passed**, Kotlin compile and `git diff --check` exit `0`. Full suite/device rendering were not rerun; no commit or push.
-- Bookmark ratings now parse full/short codes and legacy metadata, survive Boorusama import, and recover/persist from HTML Statistics or post lookup when missing.
-- Final checks for sorting/verification/ratings: localization generation and analysis exit `0` (no issues), requested adapter/viewer/secure-store/bookmarks/import-parser tests **256/256 passed**, and `git diff --check` exit `0`.
-- Rule34 and Safebooru tag categories now use one post HTML request first instead of probing unsupported batch DAPI. Failed/challenge HTML enters a five-minute per-adapter cooldown; HTML requests include the web-origin Referer.
-- Foreground single-tag DAPI fallback handles up to 120 tags with three concurrent requests and an injectable 80 ms inter-batch gap. A 429 stops subsequent batches, returns successful partial results to the viewer/cache/bookmark, and activates a 60-second adapter cooldown; empty-result 429 still propagates. Background loads never launch individual tag lookups.
-- Sidebar parsing now recovers tags from visible text when href/query parsing fails, skips action/wiki/account/count links, and retains decimal/hex HTML entity decoding. Foreground viewer loading completes missing categories after partial/empty background loads and preserves earlier cached categories.
-- Single-tag misses remain retryable after transient/auth/malformed responses; XML accepts single/double quotes and JSON fallback is supported. XML batch errors no longer negative-cache misses, ignored batch queries preserve matched tags, and partial HTML lookups continue for missing foreground tags. Rule34 base URLs with `www` or `api` use the correct web/API origins.
-- Foreground info loading recovers from background errors/cancellation and uses normalized known-tag matching. Successful results returned during cancellation still enter the shared cache. Bookmark launch metadata and strict domain-scoped auth were audited and preserved.
-- Synthetic adapter/viewer regressions verify partial 429 display, persistent-cache and bookmark metadata merges, cooldown expiry, bounded concurrency/pacing, XML/JSON retryability, and background-error recovery. Requested test selection: **148/148 passed**, exit `0`; repository-wide analysis: **no issues**, exit `0`. Real-device timing remains unverified.
-- Additional full suite: **947 passed, 2 failed**, exit `1`. Both unchanged Settings tests expect the old `1.0.0-rc.2+2` version instead of the app's existing `1.0.0-rc.3+3`; these unrelated assertions remain unchanged.
+- Video playback and seek positions survive metadata enrichment and nested tag navigation. Covered routes pause/resume the existing player without restarting it, and seek controls retain the requested position until seeking finishes.
+- Faster feed grids select thumbnails by engine and column count, avoiding unnecessary large media downloads. Tag feeds reuse warm dependencies or load cold dependencies concurrently while retaining blacklist enforcement.
+- HTTP 429 retries are limited to one for absent/short Retry-After; long server cooldowns return immediately. Category network prefetch is restricted to the current post after 450 ms settled; neighboring posts use local categories.
+- Gelbooru, Rule34 and Safebooru resolve categories from one public post HTML request where supported. Rule34/Safebooru use HTML first instead of unsupported batch DAPI, with a five-minute cooldown after HTML failure/challenges. Other hosts retain batch XML detection.
+- Foreground single-tag fallback handles up to 120 tags in batches of three with an 80 ms gap. A 429 stops later batches and starts a 60-second adapter cooldown while preserving successful partial results in the viewer/cache/bookmarks. Background loads never launch individual lookups; foreground loads recover after background errors/cancellation.
+- Tag parsing supports visible sidebar text, decimal/hex entities, both XML quote styles and JSON fallback. Transient/auth/malformed misses remain retryable, and partial results preserve existing categories. Rule34 bare/www/api URLs use canonical web/API origins.
+- Verification loads HTTPS CDN/Turnstile resources and standard browser assets while respecting system bars/cutouts and site-scoped main-frame navigation. Public HTML uses the saved/default WebView User-Agent and browser headers, permits at most two validated HTTPS bare/www redirects, and excludes API credentials. Verified sidebar metadata supports 160+ tags without a second Dart HTML request.
+- Bookmark ratings parse full/short codes and legacy metadata, survive Boorusama import, and recover/persist from HTML Statistics or post lookup without losing category metadata.
+- Updated app version to `1.0.0-rc.4+4`, backup export version to `1.0.0-rc.4`, and stale Settings/About version assertions.
+- Updated feed and tag-navigation widget tests to allow SQLite category loading to complete while the sorting indicator animates, resolving info-sheet settlement timeouts without changing app behavior.
 
 ## [1.0.0-rc.3] - 2026-12-08
 

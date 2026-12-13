@@ -152,6 +152,9 @@ class DownloadForegroundService : Service() {
         } else {
             Notification.Builder(this)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
         return builder
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)

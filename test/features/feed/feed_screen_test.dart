@@ -26,11 +26,45 @@ import 'package:kitsu/features/blacklist/blacklist.dart';
 import 'package:kitsu/features/feed/presentation/post_grid_card.dart';
 import 'package:kitsu/l10n/generated/app_localizations.dart';
 import 'feed_test_support.dart';
+import 'package:kitsu/features/feed/presentation/post_quick_actions_sheet.dart';
+import 'package:kitsu/features/viewer/presentation/viewer_info_sheet.dart';
+
+class _Links extends Fake implements ViewerExternalActions {
+  String? opened;
+  @override
+  Future<void> openExternalUrl(String url) async {
+    opened = url;
+  }
+}
+
+class _Queue extends DownloadQueueController {
+  @override
+  DownloadQueueState build() => const DownloadQueueState();
+  void publish(List<DownloadStatus> statuses) {
+    final now = DateTime.now();
+    state = DownloadQueueState(tasks: [
+      for (final (index, status) in statuses.indexed)
+        DownloadTaskItem(
+            taskId: '$index',
+            profileId: 1,
+            profileName: 'Profile',
+            siteName: 'Site',
+            postId: '$index',
+            mediaUrl: 'https://example.test/$index.jpg',
+            targetSubfolder: '',
+            fileName: '$index.jpg',
+            status: status,
+            createdAt: now,
+            updatedAt: now)
+    ]);
+  }
+}
 
 void main() {
+  setUp(useNoIoMediaCache);
+
   testWidgets('grid image priority respects engine, density and quality',
       (tester) async {
-    useNoIoMediaCache();
     const thumb = 'https://cdn.example.test/thumb.jpg';
     const sample = 'https://cdn.example.test/sample.jpg';
     const original = 'https://cdn.example.test/original.png';
@@ -59,8 +93,11 @@ void main() {
             width: 200,
             height: 200,
             child: PostGridCard(
-              post: const BooruPost(postId: '1', thumbnailUrl: thumb,
-                  sampleUrl: sample, originalUrl: original),
+              post: const BooruPost(
+                  postId: '1',
+                  thumbnailUrl: thumb,
+                  sampleUrl: sample,
+                  originalUrl: original),
               profileId: 1,
               apiType: entry.key,
               thumbnailQuality: quality,
@@ -73,8 +110,8 @@ void main() {
             ),
           ),
         ));
-        final image = tester.widget<CachedNetworkImage>(
-            find.byType(CachedNetworkImage));
+        final image =
+            tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage));
         final reason = '${entry.key} $quality $columns columns';
         expect(image.imageUrl, firstUrl, reason: reason);
         final context = tester.element(find.byType(CachedNetworkImage));
@@ -82,8 +119,9 @@ void main() {
             as CachedNetworkImage;
         expect(fallback.imageUrl, firstUrl == thumb ? sample : thumb,
             reason: reason);
-        final last = fallback.errorWidget!(
-            context, fallback.imageUrl, Exception()) as CachedNetworkImage;
+        final last =
+            fallback.errorWidget!(context, fallback.imageUrl, Exception())
+                as CachedNetworkImage;
         expect(last.imageUrl, original, reason: reason);
       }
     }
@@ -91,10 +129,11 @@ void main() {
 
   Future<FeedTestApp> boot(WidgetTester tester,
       {WidgetTestAdapter? adapter,
+      List<Override> overrides = const [],
       String language = 'en',
       List<String> alwaysTags = const []}) async {
-    final app = (await tester.runAsync(
-        () => FeedTestApp.create(adapter: adapter, alwaysTags: alwaysTags)))!;
+    final app = (await tester.runAsync(() => FeedTestApp.create(
+        adapter: adapter, overrides: overrides, alwaysTags: alwaysTags)))!;
     addTearDown(app.close);
     await pumpTestApp(tester, app, language: language);
     return app;
@@ -349,7 +388,6 @@ void main() {
   testWidgets(
       'feed images use configured public media headers without credentials',
       (tester) async {
-    useNoIoMediaCache();
     await boot(tester,
         adapter: WidgetTestAdapter(posts: [
           syntheticPosts(1)
@@ -429,22 +467,154 @@ void main() {
     expect(tester.widget<Badge>(badgeFinder).isLabelVisible, isFalse);
   });
 
+  testWidgets('downloads badge counts only queued and downloading tasks',
+      (tester) async {
+    final queue = _Queue();
+    await boot(tester,
+        overrides: [downloadQueueControllerProvider.overrideWith(() => queue)]);
+    final count = find.descendant(
+        of: find.byKey(const Key('nav-downloads')), matching: find.text('2'));
+    queue.publish([
+      DownloadStatus.queued,
+      DownloadStatus.downloading,
+      DownloadStatus.completed,
+      DownloadStatus.failed
+    ]);
+    await tester.pumpAndSettle();
+    expect(count, findsWidgets);
+    queue.publish([DownloadStatus.completed]);
+    await tester.pumpAndSettle();
+    expect(count, findsNothing);
+  });
+
+  testWidgets(
+      'default quick menu copies and opens original and opens viewer info',
+      (tester) async {
+    final links = _Links();
+    const url = 'https://media.example.test/file.jpg';
+    await boot(tester,
+        adapter: WidgetTestAdapter(
+            posts: const [BooruPost(postId: '42', originalUrl: url)]),
+        overrides: [viewerExternalActionsProvider.overrideWithValue(links)]);
+    String? copied;
+    tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    Future<void> menu() async {
+      await tester.longPress(find.byType(PostGridCard).first);
+      await tester.pumpAndSettle();
+      expect(find.byType(PostQuickActionsSheet), findsOneWidget);
+    }
+
+    await menu();
+    for (final label in [
+      'Select',
+      'Download',
+      'Bookmark',
+      'Post info & tags',
+      'Original file link'
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
+    await tester.tap(find.byTooltip('Copy link'));
+    await tester.pumpAndSettle();
+    expect(copied, url);
+    expect(find.text('Link copied'), findsOneWidget);
+    await menu();
+    await tester.tap(find.text('Original file link'));
+    await tester.pumpAndSettle();
+    expect(links.opened, url);
+    await menu();
+    await tester.tap(find.text('Post info & tags'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ViewerInfoSheet), findsOneWidget);
+  });
+
+  testWidgets('quick menu copies the post page independently of the file',
+      (tester) async {
+    const page = 'https://site.example.test/posts/42';
+    await boot(tester,
+        adapter: WidgetTestAdapter(posts: const [
+          BooruPost(
+              postId: '42',
+              sourceUrl: page,
+              originalUrl: 'https://media.example.test/file.jpg')
+        ]));
+    final writes = recordClipboardWrites(tester);
+    await tester.longPress(find.byType(PostGridCard).first);
+    await tester.pumpAndSettle();
+    final copy = find.descendant(
+        of: find.widgetWithText(ListTile, 'Post page'),
+        matching: find.byTooltip('Copy link'));
+    await tester.ensureVisible(copy);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(writes, [page]);
+    expect(find.text('Link copied'), findsOneWidget);
+    expect(find.byType(PostQuickActionsSheet), findsNothing);
+  });
+
+  testWidgets('copy links keeps selection order and skips duplicates and HTTP',
+      (tester) async {
+    const first = 'https://site.example.test/posts/1';
+    const second = 'https://site.example.test/posts/2';
+    final app = await boot(tester,
+        adapter: WidgetTestAdapter(posts: const [
+          BooruPost(postId: '1', sourceUrl: first),
+          BooruPost(postId: '2', sourceUrl: second),
+          BooruPost(postId: '3', sourceUrl: 'http://site.example.test/posts/3'),
+          BooruPost(postId: '4', sourceUrl: ' $second '),
+          BooruPost(postId: '5'),
+        ]));
+    final writes = recordClipboardWrites(tester);
+    app.controller.toggleSelection('2');
+    app.controller.selectAllVisible();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Copy links'));
+    await tester.pumpAndSettle();
+    expect(writes, ['$second\n$first']);
+    expect(find.text('Copied 2 links'), findsOneWidget);
+    expect(tester.widget<SnackBar>(find.byType(SnackBar)).behavior,
+        SnackBarBehavior.floating);
+    expect(app.state.selectedPostIds, isEmpty);
+  });
+
   testWidgets('long press selects; select all, clear and bulk bookmark persist',
       (tester) async {
     final app = await boot(tester);
     await tester.longPress(find.byType(PostGridCard).first);
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('selection-bar')), findsOneWidget);
+    await tester.tap(find.text('Select'));
+    await tester.pumpAndSettle();
+    final bar = find.byKey(const Key('selection-bar'));
+    expect(bar, findsOneWidget);
+    final colors = Theme.of(tester.element(bar)).colorScheme;
+    final materials = tester.widgetList<Material>(
+        find.descendant(of: bar, matching: find.byType(Material)));
+    expect(
+        materials.any((m) =>
+            m.color == colors.surfaceContainerHighest &&
+            m.elevation == 4 &&
+            (m.shape as RoundedRectangleBorder).side.color ==
+                colors.outlineVariant.withOpacity(.55)),
+        isTrue);
+    expect(materials.any((m) => m.color == colors.primaryContainer), isTrue);
     expect(app.state.selectedPostIds.length, 1);
-    await tester.tap(find.text('Select all'));
+    await tester.tap(find.byTooltip('Select all'));
     await tester.pumpAndSettle();
     expect(app.state.selectedPostIds.length, 6);
-    await tester.tap(find.text('Clear selection'));
+    await tester.tap(find.byTooltip('Clear selection'));
     await tester.pumpAndSettle();
     expect(app.state.selectedPostIds, isEmpty);
     await tester.longPress(find.byType(PostGridCard).first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Bookmark selected'));
+    await tester.tap(find.text('Select'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Bookmark selected'));
     await flushUi(tester);
     expect(
         await tester.runAsync(
@@ -496,7 +666,8 @@ void main() {
     await tester.tap(find.byType(PostGridCard).first);
     await flushUi(tester);
     await tester.tap(find.byKey(const Key('viewer-info')));
-    await tester.pumpAndSettle();
+    // Category loading reads SQLite while the sorting indicator animates.
+    await flushUi(tester);
     expect(find.text('Информация и теги'), findsOneWidget);
     expect(find.text('blocked_tag'), findsOneWidget);
     expect(find.text('Копировать все теги'), findsOneWidget);
@@ -567,6 +738,11 @@ void main() {
     expect(tasks.map((t) => t.postId).toSet(),
         loaded.entries.map((e) => e.bookmark.postId).toSet());
     expect(tasks.every((t) => t.profileId == app.profileId), isTrue);
+    expect(
+        tasks.every((t) =>
+            t.apiType == app.state.apiType &&
+            t.baseUrl == 'https://synthetic.example.test'),
+        isTrue);
     app.container.read(appRouterProvider).go(AppRoutes.downloads);
     await flushUi(tester);
     expect(find.byType(DownloadsScreen), findsOneWidget);
@@ -579,14 +755,23 @@ void main() {
     final post = app.state.visiblePosts.first;
     await tester.longPress(find.byType(PostGridCard).first);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Download selected'));
-    await tester.tap(find.text('Download selected'));
+    await tester.tap(find.text('Select'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Download selected'));
+    await tester.tap(find.byTooltip('Download selected'));
     await tester.pumpAndSettle();
     final task =
         app.container.read(downloadQueueControllerProvider).tasks.single;
+    expect(find.text('Added to downloads: 1'), findsOneWidget);
+    expect(find.text('Open'), findsOneWidget);
+    expect(task.apiType, app.state.apiType);
+    expect(task.baseUrl, 'https://synthetic.example.test');
     expect(task.postId, post.postId);
     expect(task.mediaUrl, post.originalUrl ?? '');
     expect(app.state.selectedPostIds, isEmpty);
+    await tester.tap(find.text('Open'));
+    await flushUi(tester);
+    expect(find.byType(DownloadsScreen), findsOneWidget);
   });
 
   testWidgets('profile sheet switches profile and keeps import accessible',
@@ -632,7 +817,8 @@ void main() {
     await tester.tap(find.byType(PostGridCard).first);
     await flushUi(tester);
     await tester.tap(find.byKey(const Key('viewer-info')));
-    await tester.pumpAndSettle();
+    // Category loading reads SQLite while the sorting indicator animates.
+    await flushUi(tester);
     await tester.tap(find.text('Copy all tags'));
     await tester.pumpAndSettle();
     expect(copied, 'blocked_tag synthetic');
@@ -645,7 +831,8 @@ void main() {
             () => app.db.bookmarksDao.countBookmarks(profileId: app.profileId)),
         1);
     await tester.tap(find.byKey(const Key('viewer-info')));
-    await tester.pumpAndSettle();
+    // Category loading reads SQLite while the sorting indicator animates.
+    await flushUi(tester);
     final tagChip = find.byKey(const Key('viewer-tag-blocked_tag'));
     await tester.longPress(tagChip);
     await tester.pumpAndSettle();

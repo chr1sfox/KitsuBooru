@@ -643,7 +643,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get viewerShare => 'Поделиться';
 
   @override
-  String get viewerCopyLink => 'Копировать ссылку';
+  String get viewerCopyLink => 'Скопировать ссылку';
 
   @override
   String get viewerFullscreen => 'Полноэкранный режим';
@@ -1310,6 +1310,49 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get settingsFeedLongPress => 'Зажатие арта в ленте';
+
+  @override
+  String get settingsGestureMenu => 'Меню действий';
+
+  @override
+  String get quickSelect => 'Выбрать';
+
+  @override
+  String get quickDownload => 'Скачать';
+
+  @override
+  String get quickBookmark => 'В закладки';
+
+  @override
+  String get quickRemoveBookmark => 'Убрать из закладок';
+
+  @override
+  String get viewerOriginalLink => 'Ссылка на оригинал';
+
+  @override
+  String get originalFileLink => 'Ссылка на оригинал';
+
+  @override
+  String get quickPostPage => 'Страница поста';
+
+  @override
+  String get linkCopied => 'Ссылка скопирована';
+
+  @override
+  String get copyLinks => 'Копировать ссылки';
+
+  @override
+  String linksCopied(int count) {
+    return 'Скопировано ссылок: $count';
+  }
+
+  @override
+  String addedToDownloads(int count) {
+    return 'Добавлено в загрузки: $count';
+  }
+
+  @override
+  String get openDownloads => 'Открыть';
 
   @override
   String get settingsGestureSelect => 'Мультивыбор';

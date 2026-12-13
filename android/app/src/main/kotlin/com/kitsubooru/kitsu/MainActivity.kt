@@ -323,6 +323,9 @@ class MainActivity: FlutterFragmentActivity() {
         MethodChannel(messenger, "com.kitsubooru.kitsu/download_notifications")
             .setMethodCallHandler { call, result ->
                 try {
+                    if (call.method == "requestPermission" && requestDownloadPermission(result)) {
+                        return@setMethodCallHandler
+                    }
                     handleNotification(call)
                     result.success(null)
                 } catch (_: Exception) {
@@ -502,16 +505,31 @@ class MainActivity: FlutterFragmentActivity() {
         return FileProvider.getUriForFile(this, "$packageName.flutter.share_provider", shared)
     }
 
-    private fun handleNotification(call: MethodCall) {
-        if (call.method == "requestPermission") {
-            if (Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-                !getPreferences(MODE_PRIVATE).getBoolean("download_notifications_requested", false)) {
-                getPreferences(MODE_PRIVATE).edit().putBoolean("download_notifications_requested", true).apply()
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 8321)
-            }
-            return
+    private var notificationPermissionResult: MethodChannel.Result? = null
+
+    private fun requestDownloadPermission(result: MethodChannel.Result): Boolean {
+        if (Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED ||
+            getPreferences(MODE_PRIVATE).getBoolean("download_notifications_requested", false)) return false
+
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 8321)
+        notificationPermissionResult = result
+        getPreferences(MODE_PRIVATE).edit().putBoolean("download_notifications_requested", true).apply()
+        return true
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 8321) {
+            val result = notificationPermissionResult
+            notificationPermissionResult = null
+            result?.success(null)
         }
+    }
+
+    private fun handleNotification(call: MethodCall) {
         if (call.method == "syncBackgroundService") {
             val active = call.argument<Boolean>("active") ?: false
             if (!active) {

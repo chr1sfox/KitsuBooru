@@ -400,7 +400,7 @@
   "viewerDownloadOriginal": "Скачать оригинал",
   "viewerOpenSource": "Открыть страницу поста",
   "viewerShare": "Поделиться",
-  "viewerCopyLink": "Копировать ссылку",
+  "viewerCopyLink": "Скопировать ссылку",
   "viewerFullscreen": "Полноэкранный режим",
   "viewerPlay": "Воспроизвести",
   "viewerPause": "Пауза",
@@ -674,6 +674,33 @@
   "accountBlacklistSync": "Обновить",
   "settingsGestures": "Жесты",
   "settingsFeedLongPress": "Зажатие арта в ленте",
+  "settingsGestureMenu": "Меню действий",
+  "quickSelect": "Выбрать",
+  "quickDownload": "Скачать",
+  "quickBookmark": "В закладки",
+  "quickRemoveBookmark": "Убрать из закладок",
+  "viewerOriginalLink": "Ссылка на оригинал",
+  "originalFileLink": "Ссылка на оригинал",
+  "quickPostPage": "Страница поста",
+  "linkCopied": "Ссылка скопирована",
+  "copyLinks": "Копировать ссылки",
+  "linksCopied": "Скопировано ссылок: {count}",
+  "@linksCopied": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "addedToDownloads": "Добавлено в загрузки: {count}",
+  "openDownloads": "Открыть",
+  "@addedToDownloads": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "settingsGestureSelect": "Мультивыбор",
   "settingsGestureBookmark": "В закладки",
   "settingsGestureDownload": "Скачать оригинал",

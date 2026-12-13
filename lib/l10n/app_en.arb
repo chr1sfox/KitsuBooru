@@ -673,6 +673,33 @@
   "accountBlacklistSync": "Sync",
   "settingsGestures": "Gestures",
   "settingsFeedLongPress": "Feed card long press",
+  "settingsGestureMenu": "Action menu",
+  "quickSelect": "Select",
+  "quickDownload": "Download",
+  "quickBookmark": "Bookmark",
+  "quickRemoveBookmark": "Remove from bookmarks",
+  "viewerOriginalLink": "Original link",
+  "originalFileLink": "Original file link",
+  "quickPostPage": "Post page",
+  "linkCopied": "Link copied",
+  "copyLinks": "Copy links",
+  "linksCopied": "Copied {count} links",
+  "@linksCopied": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "addedToDownloads": "Added to downloads: {count}",
+  "openDownloads": "Open",
+  "@addedToDownloads": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "settingsGestureSelect": "Multi-select",
   "settingsGestureBookmark": "Toggle bookmark",
   "settingsGestureDownload": "Download original",

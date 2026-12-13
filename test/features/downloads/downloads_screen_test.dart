@@ -99,10 +99,11 @@ class _OpeningBridge extends InMemoryMediaStoreBridge {
 }
 
 DownloadTaskItem _task(
-        {DownloadStatus status = DownloadStatus.completed,
+        {String id = 'saved',
+        DownloadStatus status = DownloadStatus.completed,
         String? saved = 'content://synthetic.documents/document/art.png'}) =>
     DownloadTaskItem(
-        taskId: 'saved',
+        taskId: id,
         profileId: 1,
         profileName: 'Demo',
         siteName: 'Sample',
@@ -118,6 +119,22 @@ DownloadTaskItem _task(
 
 void main() {
   setUp(useNoIoMediaCache);
+
+  testWidgets('bulk header counts active and waiting rows, excluding pauses',
+      (tester) async {
+    await tester.pumpWidget(ProviderScope(overrides: [
+      downloadQueueControllerProvider.overrideWith(() => _TaskQueue([
+            _task(status: DownloadStatus.downloading),
+            _task(id: 'paused', status: DownloadStatus.paused),
+            for (var i = 0; i < 24; i++)
+              _task(id: '$i', status: DownloadStatus.queued),
+          ])),
+    ], child: const MaterialApp(home: DownloadsScreen(labels: _labels))));
+    expect(find.text('Active 1 \u00b7 Queued 24'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.byType(ListTile, skipOffstage: false).evaluate().length,
+        lessThan(26));
+  });
 
   testWidgets('settings sheet uses root safe area and fits dark theme buttons',
       (tester) async {
