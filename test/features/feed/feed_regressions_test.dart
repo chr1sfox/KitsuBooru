@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
@@ -17,6 +19,51 @@ import 'tag_navigation_test.dart'
     show boot, openViewer, systemBack, tapViewerTag;
 
 void main() {
+  testWidgets('keeps the mounted grid during adapter and search reloads',
+      (tester) async {
+    final dependency = StateProvider<Future<BooruAdapter>?>((_) => null);
+    final adapter = WidgetTestAdapter(posts: syntheticPosts(80));
+    final app = (await tester.runAsync(() => FeedTestApp.create(
+        adapter: adapter,
+        adapterResolver: (ref) async =>
+            await ref.watch(dependency) ?? adapter)))!;
+    addTearDown(app.close);
+    await pumpTestApp(tester, app);
+
+    final grid = find.byKey(const Key('masonry-feed'));
+    final element = tester.element(grid);
+    final scroll = tester
+        .widget<CustomScrollView>(find.byKey(const Key('feed-scroll')))
+        .controller!;
+    scroll.jumpTo(4500);
+    await tester.pumpAndSettle();
+    final offset = scroll.offset;
+    final pending = Completer<BooruAdapter>();
+    app.container.read(dependency.notifier).state = pending.future;
+    final adapterProvider = booruAdapterForProfileProvider(app.profileId);
+    final searchProvider = profileSearchControllerProvider(app.profileId);
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.element(grid), same(element));
+      expect(scroll.offset, offset);
+      if (app.container.read(searchProvider) is AsyncLoading) break;
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+    }
+    for (final dependency in [
+      app.container.read(adapterProvider),
+      app.container.read(searchProvider),
+    ]) {
+      expect(dependency, isA<AsyncLoading>());
+      expect(dependency.hasValue, isTrue);
+      expect(dependency.asData, isNull);
+    }
+    pending.complete(adapter);
+    await flushUi(tester);
+    expect(tester.element(grid), same(element));
+    expect(scroll.offset, offset);
+  });
+
   testWidgets('reduced animations apply to bottom navigation', (tester) async {
     final app = await boot(tester);
     await tester.runAsync(() => app.container
@@ -30,8 +77,8 @@ void main() {
         Duration.zero);
     final dock = find.ancestor(
         of: find.byKey(const Key('nav-downloads')),
-        matching: find.byType(AnimatedSlide));
-    expect(tester.widget<AnimatedSlide>(dock).duration, Duration.zero);
+        matching: find.byType(AnimatedSize));
+    expect(tester.widget<AnimatedSize>(dock).duration, Duration.zero);
   });
   testWidgets('effective grid spacing on main feed', (tester) async {
     final app = await boot(tester);
@@ -51,7 +98,81 @@ void main() {
             .mainAxisSpacing,
         9);
   });
+
+  testWidgets('a hidden-only trim preserves masonry and its scroll position',
+      (tester) async {
+    final app = await boot(tester);
+    await app.controller.updatePostFilter((posts) => FeedFilterResult(
+          visiblePosts:
+              posts.where((post) => !post.tags.contains('blocked_tag')).toList(),
+          hiddenPosts:
+              posts.where((post) => post.tags.contains('blocked_tag')).toList(),
+        ));
+    await tester.pumpAndSettle();
+    final grid = find.byKey(const Key('masonry-feed'));
+    final element = tester.element(grid);
+    final scroll = tester
+        .widget<CustomScrollView>(find.byKey(const Key('feed-scroll')))
+        .controller!;
+    scroll.jumpTo(1600);
+    await tester.pumpAndSettle();
+    final offset = scroll.offset;
+    expect(offset, greaterThan(0));
+    expect(app.state.visiblePosts.first.postId, '999');
+    expect(app.controller.trimRetainedPosts(maxPosts: 49), 1);
+    await tester.pumpAndSettle();
+    expect(app.state.visiblePosts.first.postId, '999');
+    expect(tester.element(grid), same(element));
+    expect(scroll.offset, offset);
+  });
+
   for (final layout in FeedLayoutType.values) {
+    testWidgets('preserves the bottom $layout card when the head is trimmed',
+        (tester) async {
+      final posts = syntheticPosts(120)
+          .map((post) => post.copyWith(
+              width: 120, height: post.postId == '881' ? 360 : 120))
+          .toList();
+      final app = await boot(tester, adapter: WidgetTestAdapter(posts: posts));
+      await tester.runAsync(() async {
+        await app.container
+            .read(kitsuSettingsControllerProvider.notifier)
+            .setFeedConfig(FeedViewConfig(
+                layoutType: layout, columnCount: 2, cardPadding: 17));
+      });
+      await flushUi(tester);
+      await app.controller.updatePostFilter((posts) {
+        final hidden = posts.where((post) => post.postId == '1000').toList();
+        return FeedFilterResult(
+            visiblePosts: posts.where((post) => post.postId != '1000').toList(),
+            hiddenPosts: hidden,
+            uniqueHiddenCount: hidden.length);
+      });
+      await tester.pumpAndSettle();
+      expect(app.state.uniqueHiddenCount, 1);
+      expect(find.byKey(const Key('hidden-counter')), findsOneWidget);
+      final scroll = tester
+          .widget<CustomScrollView>(find.byKey(const Key('feed-scroll')))
+          .controller!;
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      // The first jump can land on an estimated extent while laying out the tail.
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      final lastCard = find.byKey(const Key('post-881'));
+      final beforeTop = tester.getTopLeft(lastCard).dy;
+      final beforeOffset = scroll.offset;
+      expect(app.controller.trimRetainedPosts(maxPosts: 8), 112);
+      await tester.pumpAndSettle();
+      expect(app.state.rawPosts, hasLength(8));
+      expect(scroll.offset, greaterThan(0));
+      expect(tester.getTopLeft(lastCard).dy, closeTo(beforeTop, 2),
+          reason: 'Scroll moved from $beforeOffset to ${scroll.offset} of '
+              '${scroll.position.maxScrollExtent}. '
+              'The last card is ${tester.getSize(lastCard).height} px tall.');
+      expect(app.state.uniqueHiddenCount, 0);
+    });
+
     testWidgets('retain scroll position as the $layout feed window moves',
         (tester) async {
       final adapter = WidgetTestAdapter();

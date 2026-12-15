@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import '../../../core/booru/booru.dart';
 import '../../../core/models/models.dart';
 import '../../../core/network/network.dart';
+import '../space_delimited_tag.dart';
 
 /// Verified API adapter for **Moebooru** ([BooruApiType.moebooru], e.g.
 /// `yande.re`, `konachan.com`, `konachan.net`, `sakugabooru.com`).
@@ -408,7 +409,7 @@ class MoebooruAdapter implements BooruAdapter, PoolCapableAdapter {
 
         suggestions.add(
           BooruTagSuggestion(
-            name: name,
+            name: normalizeSpaceDelimitedTag(name),
             postCount: _parseInt(map['count']),
             category: _parseTagCategory(map['type']),
           ),

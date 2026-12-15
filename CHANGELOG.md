@@ -5,6 +5,21 @@ All notable changes to **Kitsu** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-15
+
+### Added & Improved
+- Tag feeds paginate through a rolling window bounded by the configured RAM limit and preserve the visible grid position as earlier posts are removed. Bulk downloads start from the selection bar.
+- The viewer fetches more posts as you swipe toward the end of Feed or Tag Search and keeps the current artwork in place when the window shifts. Feed, Tag Search and Bookmarks reveal the last viewed post when you return after swiping.
+- Image loading shows a lightweight preview where available and preloads the next image after the viewer settles. Sankaku posters use stable cache keys.
+- Viewer Post Info formats file sizes into localized human-readable units (B / KB / MB / GB) instead of raw bytes.
+
+### Fixed
+- Download and link-copy feedback follows the navigation dock and gesture inset. Viewer download feedback stays above the viewer controls and closes with the route. **Open** still takes you to Downloads.
+- Feed grids stay visible during dependency reloads and offer a retry on failure. Across space-delimited engines, multiword tags use underscores. Zerochan preserves spaces within comma-separated tags. Sankaku prefers canonical tag names and continues only when the server supplies a cursor.
+- Blacklist edits update the open viewer. Swiping preserves unread posts when the entire feed window rolls over, and viewer actions stay aligned with the artwork when a trim arrives during startup. Large and unknown-size originals load at full resolution when opened.
+- Hidden-only trims preserve Masonry scroll position. Post Info and search composers preserve Zerochan multi-word tags in both feeds. Pool loading and errors appear inside the viewer, and bookmark download messages leave Move accessible.
+- Bumped application version to `1.0.0+5` and backup manifest version to `1.0.0`.
+
 ## [1.0.0-rc.4] - 2026-12-11
 
 ### Added

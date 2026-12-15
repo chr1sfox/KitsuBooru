@@ -334,14 +334,23 @@ void main() {
     await _pumpPoolRouter(tester, adapter);
     await tester.tap(find.byKey(const Key('pool-card-7')));
     await tester.pumpAndSettle();
-    adapter.open = () async => [];
+    final pending = Completer<List<BooruPost>>();
+    adapter.open = () => pending.future;
     await tester.tap(find.byKey(const Key('viewer-info')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('viewer-pool-7')));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final reader = find.byType(FullscreenViewerScreen);
     final l = AppLocalizations.of(
-        tester.element(find.byType(FullscreenViewerScreen)));
-    expect(find.text(l.poolsOpenError), findsOneWidget);
+        tester.element(reader));
+    final snack = find.descendant(of: reader, matching: find.byType(SnackBar));
+    expect(find.descendant(of: snack, matching: find.text(l.poolsLoadingPages)),
+        findsOneWidget);
+    pending.complete([]);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: snack, matching: find.text(l.poolsOpenError)),
+        findsOneWidget);
     expect(find.text('1 / 3'), findsOneWidget);
     expect(find.byType(ViewerInfoSheet), findsNothing);
     expect(tester.takeException(), isNull);

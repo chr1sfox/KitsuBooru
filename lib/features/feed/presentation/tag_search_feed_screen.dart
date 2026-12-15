@@ -7,9 +7,7 @@ import 'selection_action_bar.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
-import 'package:go_router/go_router.dart';
 
-import '../../../app/router/app_router.dart';
 import '../../../app/router/stage4_actions.dart';
 import '../../../core/booru/booru.dart';
 import '../../../core/models/auth_type.dart';
@@ -21,7 +19,9 @@ import '../../search/search.dart';
 import '../../settings/settings.dart';
 import '../providers/feed_actions_provider.dart';
 import '../providers/tag_search_feed_providers.dart';
+import '../models/feed_models.dart';
 import 'feed_labels.dart';
+import 'grid_scroll_position.dart';
 import 'nsfw_blur_overlay.dart';
 import 'post_grid_card.dart';
 import 'post_info_sheet.dart';
@@ -37,6 +37,7 @@ class TagSearchFeedScreen extends ConsumerStatefulWidget {
 
 class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
   final _scroll = ScrollController();
+  late final _grid = GridScrollPosition(_scroll);
   late List<String> _tags;
   bool _started = false;
   int get id => widget.args.profile.profile.id;
@@ -46,7 +47,10 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
   @override
   void initState() {
     super.initState();
-    _tags = tokenizeSearchQuery(widget.args.initialQuery);
+    _tags = tokenizeSearchQuery(
+      widget.args.initialQuery,
+      apiType: widget.args.profile.server.apiType,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _started = true;
@@ -55,7 +59,8 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
     });
     _scroll.addListener(() {
       final state = ref.read(tagSearchFeedProvider(widget.args));
-      if (_scroll.position.extentAfter < 600 &&
+      if (!_grid.hasCorrection &&
+          _scroll.position.extentAfter < 600 &&
           state.error == null &&
           !state.autoSkipStoppedByLimit) {
         unawaited(controller.loadMore());
@@ -72,6 +77,7 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
   Future<void> _search(List<String> tags,
       {PostSortOrder? sort, PostRating? rating}) {
     setState(() => _tags = List.of(tags));
+    _grid.clearCorrection();
     if (_scroll.hasClients) _scroll.jumpTo(0);
     return controller.search(
         mergeAlwaysIncludeTags(tags, widget.args.profile.alwaysIncludeTags),
@@ -92,7 +98,8 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
   }
 
   Future<void> _compose() async {
-    final selected = await showTagSearchComposer(context, initialTags: _tags,
+    final selected = await showTagSearchComposer(context,
+        initialTags: _tags, apiType: widget.args.profile.server.apiType,
         onPrefixChanged: (prefix) {
       final adapter = ref.read(booruAdapterForProfileProvider(id)).valueOrNull;
       if (adapter != null) {
@@ -202,11 +209,13 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
                     onSearchTag: (tag, exclude) {
                       final state =
                           ref.read(tagSearchFeedProvider(widget.args));
-                      final query = _tags.join(' ');
+                      final apiType = widget.args.profile.server.apiType;
+                      final query = joinSearchQuery(_tags, apiType: apiType);
+                      final updated = exclude
+                          ? toggleExcludeTag(query, tag, apiType: apiType)
+                          : toggleIncludeTag(query, tag, apiType: apiType);
                       unawaited(_search(
-                          tokenizeSearchQuery(exclude
-                              ? toggleExcludeTag(query, tag)
-                              : toggleIncludeTag(query, tag)),
+                          tokenizeSearchQuery(updated, apiType: apiType),
                           sort: state.sortOrder,
                           rating: state.ratingFilter));
                     })));
@@ -215,9 +224,14 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
   @override
   Widget build(BuildContext context) {
     final args = widget.args;
-    final state = ref.watch(tagSearchFeedProvider(args));
+    final feed = tagSearchFeedProvider(args);
+    final state = ref.watch(feed);
     final config = ref.watch(effectiveFeedConfigProvider(id)).valueOrNull ??
         const FeedViewConfig();
+    ref.listen(
+        feed,
+        (old, next) => _grid.preservePosition(old?.visiblePosts,
+            next.visiblePosts, config, controller.trimRevision));
     final prefs = ref.watch(kitsuSettingsControllerProvider).valueOrNull;
     final viewerSettings =
         ref.watch(effectiveViewerSettingsProvider(id)).valueOrNull;
@@ -237,9 +251,7 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
     Widget card(BuildContext context, int index) {
       final post = posts[index];
       return AspectRatio(
-        aspectRatio: config.layoutType == FeedLayoutType.grid
-            ? 1
-            : post.aspectRatio ?? 1,
+        aspectRatio: feedCardAspectRatio(post, config),
         child: PostGridCard(
             key: ValueKey('tag-post-${post.postId}'),
             post: post,
@@ -306,23 +318,34 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
                       sortOrder: state.sortOrder,
                       ratingFilter: state.ratingFilter)));
             },
-            onTap: () {
+            onTap: () async {
               if (selecting) {
                 controller.toggleSelection(post.postId);
                 return;
               }
-              controller.markPostViewed(post.postId);
-              context.push(AppRoutes.viewer,
-                  extra: collectionViewerArgs(
-                      context: context,
-                      ref: ref,
-                      profile: args.profile,
-                      onViewed: controller.markPostViewed,
-                      posts: posts,
-                      index: index,
-                      bookmarkedIds: bookmarks,
-                      sortOrder: state.sortOrder,
-                      ratingFilter: state.ratingFilter));
+              final viewedId = await openFeedViewer(
+                  context: this.context,
+                  ref: ref,
+                  profile: args.profile,
+                  feed: feed,
+                  controller: controller,
+                  posts: posts,
+                  index: index,
+                  bookmarkedIds: bookmarks);
+              if (!mounted || viewedId == null) return;
+              await WidgetsBinding.instance.endOfFrame;
+              if (!mounted) return;
+              final latest = ref.read(feed);
+              final currentPosts = displayFeedPosts(latest);
+              final currentConfig =
+                  ref.read(effectiveFeedConfigProvider(id)).valueOrNull ??
+                      config;
+              await _grid.reveal(
+                  currentPosts.indexWhere((post) => post.postId == viewedId),
+                  currentConfig,
+                  (i) => feedCardAspectRatio(currentPosts[i], currentConfig),
+                  topPadding: currentConfig.cardPadding,
+                  horizontalPadding: currentConfig.cardPadding);
             }),
       );
     }
@@ -330,7 +353,10 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
     return Scaffold(
       key: const Key('tag-search-feed'),
       appBar: AppBar(
-          title: Text(_tags.isEmpty ? l.feedTitle : _tags.join(' '),
+          title: Text(
+              _tags.isEmpty
+                  ? l.feedTitle
+                  : joinSearchQuery(_tags, apiType: args.profile.server.apiType),
               maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
             IconButton(
@@ -359,15 +385,18 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
                   if (posts.isNotEmpty)
-                    SliverPadding(
-                        padding: EdgeInsets.all(config.cardPadding),
+                    RetainedGridPadding(
+                        position: _grid,
+                        cardPadding: config.cardPadding,
                         sliver: config.layoutType == FeedLayoutType.masonry
-                            ? SliverMasonryGrid.count(
-                                crossAxisCount: config.columnCount,
-                                mainAxisSpacing: config.cardSpacing,
-                                crossAxisSpacing: config.cardSpacing,
-                                childCount: posts.length,
-                                itemBuilder: card)
+                            ? KeyedSubtree(
+                                key: ValueKey(_grid.masonryRevision),
+                                child: SliverMasonryGrid.count(
+                                    crossAxisCount: config.columnCount,
+                                    mainAxisSpacing: config.cardSpacing,
+                                    crossAxisSpacing: config.cardSpacing,
+                                    childCount: posts.length,
+                                    itemBuilder: card))
                             : SliverGrid(
                                 delegate: SliverChildBuilderDelegate(card,
                                     childCount: posts.length),
@@ -408,12 +437,6 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
                         child: TextButton(
                             onPressed: controller.loadMore,
                             child: Text(l.feedContinue))),
-                  if (posts.isNotEmpty && !selecting)
-                    SliverToBoxAdapter(
-                        child: TextButton.icon(
-                            onPressed: () => download(posts),
-                            icon: const Icon(Icons.download_rounded),
-                            label: Text(l.bulkDownload))),
                   if (selecting)
                     SliverToBoxAdapter(
                         child: SizedBox(
@@ -428,8 +451,10 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
                   onSelectAll: controller.selectAllVisible,
                   onClear: controller.clearSelection,
                   onCopyLinks: () {
-                    copyPostLinks(context,
-                        state.selectedPosts.values.map((post) => post.sourceUrl));
+                    copyPostLinks(
+                        context,
+                        state.selectedPosts.values
+                            .map((post) => post.sourceUrl));
                     controller.clearSelection();
                   },
                   onBookmark: () => _run(() async {

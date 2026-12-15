@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 
-import '../../../app/router/navigation_dock.dart';
 import '../../../app/router/download_feedback.dart';
 import 'post_quick_actions_sheet.dart';
 import 'selection_action_bar.dart';
@@ -23,6 +22,7 @@ import '../feed.dart';
 import '../providers/feed_actions_provider.dart';
 import 'feed_labels.dart';
 import 'nsfw_blur_overlay.dart';
+import 'grid_scroll_position.dart';
 import 'post_grid_card.dart';
 import 'post_info_sheet.dart';
 import '../../../app/router/stage4_actions.dart';
@@ -37,77 +37,24 @@ class FeedScreen extends ConsumerStatefulWidget {
 
 class _FeedScreenState extends ConsumerState<FeedScreen> {
   final _scroll = ScrollController();
+  late final _grid =
+      GridScrollPosition(_scroll, onCorrection: _scheduleScrollSave);
   bool _scrollRestored = false;
-  bool _compensatingTrim = false;
-  double _pendingShift = 0;
-  int _lastTrim = 0;
-
-  // Match the grid's column placement so a retained post near the top
-  // stays at the same height when preceding pages leave the RAM window.
-  void _preservePosition(
-      FeedState? old, FeedState next, FeedViewConfig config) {
-    final revision = controller.trimRevision;
-    if (_lastTrim == revision) return;
-    _lastTrim = revision;
-    if (old == null || !_scroll.hasClients || _scroll.offset <= 0) return;
-    final before = old.isShowingHidden ? old.rawPosts : old.visiblePosts;
-    final after = next.isShowingHidden ? next.rawPosts : next.visiblePosts;
-    final removed = before.length - after.length;
-    if (removed <= 0 ||
-        after.isEmpty ||
-        before[removed].postId != after.first.postId) return;
-
-    final columns = config.columnCount;
-    final spacing = config.cardSpacing;
-    final viewport = _scroll.position.context.storageContext.size;
-    if (viewport == null) return;
-    final width =
-        (viewport.width - 2 * config.cardPadding - (columns - 1) * spacing) /
-            columns;
-    if (width <= 0) return;
-    final heights = List.filled(columns, 0.0);
-    double place(BooruPost post) {
-      var column = 0;
-      for (var i = 1; i < columns; i++) {
-        if (heights[i] < heights[column]) column = i;
-      }
-      final top = heights[column];
-      final ratio =
-          config.layoutType == FeedLayoutType.grid ? 1 : post.aspectRatio ?? 1;
-      heights[column] += width / ratio + spacing;
-      return top;
-    }
-
-    var anchor = 0;
-    var oldTop = 0.0;
-    for (; anchor < before.length; anchor++) {
-      oldTop = place(before[anchor]);
-      if (anchor >= removed && oldTop >= _scroll.offset - _pendingShift) break;
-    }
-    heights.fillRange(0, columns, 0);
-    var newTop = 0.0;
-    for (final post in after.take(anchor - removed + 1)) {
-      newTop = place(post);
-    }
-    _pendingShift += oldTop - newTop;
-    if (_compensatingTrim) return;
-    _compensatingTrim = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _scroll.hasClients) {
-        final target = (_scroll.offset - _pendingShift)
-            .clamp(0.0, _scroll.position.maxScrollExtent);
-        _scroll.jumpTo(target);
-      }
-      _pendingShift = 0;
-      _compensatingTrim = false;
-    });
-  }
 
   bool _atScrollEnd = false;
   Timer? _saveTimer;
   int get id => widget.profile.profile.id;
   FeedController get controller =>
       ref.read(feedControllerProvider(id).notifier);
+
+  void _scheduleScrollSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 350), () {
+      if (!mounted || !_scroll.hasClients) return;
+      controller.updateScrollAnchor(
+          visiblePostId: null, scrollOffset: _scroll.offset);
+    });
+  }
 
   @override
   void initState() {
@@ -116,7 +63,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       if (!_scroll.hasClients) return;
       final position = _scroll.position;
       final state = ref.read(feedControllerProvider(id));
-      if (!_compensatingTrim &&
+      if (!_grid.hasCorrection &&
           position.pixels >= position.maxScrollExtent - 600 &&
           state.error == null &&
           !state.autoSkipStoppedByLimit) {
@@ -128,12 +75,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
           (atEnd || position.pixels < position.maxScrollExtent - 100)) {
         setState(() => _atScrollEnd = atEnd);
       }
-      _saveTimer?.cancel();
-      _saveTimer = Timer(const Duration(milliseconds: 350), () {
-        if (!mounted || !_scroll.hasClients) return;
-        controller.updateScrollAnchor(
-            visiblePostId: null, scrollOffset: _scroll.offset);
-      });
+      _scheduleScrollSave();
     });
   }
 
@@ -162,6 +104,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
           .read(profileSearchControllerProvider(id).notifier)
           .setQuery(rawQuery);
       final query = ref.read(profileSearchControllerProvider(id)).requireValue;
+      _grid.clearCorrection();
       if (_scroll.hasClients) _scroll.jumpTo(0);
       await controller.search(query.effectiveTags,
           sortOrder: query.sortOrder,
@@ -174,6 +117,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     if (_atScrollEnd) setState(() => _atScrollEnd = false);
     await _run(() async {
       final query = ref.read(profileSearchControllerProvider(id)).requireValue;
+      _grid.clearCorrection();
       if (_scroll.hasClients) _scroll.jumpTo(0);
       await controller.search(query.effectiveTags,
           sortOrder: query.sortOrder,
@@ -194,14 +138,15 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         serverId: widget.profile.server.id,
         apiType: widget.profile.server.apiType,
         onSearchTag: (tag, exclude) {
+          final apiType = widget.profile.server.apiType;
           final current = ref
                   .read(profileSearchControllerProvider(id))
                   .valueOrNull
                   ?.rawQuery ??
               '';
           unawaited(_applyQuery(exclude
-              ? toggleExcludeTag(current, tag)
-              : toggleIncludeTag(current, tag)));
+              ? toggleExcludeTag(current, tag, apiType: apiType)
+              : toggleIncludeTag(current, tag, apiType: apiType)));
         },
       ),
     );
@@ -230,6 +175,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     final selectedTags = await showTagSearchComposer(
       context,
       initialTags: query.tags,
+      apiType: widget.profile.server.apiType,
       onPrefixChanged: (prefix) =>
           ref.read(tagAutocompleteControllerProvider.notifier).search(
                 serverId: widget.profile.server.id,
@@ -263,7 +209,8 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       },
     );
     if (!mounted || selectedTags == null) return;
-    await _applyQuery(selectedTags.join(' '));
+    await _applyQuery(
+        joinSearchQuery(selectedTags, apiType: widget.profile.server.apiType));
   }
 
   Future<void> _updateFeed(
@@ -631,8 +578,13 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         const FeedViewConfig();
     final bypassed = ref.watch(blacklistSessionBypassProvider(id));
     final state = ref.watch(feedControllerProvider(id));
-    ref.listen(feedControllerProvider(id),
-        (old, next) => _preservePosition(old, next, config));
+    ref.listen(
+        feedControllerProvider(id),
+        (old, next) => _grid.preservePosition(
+            old == null ? null : displayFeedPosts(old),
+            displayFeedPosts(next),
+            config,
+            controller.trimRevision));
     final adapter = ref.watch(booruAdapterForProfileProvider(id));
     final blacklist = ref.watch(effectiveBlacklistProvider(id));
     final search = ref.watch(profileSearchControllerProvider(id));
@@ -645,6 +597,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         unawaited(_applyQuery(''));
       }
       if (_scroll.hasClients && _scroll.offset > 0) {
+        _grid.clearCorrection();
         if (ref
                 .read(kitsuSettingsControllerProvider)
                 .valueOrNull
@@ -664,20 +617,25 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       final ids = next.asData?.value;
       if (ids != null) controller.setBookmarkedPostIds(ids);
     });
-    if (!_scrollRestored && state.rawPosts.isNotEmpty) {
-      _scrollRestored = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _scroll.hasClients) {
-          _scroll.jumpTo(
-              state.scrollOffset.clamp(0, _scroll.position.maxScrollExtent));
-        }
-      });
-    }
+    final dependencyFailed =
+        blacklist.hasError || adapter.hasError || search.hasError;
     final ready = blacklist.hasValue &&
-        !blacklist.hasError &&
-        adapter.asData != null &&
-        search.asData != null;
-    final posts = state.isShowingHidden ? state.rawPosts : state.visiblePosts;
+        adapter.hasValue &&
+        search.hasValue &&
+        !dependencyFailed;
+    final posts = displayFeedPosts(state);
+    if (!_scrollRestored && posts.isNotEmpty) {
+      _scrollRestored = true;
+      if (state.scrollOffset > 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _scroll.hasClients && _scroll.offset == 0) {
+            final offset =
+                state.scrollOffset.clamp(0.0, _scroll.position.maxScrollExtent);
+            if (offset > 0) _scroll.jumpTo(offset);
+          }
+        });
+      }
+    }
     String errorText(FeedErrorInfo error) {
       final base = networkErrorLabel(l, error.code);
       final status = error.statusCode;
@@ -686,6 +644,21 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       }
       return '$base (${error.code.name})';
     }
+
+    Widget dependencyError() => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(blacklist.hasError ? l.errorBlacklistLoad : l.errorNetwork),
+            TextButton(
+              onPressed: () {
+                ref.invalidate(effectiveBlacklistProvider(id));
+                ref.invalidate(booruAdapterForProfileProvider(id));
+                ref.invalidate(profileSearchControllerProvider(id));
+              },
+              child: Text(l.actionRetry),
+            ),
+          ],
+        );
 
     Widget buildInlineFooter() {
       if (state.isLoadingMore) {
@@ -717,6 +690,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
           ),
         );
       }
+      if (dependencyFailed) return dependencyError();
       if (state.hasMore &&
           !state.isLoadingInitial &&
           (state.autoSkipStoppedByLimit || _atScrollEnd)) {
@@ -755,9 +729,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     Widget card(BuildContext context, int index) {
       final post = posts[index];
       return AspectRatio(
-          aspectRatio: config.layoutType == FeedLayoutType.grid
-              ? 1
-              : (post.aspectRatio ?? 1),
+          aspectRatio: feedCardAspectRatio(post, config),
           child: PostGridCard(
               key: ValueKey('post-${post.postId}'),
               post: post,
@@ -804,23 +776,34 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
               },
               onBookmark: () => _run(
                   () => ref.read(feedActionsProvider).toggleBookmark(id, post)),
-              onTap: () {
+              onTap: () async {
                 if (state.selectedPosts.isNotEmpty) {
                   controller.toggleSelection(post.postId);
                   return;
                 }
-                controller.markPostViewed(post.postId);
-                context.push(AppRoutes.viewer,
-                    extra: collectionViewerArgs(
-                        context: context,
-                        ref: ref,
-                        profile: widget.profile,
-                        onViewed: controller.markPostViewed,
-                        posts: posts,
-                        index: index,
-                        bookmarkedIds: bookmarks,
-                        sortOrder: state.sortOrder,
-                        ratingFilter: state.ratingFilter));
+                final viewedId = await openFeedViewer(
+                    context: this.context,
+                    ref: ref,
+                    profile: widget.profile,
+                    feed: feedControllerProvider(id),
+                    controller: controller,
+                    posts: posts,
+                    index: index,
+                    bookmarkedIds: bookmarks);
+                if (!mounted || viewedId == null) return;
+                await WidgetsBinding.instance.endOfFrame;
+                if (!mounted) return;
+                final latest = ref.read(feedControllerProvider(id));
+                final currentPosts = displayFeedPosts(latest);
+                final currentConfig =
+                    ref.read(effectiveFeedConfigProvider(id)).valueOrNull ??
+                        config;
+                await _grid.reveal(
+                    currentPosts.indexWhere((post) => post.postId == viewedId),
+                    currentConfig,
+                    (i) => feedCardAspectRatio(currentPosts[i], currentConfig),
+                    topPadding: currentConfig.cardPadding,
+                    horizontalPadding: currentConfig.cardPadding);
               }));
     }
 
@@ -864,7 +847,8 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                       Expanded(
                         child: Text(
                           query != null && query.tags.isNotEmpty
-                              ? query.tags.join(' ')
+                              ? joinSearchQuery(query.tags,
+                                  apiType: widget.profile.server.apiType)
                               : l.searchHint,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1042,48 +1026,32 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                                             warning.maxAllowedTags),
                                         style: TextStyle(
                                             color: theme.colorScheme.error)))),
-                          if (!ready)
+                          if (!ready && posts.isEmpty)
                             SliverFillRemaining(
                               hasScrollBody: false,
                               child: Center(
-                                  child: blacklist.hasError ||
-                                          adapter.hasError ||
-                                          search.hasError
-                                      ? Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                              Text(blacklist.hasError
-                                                  ? l.errorBlacklistLoad
-                                                  : l.errorNetwork),
-                                              TextButton(
-                                                  onPressed: () {
-                                                    ref.invalidate(
-                                                        effectiveBlacklistProvider(
-                                                            id));
-                                                    ref.invalidate(
-                                                        booruAdapterForProfileProvider(
-                                                            id));
-                                                    ref.invalidate(
-                                                        profileSearchControllerProvider(
-                                                            id));
-                                                  },
-                                                  child: Text(l.actionRetry))
-                                            ])
+                                  child: dependencyFailed
+                                      ? dependencyError()
                                       : const CircularProgressIndicator()),
                             )
                           else ...[
-                            SliverPadding(
-                              padding: EdgeInsets.all(config.cardPadding),
+                            RetainedGridPadding(
+                              position: _grid,
+                              cardPadding: config.cardPadding,
                               sliver: config.layoutType ==
                                       FeedLayoutType.masonry
-                                  ? SliverMasonryGrid.count(
-                                      key: const Key('masonry-feed'),
-                                      crossAxisCount: config.columnCount,
-                                      mainAxisSpacing: config.cardSpacing,
-                                      crossAxisSpacing: config.cardSpacing,
-                                      childCount: posts.length,
-                                      itemBuilder: card,
-                                    )
+                                  ? KeyedSubtree(
+                                      // Masonry caches previous child placements
+                                      // by index. A trim changes every index.
+                                      key: ValueKey(_grid.masonryRevision),
+                                      child: SliverMasonryGrid.count(
+                                        key: const Key('masonry-feed'),
+                                        crossAxisCount: config.columnCount,
+                                        mainAxisSpacing: config.cardSpacing,
+                                        crossAxisSpacing: config.cardSpacing,
+                                        childCount: posts.length,
+                                        itemBuilder: card,
+                                      ))
                                   : SliverGrid(
                                       key: const Key('regular-feed'),
                                       gridDelegate:
@@ -1169,15 +1137,18 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                     ))),
           ])),
       bottomNavigationBar: selecting
-          ? DockAwareSafeArea(
+          ? SafeArea(
+              top: false,
               child: SelectionActionBar(
                   key: const Key('selection-bar'),
                   count: state.selectedPosts.length,
                   onSelectAll: controller.selectAllVisible,
                   onClear: controller.clearSelection,
                   onCopyLinks: () {
-                    copyPostLinks(context,
-                        state.selectedPosts.values.map((post) => post.sourceUrl));
+                    copyPostLinks(
+                        context,
+                        state.selectedPosts.values
+                            .map((post) => post.sourceUrl));
                     controller.clearSelection();
                   },
                   onBookmark: () => _run(() async {

@@ -172,13 +172,55 @@ void main() {
 
     await tester.drag(find.byType(BottomSheet), const Offset(0, -180));
     await tester.pumpAndSettle();
-    final dockSlide = find.ancestor(
-        of: find.byType(NavigationBar), matching: find.byType(AnimatedSlide));
-    expect(tester.widget<AnimatedSlide>(dockSlide).offset, Offset.zero);
+    final dock = find.ancestor(
+        of: find.byType(NavigationBar), matching: find.byType(AnimatedSize));
+    expect(tester.getSize(dock).height, greaterThan(0));
     app.container.read(appRouterProvider).pop();
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('nav-feed')).hitTestable(), findsOneWidget);
   });
+
+  for (final layout in FeedLayoutType.values) {
+    testWidgets(
+        'viewer return reveals a distant $layout card only after swiping',
+        (tester) async {
+      final app = await boot(tester,
+          adapter: WidgetTestAdapter(posts: syntheticPosts(90)));
+      await tester.runAsync(() => app.container
+          .read(kitsuSettingsControllerProvider.notifier)
+          .setFeedConfig(FeedViewConfig(layoutType: layout, columnCount: 2)));
+      await flushUi(tester);
+      final scroll = tester
+          .widget<CustomScrollView>(find.byKey(const Key('feed-scroll')))
+          .controller!;
+      scroll.jumpTo(820);
+      await tester.pumpAndSettle();
+      final before = scroll.offset;
+      final visibleCard = find.byType(PostGridCard).hitTestable().first;
+      await tester.tap(visibleCard);
+      await flushUi(tester);
+      await tester.tap(find.byKey(const Key('viewer-close')));
+      await flushUi(tester);
+      expect(scroll.offset, before);
+
+      final target = find.byKey(const Key('post-940'));
+      expect(target, findsNothing);
+      await tester.tap(visibleCard);
+      await flushUi(tester);
+      tester
+          .widget<PageView>(find.byKey(const Key('viewer-pages')))
+          .controller!
+          .jumpToPage(60);
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await flushUi(tester);
+      expect(target.hitTestable(), findsOneWidget);
+      expect(scroll.offset, greaterThan(before));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await flushUi(tester);
+      await tester.pump(Duration.zero);
+    });
+  }
 
   testWidgets(
       'display settings persist and four tabs preserve Feed scroll and query',
@@ -861,7 +903,7 @@ void main() {
     final app = (await tester.runAsync(() => FeedTestApp.create(
         adapter: adapter,
         waitForFeed: false,
-        adapterResolver: () async {
+        adapterResolver: (_) async {
           if (fail) {
             throw const KitsuNetworkException(code: NetworkErrorCode.offline);
           }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../app/router/download_feedback.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../viewer/presentation/https_link.dart';
 
@@ -21,8 +22,10 @@ Future<void> copyPostLinks(BuildContext context, Iterable<String?> urls) async {
   if (!context.mounted) return;
   ScaffoldMessenger.of(context)
     ..removeCurrentSnackBar()
-    ..showSnackBar(
-        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating));
+    ..showSnackBar(SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+        margin: collectionFeedbackMargin));
 }
 
 class SelectionActionBar extends StatelessWidget {
@@ -45,8 +48,9 @@ class SelectionActionBar extends StatelessWidget {
   final String? downloadLabel, moveLabel, deleteLabel;
 
   // The shell extends its body behind the dock, so padding includes the dock.
+  static const height = 72.0;
   static double bottomInset(BuildContext context) =>
-      MediaQuery.paddingOf(context).bottom + 72;
+      MediaQuery.paddingOf(context).bottom + height;
 
   @override
   Widget build(BuildContext context) {

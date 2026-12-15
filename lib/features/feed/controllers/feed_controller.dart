@@ -23,11 +23,12 @@ class FeedController extends StateNotifier<FeedState> {
     required FeedSessionsDao sessionsDao,
     FeedPostFilter? postFilter,
     this.rawQuery,
-    this.retentionLimit,
+    int Function()? retentionLimit,
     this.ramBudget = const RamBudgetConfig(),
     this.pageSize = 40,
     this.maxAutoSkipPages = 5,
-  })  : _adapterResolver = adapterResolver,
+  })  : _retentionLimit = retentionLimit,
+        _adapterResolver = adapterResolver,
         _sessionsDao = sessionsDao,
         _postFilter = postFilter ?? FeedFilterResult.allVisible,
         _sessionCodec = FeedSessionCodec(config: ramBudget),
@@ -35,8 +36,8 @@ class FeedController extends StateNotifier<FeedState> {
 
   final FeedAdapterResolver _adapterResolver;
   final String? Function()? rawQuery;
-  // Only live main feeds slide the window. Tag routes stop at their cap.
-  final int Function()? retentionLimit;
+  final int Function()? _retentionLimit;
+  int? get retainedPostLimit => _retentionLimit?.call();
   final FeedSessionsDao _sessionsDao;
   final FeedPostFilter _postFilter;
   final RamBudgetConfig ramBudget;
@@ -392,43 +393,33 @@ class FeedController extends StateNotifier<FeedState> {
   int trimRetainedPosts({int? maxPosts}) {
     if (_disposed) return 0;
     final limit = maxPosts ?? ramBudget.maxRetainedFeedPosts;
-    final current = state.rawPosts;
-    if (limit <= 0) {
-      if (current.isEmpty) return 0;
-      final removed = current.length;
-      _trimmedFrontCount += removed;
-      _trimRevision++;
-      final filtered = _computeFilter(const []);
-      state = state.copyWith(
-        rawPosts: const [],
-        visiblePosts: filtered.visiblePosts,
-        hiddenPosts: filtered.hiddenPosts,
-        uniqueHiddenCount: filtered.uniqueHiddenCount,
-        matchesByRuleId: filtered.matchesByRuleId,
-        clearAnchorPostId: true,
-        scrollOffset: 0,
-      );
-      return removed;
-    }
-    if (current.length <= limit) return 0;
-    final removed = current.length - limit;
-    final retained = List<BooruPost>.unmodifiable(current.sublist(removed));
-    final retainedIds = retained.map((post) => post.postId).toSet();
+    final previous = state;
+    final retained = _retainPosts(previous, limit);
+    if (!identical(retained, previous)) state = retained;
+    return previous.rawPosts.length - retained.rawPosts.length;
+  }
+
+  FeedState _retainPosts(FeedState current, int limit) {
+    final posts = current.rawPosts;
+    if (posts.length <= limit || posts.isEmpty) return current;
+    final removed = limit <= 0 ? posts.length : posts.length - limit;
+    final retained = List<BooruPost>.unmodifiable(posts.skip(removed));
     final keepAnchor =
-        state.anchorPostId != null && retainedIds.contains(state.anchorPostId);
+        retained.any((post) => post.postId == current.anchorPostId);
     _trimmedFrontCount += removed;
     _trimRevision++;
     final filtered = _computeFilter(retained);
-    state = state.copyWith(
+    return current.copyWith(
       rawPosts: retained,
       visiblePosts: filtered.visiblePosts,
       hiddenPosts: filtered.hiddenPosts,
       uniqueHiddenCount: filtered.uniqueHiddenCount,
       matchesByRuleId: filtered.matchesByRuleId,
-      anchorPostId: keepAnchor ? state.anchorPostId : retained.first.postId,
-      scrollOffset: keepAnchor ? state.scrollOffset : 0,
+      anchorPostId:
+          keepAnchor ? current.anchorPostId : retained.firstOrNull?.postId,
+      clearAnchorPostId: retained.isEmpty,
+      scrollOffset: keepAnchor ? current.scrollOffset : 0,
     );
-    return removed;
   }
 
   Future<BooruAdapter> _ensureAdapter() async {
@@ -554,7 +545,7 @@ class FeedController extends StateNotifier<FeedState> {
       final mergedRaw =
           List<BooruPost>.unmodifiable(_mergeUnique(basePosts, page.posts));
       final filtered = _computeFilter(mergedRaw);
-      state = state.copyWith(
+      final next = state.copyWith(
         rawPosts: mergedRaw,
         visiblePosts: filtered.visiblePosts,
         hiddenPosts: filtered.hiddenPosts,
@@ -572,11 +563,9 @@ class FeedController extends StateNotifier<FeedState> {
         autoSkipStoppedByLimit: false,
         clearError: true,
       );
+      final limit = retainedPostLimit;
+      state = limit == null ? next : _retainPosts(next, limit);
       fetchedPages++;
-      final limit = retentionLimit?.call();
-      if (limit != null && mergedRaw.length > limit) {
-        trimRetainedPosts(maxPosts: limit);
-      }
       await saveSession();
 
       final rawCount = page.rawPostCount;
@@ -584,7 +573,7 @@ class FeedController extends StateNotifier<FeedState> {
       final heavilyFiltered = rawCount > 0 && visibleCount * 5 < rawCount;
       stoppedOnFilteredPage = heavilyFiltered;
       shouldContinue =
-          hasMore && heavilyFiltered && autoSkipped < maxAutoSkipPages;
+          state.hasMore && heavilyFiltered && autoSkipped < maxAutoSkipPages;
       if (shouldContinue) autoSkipped++;
     }
 
@@ -634,12 +623,20 @@ class FeedController extends StateNotifier<FeedState> {
 
   void _reapplyFilters() => _applyFilterToPosts(state.rawPosts);
 
+  /// Keeps offered posts eligible when Hide viewed is their only filter.
+  List<BooruPost> filterViewerPosts(
+          List<BooruPost> posts, Set<String> offeredIds) =>
+      state.isShowingHidden
+          ? posts
+          : _computeFilter(posts, offeredIds: offeredIds).visiblePosts;
+
   ({
     List<BooruPost> visiblePosts,
     List<BooruPost> hiddenPosts,
     int uniqueHiddenCount,
     Map<String, int> matchesByRuleId,
-  }) _computeFilter(List<BooruPost> posts) {
+  }) _computeFilter(List<BooruPost> posts,
+      {Set<String> offeredIds = const {}}) {
     final base = (_runtimePostFilter ?? _postFilter)(List.unmodifiable(posts));
     final visible = <BooruPost>[];
     final hidden = <BooruPost>[...base.hiddenPosts];
@@ -648,7 +645,9 @@ class FeedController extends StateNotifier<FeedState> {
       final hiddenByBookmark =
           state.hideBookmarked && state.bookmarkedPostIds.contains(post.postId);
       final hiddenByViewed =
-          state.hideViewed && state.viewedPostIds.contains(post.postId);
+          state.hideViewed &&
+          state.viewedPostIds.contains(post.postId) &&
+          !offeredIds.contains(post.postId);
       if (hiddenByBookmark || hiddenByViewed) {
         if (hiddenIds.add(post.postId)) hidden.add(post);
       } else {

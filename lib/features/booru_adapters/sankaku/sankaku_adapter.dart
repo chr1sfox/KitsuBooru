@@ -9,6 +9,7 @@ import '../../../core/models/auth_type.dart';
 import '../../../core/models/booru_api_type.dart';
 import '../../../core/models/profile_credentials.dart';
 import '../../../core/network/network.dart';
+import '../space_delimited_tag.dart';
 import 'sankaku_url_utils.dart';
 
 /// Secret-safe result returned by Sankaku `/auth/token` authentication or
@@ -140,7 +141,6 @@ class SankakuAdapter implements BooruAdapter {
 
     return _parseFeedResponse(
       response.data,
-      requestedLimit: effectiveLimit,
       host: _safeApiHost,
     );
   }
@@ -254,8 +254,8 @@ class SankakuAdapter implements BooruAdapter {
       if (suggestions.length >= limit) break;
       if (entry is! Map) continue;
       final map = Map<String, dynamic>.from(entry);
-      final name = _readNonEmptyString(map['name']) ??
-          _readNonEmptyString(map['tagName']) ??
+      final name = _readNonEmptyString(map['tagName']) ??
+          _readNonEmptyString(map['name']) ??
           _readNonEmptyString(map['tag']);
       if (name == null) continue;
 
@@ -265,7 +265,7 @@ class SankakuAdapter implements BooruAdapter {
 
       suggestions.add(
         BooruTagSuggestion(
-          name: name,
+          name: normalizeSpaceDelimitedTag(name),
           postCount: postCount,
           category: _mapTagCategory(map['type']),
         ),
@@ -548,16 +548,16 @@ class SankakuAdapter implements BooruAdapter {
     var hasOrderTag = false;
 
     for (final raw in request.tags) {
-      final trimmed = raw.trim();
-      if (trimmed.isEmpty) continue;
-      final lower = trimmed.toLowerCase();
+      final token = normalizeSpaceDelimitedTag(raw);
+      if (token.isEmpty) continue;
+      final lower = token.toLowerCase();
       if (lower.startsWith('rating:') || lower.startsWith('-rating:')) {
         hasRatingTag = true;
       }
       if (lower.startsWith('order:')) {
         hasOrderTag = true;
       }
-      tokens.add(trimmed);
+      tokens.add(token);
     }
 
     final ratingFilter = request.ratingFilter;
@@ -609,7 +609,6 @@ class SankakuAdapter implements BooruAdapter {
 
   FeedPageResult _parseFeedResponse(
     dynamic body, {
-    required int requestedLimit,
     required String? host,
   }) {
     List<dynamic> rawItems;
@@ -661,14 +660,10 @@ class SankakuAdapter implements BooruAdapter {
       posts.add(parsed);
     }
 
-    final hasMore = hasMetaEnvelope
-        ? (nextCursor != null && nextCursor.isNotEmpty)
-        : rawItems.length >= requestedLimit;
-
     return FeedPageResult(
       posts: posts,
       nextCursor: nextCursor,
-      hasMore: hasMore,
+      hasMore: nextCursor != null,
       rawMinPostId: rawMinPostId,
       rawPostCount: rawItems.length,
     );
@@ -737,21 +732,22 @@ class SankakuAdapter implements BooruAdapter {
     if (rawTags is List) {
       for (final tagEntry in rawTags) {
         if (tagEntry is String) {
-          final trimmed = tagEntry.trim();
-          if (trimmed.isNotEmpty) {
-            tags.add(trimmed);
+          final token = normalizeSpaceDelimitedTag(tagEntry);
+          if (token.isNotEmpty) {
+            tags.add(token);
           }
         } else if (tagEntry is Map) {
           final tagMap = Map<String, dynamic>.from(tagEntry);
           final displayName = _readNonEmptyString(tagMap['name']);
           final canonicalName = _readNonEmptyString(tagMap['tagName']);
-          final tagName = displayName ?? canonicalName;
-          if (tagName == null) continue;
-          tags.add(tagName);
+          final name = canonicalName ?? displayName;
+          if (name == null) continue;
+          final token = normalizeSpaceDelimitedTag(name);
+          tags.add(token);
           final category = _mapTagCategory(tagMap['type']);
-          tagCategories[tagName] = category;
-          if (canonicalName != null && canonicalName != tagName) {
-            tagCategories[canonicalName] = category;
+          tagCategories[token] = category;
+          if (displayName != null && displayName != token) {
+            tagCategories[displayName] = category;
           }
         }
       }

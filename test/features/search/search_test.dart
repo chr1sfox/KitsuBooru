@@ -53,6 +53,17 @@ void main() {
     expect(toggleIncludeTag('Cat bird', 'Cat'), 'bird');
     expect(toggleExcludeTag('Cat bird', 'Cat'), 'bird -Cat');
     expect(toggleExcludeTag('-Cat', 'Cat'), '');
+    expect(toggleIncludeTag('bird', 'Example\t Tag'), 'bird Example_Tag');
+  });
+  test('Zerochan queries preserve spaces and toggle comma-delimited tags', () {
+    const apiType = BooruApiType.zerochan;
+    const tags = ['Fantasy World', '-Example Character'];
+    final query = joinSearchQuery(tags, apiType: apiType);
+    expect(tokenizeSearchQuery(query, apiType: apiType), tags);
+    expect(tokenizeSearchQuery(' , Fantasy World, , ', apiType: apiType),
+        ['Fantasy World']);
+    expect(toggleIncludeTag(query, 'Example Character', apiType: apiType),
+        'Fantasy World, Example Character');
   });
   test('merge and limit retain all tags with case intact', () {
     final tags =

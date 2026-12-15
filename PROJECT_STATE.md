@@ -2,13 +2,25 @@
 
 > **Purpose:** Single source of truth for the current implementation status so any AI agent can resume work accurately without chat history. Reconcile against actual source code and `git status` / `git log` at the start of every session.
 
-- **Last Updated:** 2026-12-13
-- **Current Release:** **`1.0.0-rc.4+4`** (Video Playback Preservation, Anti-429 Tag Loading, Faster Feed Grids, Material 3 Site Verification & Bookmark Rating Recovery; working-tree release preparation).
+- **Last Updated:** 2026-12-15
+- **Current Release:** **`1.0.0+5`** (First stable release — infinite sliding-window tag search, live viewer pagination + exit scroll-sync, cross-engine tag normalization, cached viewer previews + bounded precache, dock-aware SnackBars, localized viewer file sizes, and pre-1.0 security/UX polish).
 - **Application ID / Package:** `com.kitsubooru.kitsu` (`kitsu`, Android-only)
 - **Toolchain:** Flutter `3.24.3` (stable), Dart `3.5.3`
 - **Git Remote Status:** `https://github.com/chr1sfox/KitsuBooru` (`main` branch; never `git push` without explicit user confirmation)
 
 ---
+
+### v1.0.0 — First Stable Release (2026-12-15)
+
+- Both feed routes use the configured retention window and render-time scroll correction for Masonry and regular grids. Tag sessions retain pagination state in memory and leave the profile session untouched. The tag feed's bulk download action is available through selection.
+- Feed and Tag Search supply live pages to the viewer. Pagination starts within five posts of the end while swiping, and post IDs keep the displayed artwork and per-post state anchored through trimming. Feed, Tag Search and Bookmarks reveal the last viewed post on return when it is still visible in the grid. Closing on the opening post skips scroll restoration.
+- Collection download and link-copy SnackBars sit 12 dp above the animated dock or system inset. A local viewer messenger places feedback above its action bar and clears it on exit. The download action still opens the Downloads tab.
+- The main feed keeps its grid during dependency reloads and restores saved offsets after its cards are available. Tag searches preserve Zerochan's comma-delimited tags, normalize tags for space-delimited engines, and prefer Sankaku's canonical names. Sankaku pagination ends when the server stops supplying a cursor.
+- Viewer media can show cached previews while loading, prefetches the next settled image with the viewer's decode settings, and reuses stable Sankaku poster cache keys.
+- The pre-1.0 review fixes apply blacklist edits to open viewers while preserving back-swipes through posts hidden only by Hide viewed. Full feed-window replacements keep the unread tail in order, and trims during settings loading keep the displayed post and actions aligned. Full-size speculative decoding requires known dimensions of at most 4,194,304 pixels.
+- Hidden-only trims preserve the Masonry grid and offset. Feed and Tag Search preserve Zerochan multi-word tags in Post Info and the composer. Pool feedback appears above the viewer controls, and bookmark download feedback leaves the selection actions tappable.
+- Extracted `formatStorageBytes` to `lib/core/utils/format_storage_bytes.dart` (re-exported by `stage5_labels.dart`) so `ViewerInfoSheet` renders localized human-readable file sizes (B / KB / MB / GB) instead of raw bytes.
+- Verification passed with 0 analyzer issues, 1,103/1,103 full-suite tests passing, and a clean `git diff --check`.
 
 ### v1.0.0-rc.4 - Selection and downloads (2026-12-13)
 
@@ -218,10 +230,10 @@
 - `lib/features/blacklist/`: parser/evaluator, three-level effective rules, statistics, manager UI and rule transfer.
 - `lib/features/search/`: per-profile query state, debounced tag autocomplete, capability checks and active profile switching.
 - `lib/features/feed/`: persistent per-profile feed controllers, Masonry/grid UI, bounded image decoding and cache budgets, selection/bookmark/download actions.
-- `lib/features/viewer/`: immutable launch snapshot, swipe/zoom, sample/original selection, image/GIF/video rendering, video lifecycle, immersive overlays, metadata/tag actions and Sankaku refresh on media errors.
-- `lib/features/bookmarks/`: paginated SQL queries (60-row pages), tag/profile/server/folder filters, sorting, optional blacklist application, folder CRUD/membership/move/delete and multi-select actions. Viewer return refreshes entries while keeping the current filter.
+- `lib/features/viewer/`: static or paginating collections, swipe/zoom, sample/original selection, image/GIF/video rendering, video lifecycle, immersive overlays, metadata/tag actions and Sankaku refresh on media errors.
+- `lib/features/bookmarks/`: paginated SQL queries (60-row pages), tag/profile/server/folder filters, sorting, optional blacklist application, folder CRUD/membership/move/delete and multi-select actions. Viewer return refreshes entries, keeps the current filter and reveals the last viewed bookmark after swiping.
 - `lib/features/downloads/`: bounded concurrent Dio streams to temporary files, cancellation/retry/cleanup, original URLs, filename templates, skip-existing and Wi-Fi policy, sidecars and localized queue/settings UI.
-- `lib/app/router/stage4_actions.dart` and `stage4_labels.dart`: collection callbacks and localized ViewerLabels/BookmarksLabels/DownloadsLabels at route boundaries. Feed pushes `/viewer`; closing it preserves the feed controller, query, posts and scroll position. Related posts use the existing adapter lookup contract.
+- `lib/app/router/stage4_actions.dart` and `stage4_labels.dart`: collection callbacks and localized ViewerLabels/BookmarksLabels/DownloadsLabels at route boundaries. Feed pushes `/viewer`; closing it preserves the feed controller and query, and reveals the last viewed tile after a swipe. Related posts use the existing adapter lookup contract.
 - `MainActivity.kt`: background method-channel task queue, chunked writes, API 29+ MediaStore pending/commit/rollback, Pictures/Movies destinations, non-media sidecars under Downloads. Android 9 and earlier use app-owned external files without broad storage permissions or deprecated public-directory calls.
 
 ---

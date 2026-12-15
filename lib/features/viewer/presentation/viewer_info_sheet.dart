@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/booru/booru.dart';
 import '../../../core/network/booru_media_headers.dart';
+import '../../../core/utils/format_storage_bytes.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../search/utils/search_query_utils.dart';
 import '../../search/providers/favorite_tags_provider.dart';
@@ -27,6 +28,7 @@ class ViewerInfoSheet extends StatefulWidget {
     this.needsSiteVerification,
     this.verifySite,
     this.loadMetadataWhenCategoriesKnown = false,
+    this.onOpenPool,
   });
 
   final BooruPost post;
@@ -40,6 +42,7 @@ class ViewerInfoSheet extends StatefulWidget {
   final bool Function()? needsSiteVerification;
   final Future<bool> Function()? verifySite;
   final bool loadMetadataWhenCategoriesKnown;
+  final ViewerOpenPoolAction? onOpenPool;
 
   @override
   State<ViewerInfoSheet> createState() => _ViewerInfoSheetState();
@@ -290,10 +293,16 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
   Widget build(BuildContext context) {
     final post = _post;
     final args = widget.args;
+    final openPool = widget.onOpenPool ?? args.onOpenPool;
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final postLink = _externalLink(post.sourceUrl);
     final sourceLink = _externalLink(post.realSourceUrl);
+    final rawFileSize = post.rawMetadata?['file_size'];
+    final formattedFileSize =
+        rawFileSize is num && rawFileSize.isFinite && rawFileSize >= 0
+            ? formatStorageBytes(rawFileSize.round(), l)
+            : null;
     final normalizedCategories = <String, TagCategory>{};
     void indexCategories(Map<String, TagCategory> source) {
       for (final entry in source.entries) {
@@ -341,9 +350,8 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
               post.height?.round().toString() ?? '—',
               _rating(l, post.rating))),
           if (post.mediaFormat != null) Text(post.mediaFormat!),
-          if (post.rawMetadata?['file_size'] is num)
-            Text(
-                '${widget.labels.fileSize}: ${post.rawMetadata!['file_size']} B'),
+          if (formattedFileSize != null)
+            Text('${widget.labels.fileSize}: $formattedFileSize'),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
             if (postLink != null) _linkButton(postLink, isPost: true),
@@ -396,13 +404,12 @@ class _ViewerInfoSheetState extends State<ViewerInfoSheet> {
                       maxLines: 2, overflow: TextOverflow.ellipsis),
                   subtitle: Text(l.poolsPostCount(pool.postCount)),
                   trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: args.onOpenPool == null
+                  onTap: openPool == null
                       ? null
                       : () {
-                          final open = args.onOpenPool!;
                           final run = widget.run;
                           Navigator.pop(context);
-                          unawaited(run(() => open(pool)));
+                          unawaited(run(() => openPool(pool)));
                         },
                 ),
               ),

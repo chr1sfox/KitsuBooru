@@ -1441,7 +1441,7 @@ void main() {
           <String, dynamic>{
             'type': 'tag',
             'label': 'blue_archive',
-            'value': 'blue_archive',
+            'value': 'blue&#32;archive',
             'post_count': 42000,
             'category': 'copyright',
           },
@@ -1582,7 +1582,7 @@ void main() {
             return _jsonResponse(<Map<String, dynamic>>[
               <String, dynamic>{
                 'label': 'fox_ears (12345)',
-                'value': 'fox_ears',
+                'value': 'fox ears',
                 'type': 'tag',
               },
             ]);

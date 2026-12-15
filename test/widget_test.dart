@@ -24,6 +24,7 @@ import 'package:kitsu/features/blacklist/blacklist.dart';
 import 'package:kitsu/features/search/search.dart';
 import 'package:kitsu/features/settings/settings.dart';
 import 'package:kitsu/app/router/app_router.dart';
+import 'package:kitsu/app/router/download_feedback.dart';
 import 'features/feed/feed_test_support.dart';
 
 class _TrackingSettingsImageCache extends ImageCache {
@@ -179,20 +180,20 @@ void main() {
     await flushUi(tester);
     final scroll = find.byKey(const Key('feed-scroll'));
     final nav = find.byType(NavigationBar);
-    final slide = find.ancestor(of: nav, matching: find.byType(AnimatedSlide));
+    final dock = find.ancestor(of: nav, matching: find.byType(AnimatedSize));
     final opacity =
         find.ancestor(of: nav, matching: find.byType(AnimatedOpacity));
     final pointer = find.ancestor(
-        of: slide,
+        of: dock,
         matching: find.byWidgetPredicate((widget) =>
-            widget is IgnorePointer && widget.child is AnimatedSlide));
-    expect(tester.widget<AnimatedSlide>(slide).offset, Offset.zero);
+            widget is IgnorePointer && widget.child is AnimatedSize));
+    expect(tester.getSize(dock).height, greaterThan(0));
     expect(
         find.byKey(const Key('hidden-counter')).hitTestable(), findsOneWidget);
 
     await tester.drag(scroll, const Offset(0, -400));
     await tester.pumpAndSettle();
-    expect(tester.widget<AnimatedSlide>(slide).offset, const Offset(0, 1.6));
+    expect(tester.getSize(dock).height, 0);
     expect(tester.widget<AnimatedOpacity>(opacity).opacity, 0);
     expect(tester.widget<IgnorePointer>(pointer).ignoring, isTrue);
     expect(find.byKey(const Key('feed-search')).hitTestable(), findsNothing);
@@ -212,11 +213,11 @@ void main() {
       direction: ScrollDirection.forward,
     ).dispatch(tester.element(scroll));
     await tester.pumpAndSettle();
-    expect(tester.widget<AnimatedSlide>(slide).offset, const Offset(0, 1.6));
+    expect(tester.getSize(dock).height, 0);
 
     await tester.drag(scroll, const Offset(0, 40));
     await tester.pumpAndSettle();
-    expect(tester.widget<AnimatedSlide>(slide).offset, Offset.zero);
+    expect(tester.getSize(dock).height, greaterThan(0));
     expect(tester.widget<AnimatedOpacity>(opacity).opacity, 1);
     expect(tester.widget<IgnorePointer>(pointer).ignoring, isFalse);
     expect(find.byKey(const Key('feed-search')).hitTestable(), findsOneWidget);
@@ -247,7 +248,7 @@ void main() {
     expect(selection.hitTestable(), findsOneWidget);
     expect(tester.getBottomLeft(selection).dy, safeBottom);
     expect(find.byTooltip('Clear selection').hitTestable(), findsOneWidget);
-    expect(tester.widget<AnimatedSlide>(slide).offset, const Offset(0, 1.6));
+    expect(tester.getSize(dock).height, 0);
 
     await tester.drag(scroll, const Offset(0, 80));
     await tester.pump();
@@ -263,19 +264,78 @@ void main() {
 
     await tester.drag(scroll, const Offset(0, -80));
     await tester.pumpAndSettle();
-    expect(tester.widget<AnimatedSlide>(slide).offset, const Offset(0, 1.6));
+    expect(tester.getSize(dock).height, 0);
 
     // Navigation can also change via routing while the dock is hidden.
     app.container.read(appRouterProvider).go(AppRoutes.bookmarks);
     await flushUi(tester);
     expect(tester.widget<NavigationBar>(nav).selectedIndex, 1);
-    expect(tester.widget<AnimatedSlide>(slide).offset, Offset.zero);
+    expect(tester.getSize(dock).height, greaterThan(0));
     expect(tester.widget<IgnorePointer>(pointer).ignoring, isFalse);
     expect(find.byKey(const Key('nav-feed')).hitTestable(), findsOneWidget);
     await tester.tap(find.byKey(const Key('nav-feed')));
     await flushUi(tester);
     expect(tester.widget<NavigationBar>(nav).selectedIndex, 0);
-    expect(tester.widget<AnimatedSlide>(slide).offset, Offset.zero);
+    expect(tester.getSize(dock).height, greaterThan(0));
+  });
+
+  testWidgets(
+      'download feedback clears the visible dock and hidden gesture bar',
+      (tester) async {
+    tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+    final app = (await tester.runAsync(() => FeedTestApp.create(
+        adapter: WidgetTestAdapter(posts: syntheticPosts(50)))))!;
+    addTearDown(app.close);
+    await pumpTestApp(tester, app);
+    final scroll = find.byKey(const Key('feed-scroll'));
+    final context = tester.element(scroll);
+    final nav = find.byType(NavigationBar);
+    final snackSurface = find
+        .descendant(of: find.byType(SnackBar), matching: find.byType(Material))
+        .first;
+    final bottom = tester.getBottomLeft(find.byType(FeedScreen)).dy;
+
+    showDownloadFeedback(context, 1);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(snackSurface),
+        Offset(16, tester.getTopLeft(nav).dy - 12));
+
+    await tester.drag(scroll, const Offset(0, -400));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('nav-feed')).hitTestable(), findsNothing);
+    final safeInset = 24 / tester.view.devicePixelRatio;
+    expect(tester.getBottomLeft(snackSurface),
+        Offset(16, bottom - safeInset - 12));
+
+    showDownloadFeedback(context, 2);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(snackSurface),
+        Offset(16, bottom - safeInset - 12));
+
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    await tester.tap(find.byType(PostGridCard).hitTestable().first);
+    await flushUi(tester);
+    await tester.tap(find.byKey(const Key('viewer-download')));
+    await tester.pumpAndSettle();
+    final viewerSnack = find.byType(SnackBar);
+    expect(tester.widget<SnackBar>(viewerSnack).margin, viewerFeedbackMargin);
+    expect(find.widgetWithText(SnackBarAction, 'Open'), findsOneWidget);
+    await tester.tap(find.widgetWithText(SnackBarAction, 'Open'));
+    await flushUi(tester);
+    expect(
+        app.container
+            .read(appRouterProvider)
+            .routeInformationProvider
+            .value
+            .uri
+            .path,
+        AppRoutes.downloads);
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 
   testWidgets(

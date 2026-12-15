@@ -19,6 +19,7 @@ class ViewerVideoPlayer extends StatefulWidget {
     required this.apiType,
     this.baseUrl,
     this.posterUrl,
+    this.posterCacheKey,
     required this.lifecycle,
     this.routeCovered = false,
     this.initialPosition,
@@ -32,6 +33,7 @@ class ViewerVideoPlayer extends StatefulWidget {
   final BooruApiType apiType;
   final String? baseUrl;
   final String? posterUrl;
+  final String? posterCacheKey;
   final ViewerVideoControllerLifecycle lifecycle;
   final bool routeCovered;
   final Duration? initialPosition;
@@ -209,6 +211,7 @@ class _ViewerVideoPlayerState extends State<ViewerVideoPlayer>
             opacity: 0.3,
             child: _VideoPoster(
                 url: posterUrl,
+                cacheKey: widget.posterCacheKey,
                 apiType: widget.apiType,
                 baseUrl: widget.baseUrl),
           ),
@@ -229,6 +232,7 @@ class _ViewerVideoPlayerState extends State<ViewerVideoPlayer>
     if (!_ready || controller == null) {
       return ViewerVideoLoading(
           posterUrl: widget.posterUrl,
+          posterCacheKey: widget.posterCacheKey,
           apiType: widget.apiType,
           baseUrl: widget.baseUrl);
     }
@@ -390,11 +394,13 @@ class ViewerVideoLoading extends StatelessWidget {
   const ViewerVideoLoading({
     super.key,
     this.posterUrl,
+    this.posterCacheKey,
     required this.apiType,
     this.baseUrl,
   });
 
   final String? posterUrl;
+  final String? posterCacheKey;
   final BooruApiType apiType;
   final String? baseUrl;
 
@@ -403,22 +409,29 @@ class ViewerVideoLoading extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           if (posterUrl case final url?)
-            _VideoPoster(url: url, apiType: apiType, baseUrl: baseUrl),
+            _VideoPoster(
+                url: url,
+                cacheKey: posterCacheKey,
+                apiType: apiType,
+                baseUrl: baseUrl),
           const Center(child: _VideoLoadingPill()),
         ],
       );
 }
 
 class _VideoPoster extends StatelessWidget {
-  const _VideoPoster({required this.url, required this.apiType, this.baseUrl});
+  const _VideoPoster(
+      {required this.url, this.cacheKey, required this.apiType, this.baseUrl});
 
   final String url;
+  final String? cacheKey;
   final BooruApiType apiType;
   final String? baseUrl;
 
   @override
   Widget build(BuildContext context) => CachedNetworkImage(
         imageUrl: url,
+        cacheKey: cacheKey,
         httpHeaders: buildMediaRequestHeaders(
             apiType: apiType, baseUrl: baseUrl, mediaUrl: url),
         fit: BoxFit.contain,

@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/router/download_feedback.dart';
 import '../../../core/booru/booru.dart';
 import '../../../core/models/models.dart';
 import '../../../core/network/network.dart';
@@ -42,20 +44,28 @@ class FullscreenViewerScreen extends ConsumerStatefulWidget {
 
 class _FullscreenViewerScreenState
     extends ConsumerState<FullscreenViewerScreen> {
-  late final PageController _pages;
+  late PageController _pages;
   late final ViewerVideoControllerLifecycle _videos;
   late int _index;
+  late List<BooruPost> _posts;
+  List<BooruPost>? _pendingPosts;
+  bool _loadingMore = false;
+  bool _reanchoring = false;
+  bool _exiting = false;
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
   late bool _overlay;
   bool _settingsInitialized = false;
   bool _immersive = true;
   bool _zoomed = false;
-  final _quality = <int, ViewerQuality>{};
-  final _refreshed = <int, BooruPost>{};
+  final _quality = <String, ViewerQuality>{};
+  final _refreshed = <String, BooruPost>{};
   final _tagCategoryCache = <String, Map<String, TagCategory>>{};
   final _inFlightCategoryLoads = <String,
       ({Future<Map<String, TagCategory>> future, CancelToken token})>{};
   CancelToken _prefetchCancel = CancelToken();
   Timer? _categorySettleTimer;
+  Timer? _imageSettleTimer;
+  bool _imagePrecacheInFlight = false;
   static final _categoryCooldowns = <String, DateTime>{};
   final _bookmarks = <String, bool>{};
   final _bookmarkPending = <String>{};
@@ -64,7 +74,12 @@ class _FullscreenViewerScreenState
   final _forceHtmlReload = <String>{};
   final _infoRevision = ValueNotifier<int>(0);
 
-  BooruPost get _post => _refreshed[_index] ?? widget.args.posts[_index];
+  BooruPost _postAt(int index) {
+    final post = _posts[index];
+    return _refreshed[post.postId] ?? post;
+  }
+
+  BooruPost? get _post => _posts.isEmpty ? null : _postAt(_index);
 
   String get _serverCacheKey => PersistentTagCategoryCache.serverKeyFor(
         apiType: widget.args.apiType,
@@ -87,14 +102,119 @@ class _FullscreenViewerScreenState
   @override
   void initState() {
     super.initState();
+    _posts = widget.args.posts;
     _index = widget.args.initialIndex;
-    _pages = PageController(initialPage: _index);
+    _pages = PageController(initialPage: _index, keepPage: false);
     _overlay = true;
     _videos = ViewerVideoControllerLifecycle(
         ref.read(viewerVideoControllerFactoryProvider));
     unawaited(_setSystemUi(SystemUiMode.immersiveSticky));
     unawaited(_scheduleCategoryPrefetch(_index));
+    widget.args.livePosts?.addListener(_onLivePosts);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _exiting) return;
+      if (widget.args.livePosts case final live?) {
+        if (!listEquals(live.value, _posts)) _onLivePosts();
+      }
+    });
   }
+
+  void _onLivePosts() {
+    if (_exiting) return;
+    _pendingPosts = widget.args.livePosts!.value;
+    if (!_pages.hasClients || !_pages.position.isScrollingNotifier.value) {
+      _applyLivePosts();
+    }
+  }
+
+  void _applyLivePosts() {
+    final next = _pendingPosts;
+    if (next == null || _exiting) return;
+    _pendingPosts = null;
+    final currentId = _post?.postId;
+    final nextIds = next.map((post) => post.postId).toSet();
+    // A small feed window can evict the entire old page before its last
+    // posts were reached. Keep the unread tail ahead of the new window.
+    final tail = _posts
+        .skip(_index)
+        .takeWhile((post) => !nextIds.contains(post.postId))
+        .toList();
+    final ids = <String>{};
+    final retained = [
+      for (final post in [
+        ...(widget.args.filterRetainedPosts?.call(tail) ?? tail),
+        ...next,
+      ])
+        if (ids.add(post.postId)) post,
+    ];
+    if (listEquals(_posts, retained)) return;
+    final anchorId = _posts
+        .skip(_index)
+        .where((post) => ids.contains(post.postId))
+        .firstOrNull
+        ?.postId;
+    final index = retained.indexWhere((post) => post.postId == anchorId);
+    final target = index < 0 ? 0 : index;
+    _imageSettleTimer?.cancel();
+    _reanchoring = true;
+    setState(() {
+      _posts = retained;
+      _index = target;
+      if (_post?.postId != currentId) _zoomed = false;
+      _quality.removeWhere((id, _) => !ids.contains(id));
+      _refreshed.removeWhere((id, _) => !ids.contains(id));
+      _tagCategoryCache.removeWhere((id, _) => !ids.contains(id));
+      _forceHtmlReload.removeWhere((id) => !ids.contains(id));
+      _bookmarks.removeWhere((id, _) => !ids.contains(id));
+    });
+    if (_pages.hasClients) {
+      if (retained.isNotEmpty && _pages.page != target) {
+        _pages.jumpToPage(target);
+      }
+    } else if (_pages.initialPage != target) {
+      _pages.dispose();
+      _pages = PageController(initialPage: target, keepPage: false);
+    }
+    _reanchoring = false;
+    if (retained.isEmpty) {
+      _categorySettleTimer?.cancel();
+      _prefetchCancel.cancel();
+      return;
+    }
+    unawaited(_scheduleCategoryPrefetch(target));
+    _scheduleNextImage();
+  }
+
+  Future<void> _loadMoreIfNeeded() async {
+    final load = widget.args.onLoadMorePosts;
+    if (_exiting ||
+        _loadingMore ||
+        _pendingPosts != null ||
+        load == null ||
+        _index < _posts.length - 5 ||
+        widget.args.hasMorePosts?.call() != true) return;
+    setState(() => _loadingMore = true);
+    try {
+      await _run(load);
+    } finally {
+      if (mounted && !_exiting) setState(() => _loadingMore = false);
+    }
+  }
+
+  bool get _canDownload =>
+      widget.args.enqueueDownloadPost != null ||
+      widget.args.onDownloadPost != null;
+
+  Future<void> _download(BooruPost post) => _run(() async {
+        if (widget.args.enqueueDownloadPost case final enqueue?) {
+          final messenger = _messenger.currentState;
+          if (messenger == null) return;
+          showDownloadFeedback(context, enqueue(post),
+              margin: viewerFeedbackMargin, messenger: messenger);
+        } else {
+          await widget.args.onDownloadPost?.call(post);
+        }
+      });
 
   Future<void> _setSystemUi(SystemUiMode mode) async {
     try {
@@ -104,9 +224,67 @@ class _FullscreenViewerScreenState
     }
   }
 
+  void _scheduleNextImage() {
+    _imageSettleTimer?.cancel();
+    final nextIndex = _index + 1;
+    if (nextIndex >= _posts.length) return;
+    _imageSettleTimer = Timer(const Duration(milliseconds: 250), () async {
+      if (!mounted ||
+          _imagePrecacheInFlight ||
+          nextIndex != _index + 1 ||
+          !TickerMode.of(context) ||
+          !_pages.hasClients) return;
+      final settings = ref
+          .read(effectiveViewerSettingsProvider(widget.args.profileId))
+          .valueOrNull;
+      final size = _pages.position.context.storageContext.size;
+      if (settings == null || size == null || size.isEmpty) return;
+      final post = _postAt(nextIndex);
+      final quality = _quality[post.postId] ?? settings.defaultQuality;
+      final source = ViewerMediaSource.forPost(post, quality);
+      final url = source.url;
+      final decodeWidth = viewerImageDecodeWidth(context, size.width, quality);
+      if (post.isVideo ||
+          source.isVideo ||
+          url == null ||
+          (decodeWidth == null && !_canPrecacheFullSize(post)) ||
+          (widget.args.apiType == BooruApiType.sankaku &&
+              isUrlExpiredOrExpiring(url))) return;
+      final provider = viewerImageProvider(url,
+          apiType: widget.args.apiType,
+          baseUrl: widget.args.baseUrl,
+          profileId: widget.args.profileId,
+          postId: post.postId,
+          variant: source.variant);
+      _imagePrecacheInFlight = true;
+      try {
+        await precacheImage(
+          ResizeImage.resizeIfNeeded(decodeWidth, null, provider),
+          context,
+          onError: (_, __) {}, // Foreground loading handles CDN failures.
+        );
+      } finally {
+        _imagePrecacheInFlight = false;
+      }
+    });
+  }
+
+  bool _canPrecacheFullSize(BooruPost post) {
+    final width = post.width;
+    final height = post.height;
+    // Allow at most a 16 MiB RGBA frame using known original dimensions.
+    return width != null &&
+        height != null &&
+        width > 0 &&
+        height > 0 &&
+        width * height <= 4 * 1024 * 1024;
+  }
+
   @override
   void dispose() {
+    widget.args.livePosts?.removeListener(_onLivePosts);
     _categorySettleTimer?.cancel();
+    _imageSettleTimer?.cancel();
     _prefetchCancel.cancel();
     unawaited(_videos.close());
     _pages.dispose();
@@ -119,8 +297,8 @@ class _FullscreenViewerScreenState
     try {
       await action();
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      if (mounted && !_exiting) {
+        _messenger.currentState?.showSnackBar(SnackBar(
           content: Text(widget.labels.actionError),
           behavior: SnackBarBehavior.floating,
           duration: const Duration(milliseconds: 2200),
@@ -131,7 +309,7 @@ class _FullscreenViewerScreenState
   }
 
   bool _isBookmarked(BooruPost post) {
-    if (widget.args.watchBookmarks && mounted && post.postId == _post.postId) {
+    if (widget.args.watchBookmarks && mounted && post.postId == _post?.postId) {
       final saved = ref
           .read(viewerBookmarkProvider((widget.args.profileId, post.postId)))
           .valueOrNull;
@@ -171,7 +349,7 @@ class _FullscreenViewerScreenState
         final changed = await _bookmark(post);
         if (!mounted || !changed) return;
         final l = AppLocalizations.of(context);
-        final messenger = ScaffoldMessenger.of(context);
+        final messenger = _messenger.currentState!;
         messenger.hideCurrentSnackBar();
         messenger.showSnackBar(SnackBar(
           content: Text(
@@ -181,10 +359,9 @@ class _FullscreenViewerScreenState
           margin: const EdgeInsets.fromLTRB(24, 0, 24, 88),
         ));
       case ViewerLongPressAction.download:
-        final download = widget.args.onDownloadPost;
-        if (download == null) return;
+        if (!_canDownload) return;
         unawaited(HapticFeedback.lightImpact());
-        await _run(() => download(post));
+        await _download(post);
       case ViewerLongPressAction.info:
         unawaited(HapticFeedback.lightImpact());
         _info(post);
@@ -197,7 +374,6 @@ class _FullscreenViewerScreenState
 
   Future<String?> _resolvePostPageUrl(BooruPost post) async {
     if (!_needsPostPageResolution(post)) return post.sourceUrl;
-    final index = widget.args.posts.indexWhere((p) => p.postId == post.postId);
     final cancel = CancelToken();
     try {
       final fetched = await (() async {
@@ -217,10 +393,11 @@ class _FullscreenViewerScreenState
         if (fetched != null && fetched.tagCategories.isNotEmpty) {
           _tagCategoryCache[post.postId] = fetched.tagCategories;
         }
+        final index = _posts.indexWhere((p) => p.postId == post.postId);
         if (index >= 0) {
           setState(() {
-            final current = _refreshed[index] ?? widget.args.posts[index];
-            _refreshed[index] = current.copyWith(
+            final current = _postAt(index);
+            _refreshed[post.postId] = current.copyWith(
               sourceUrl: sourceUrl,
               tagCategories: fetched != null && fetched.tagCategories.isNotEmpty
                   ? fetched.tagCategories
@@ -278,14 +455,14 @@ class _FullscreenViewerScreenState
     // Neighbors only seed the local cache; they never trigger network traffic.
     final indices = <int>[
       centerIndex,
-      if (centerIndex + 1 < widget.args.posts.length) centerIndex + 1,
+      if (centerIndex + 1 < _posts.length) centerIndex + 1,
       if (centerIndex - 1 >= 0) centerIndex - 1,
     ];
 
     // Passively seed persistent cache with any categories already returned by the API.
     for (final i in indices) {
-      if (i < 0 || i >= widget.args.posts.length) continue;
-      final post = _refreshed[i] ?? widget.args.posts[i];
+      if (i < 0 || i >= _posts.length) continue;
+      final post = _postAt(i);
       if (post.tagCategories.isNotEmpty) {
         unawaited(persistent.putAll(serverKey, post.tagCategories));
       }
@@ -308,7 +485,7 @@ class _FullscreenViewerScreenState
             centerIndex != _index ||
             !TickerMode.of(context) ||
             _categoryHostCoolingDown) return;
-        final post = _refreshed[centerIndex] ?? widget.args.posts[centerIndex];
+        final post = _postAt(centerIndex);
         if (post.tags.isEmpty) return;
         try {
           await _loadTagCategories(post, post.tags,
@@ -337,11 +514,11 @@ class _FullscreenViewerScreenState
 
   Future<void> _info(BooruPost post) async {
     _categorySettleTimer?.cancel();
-    final index = _index;
+    final postId = post.postId;
     if (_needsPostPageResolution(post)) {
       await _resolvePostPageUrl(post);
-      if (!mounted || index != _index) return;
-      post = _refreshed[index] ?? post;
+      if (!mounted || postId != _post?.postId) return;
+      post = _refreshed[postId] ?? post;
     }
     final enriched = _enrichPostWithWarmCategories(post);
     showModalBottomSheet<void>(
@@ -354,7 +531,7 @@ class _FullscreenViewerScreenState
             builder: (_, __, ___) => ViewerInfoSheet(
                 post: enriched,
                 currentPost: () => _enrichPostWithWarmCategories(
-                    _refreshed[index] ?? enriched),
+                    _refreshed[postId] ?? enriched),
                 needsSiteVerification: () {
                   final adapter = _verificationAdapter ??
                       ref
@@ -370,6 +547,14 @@ class _FullscreenViewerScreenState
                 args: widget.args,
                 labels: widget.labels,
                 run: _run,
+                onOpenPool: widget.args.onOpenPoolWithMessenger == null
+                    ? null
+                    : (pool) async {
+                        final messenger = _messenger.currentState;
+                        if (messenger == null || _exiting) return;
+                        await widget.args.onOpenPoolWithMessenger!(
+                            pool, messenger);
+                      },
                 onOpenExternal:
                     ref.read(viewerExternalActionsProvider).openExternalUrl,
                 loadTagCategories: (_supportsTagCategoryLookup ||
@@ -427,12 +612,11 @@ class _FullscreenViewerScreenState
           .read(tagCategoryCacheProvider)
           .putAll(_serverCacheKey, categories));
     }
-    final index =
-        widget.args.posts.indexWhere((item) => item.postId == post.postId);
+    final index = _posts.indexWhere((item) => item.postId == post.postId);
     if (index >= 0) {
       setState(() {
-        final current = _refreshed[index] ?? widget.args.posts[index];
-        _refreshed[index] = current.copyWith(
+        final current = _postAt(index);
+        _refreshed[post.postId] = current.copyWith(
           tagCategories: {...current.tagCategories, ...merged},
           rating: verified.pageRating ?? current.rating,
         );
@@ -470,12 +654,11 @@ class _FullscreenViewerScreenState
 
   Future<void> _rememberRating(BooruPost post, PostRating? rating) async {
     if (rating == null || rating == PostRating.unknown || !mounted) return;
-    final index =
-        widget.args.posts.indexWhere((item) => item.postId == post.postId);
+    final index = _posts.indexWhere((item) => item.postId == post.postId);
     if (index >= 0) {
       setState(() {
-        final current = _refreshed[index] ?? widget.args.posts[index];
-        _refreshed[index] = current.copyWith(rating: rating);
+        final current = _postAt(index);
+        _refreshed[post.postId] = current.copyWith(rating: rating);
       });
       _infoRevision.value++;
     }
@@ -493,9 +676,7 @@ class _FullscreenViewerScreenState
 
   Future<void> _enrichBookmarkRating(
       BooruPost post, CancelToken? cancel) async {
-    final index =
-        widget.args.posts.indexWhere((item) => item.postId == post.postId);
-    final current = _refreshed[index] ?? post;
+    final current = _refreshed[post.postId] ?? post;
     if (!_isBookmarked(post) ||
         current.rating != PostRating.unknown ||
         (cancel?.isCancelled ?? false) ||
@@ -746,12 +927,11 @@ class _FullscreenViewerScreenState
         ...categories,
       };
       _tagCategoryCache[post.postId] = merged;
-      final index =
-          widget.args.posts.indexWhere((item) => item.postId == post.postId);
+      final index = _posts.indexWhere((item) => item.postId == post.postId);
       if (mounted && index >= 0) {
         setState(() {
-          final current = _refreshed[index] ?? widget.args.posts[index];
-          _refreshed[index] = current.copyWith(
+          final current = _postAt(index);
+          _refreshed[post.postId] = current.copyWith(
             tagCategories: <String, TagCategory>{
               ...current.tagCategories,
               ...categories,
@@ -821,7 +1001,8 @@ class _FullscreenViewerScreenState
               value.valueOrNull?.viewerLongPressAction ??
               ViewerLongPressAction.none));
     }
-    if (settings == null) {
+    final post = _post;
+    if (settings == null || post == null) {
       return Scaffold(
         appBar: AppBar(
             leading: IconButton(
@@ -829,7 +1010,9 @@ class _FullscreenViewerScreenState
                 icon: const Icon(Icons.close_rounded),
                 onPressed: () => Navigator.maybePop(context))),
         body: Center(
-            child: effective.hasError
+            child: post == null
+                ? Text(l.feedEmpty)
+                : effective.hasError
                 ? Column(mainAxisSize: MainAxisSize.min, children: [
                     Text(l.errorStorage),
                     TextButton(
@@ -844,11 +1027,11 @@ class _FullscreenViewerScreenState
     if (!_settingsInitialized) {
       _overlay = settings.showOverlayInitially;
       _settingsInitialized = true;
+      _scheduleNextImage();
     }
     final colors = Theme.of(context).colorScheme;
     final routeCovered = !TickerMode.of(context);
-    final quality = _quality[_index] ?? settings.defaultQuality;
-    final post = _post;
+    final quality = _quality[post.postId] ?? settings.defaultQuality;
     final source = post.sourceUrl;
     final external = ref.watch(viewerExternalActionsProvider);
     if (widget.args.watchBookmarks) {
@@ -859,213 +1042,277 @@ class _FullscreenViewerScreenState
         : colors.surface;
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop) unawaited(_videos.close());
+        if (didPop) {
+          _exiting = true;
+          if (_post case final current?) {
+            widget.args.onExitToPostId?.call(current.postId);
+          }
+          _imageSettleTimer?.cancel();
+          unawaited(_videos.close());
+        }
       },
-      child: Scaffold(
-        backgroundColor: colors.surface,
-        body: Stack(fit: StackFit.expand, children: [
-          GestureDetector(
-            onLongPress: viewerLongPressAction == ViewerLongPressAction.none
-                ? null
-                : () =>
-                    unawaited(_handleLongPress(post, viewerLongPressAction)),
-            child: PageView.builder(
-              key: const Key('viewer-pages'),
-              controller: _pages,
-              allowImplicitScrolling: true,
-              scrollDirection:
-                  settings.swipeDirection == ViewerSwipeDirection.horizontal
-                      ? Axis.horizontal
-                      : Axis.vertical,
-              physics: _zoomed
-                  ? const NeverScrollableScrollPhysics()
-                  : const PageScrollPhysics(),
-              itemCount: widget.args.posts.length,
-              onPageChanged: (index) {
-                widget.args.onViewed?.call(widget.args.posts[index].postId);
-                setState(() {
-                  _index = index;
-                  _zoomed = false;
-                });
-                unawaited(_scheduleCategoryPrefetch(index));
-              },
-              itemBuilder: (_, index) {
-                return ViewerMediaPage(
-                  key: ValueKey('viewer-page-$index'),
-                  post: _refreshed[index] ?? widget.args.posts[index],
-                  profileId: widget.args.profileId,
-                  apiType: widget.args.apiType,
-                  baseUrl: widget.args.baseUrl,
-                  quality: index == _index
-                      ? _quality[index] ?? settings.defaultQuality
-                      : ViewerQuality.sample,
-                  active: index == _index,
-                  routeCovered: routeCovered,
-                  settings: settings,
-                  labels: widget.labels,
-                  videoLifecycle: _videos,
-                  onToggleOverlay: () => setState(() => _overlay = !_overlay),
-                  onZoomChanged: (zoomed) {
-                    if (mounted && index == _index && zoomed != _zoomed) {
-                      setState(() => _zoomed = zoomed);
+      child: ScaffoldMessenger(
+        key: _messenger,
+        child: Scaffold(
+          backgroundColor: colors.surface,
+          body: Stack(fit: StackFit.expand, children: [
+            GestureDetector(
+              onLongPress: viewerLongPressAction == ViewerLongPressAction.none
+                  ? null
+                  : () =>
+                      unawaited(_handleLongPress(post, viewerLongPressAction)),
+              child: NotificationListener<ScrollNotification>(
+                  onNotification: (notification) {
+                    if (notification.depth == 0) {
+                      if (notification is ScrollStartNotification) {
+                        _imageSettleTimer?.cancel();
+                        if (notification.dragDetails != null &&
+                            _index == _posts.length - 1) {
+                          unawaited(_loadMoreIfNeeded());
+                        }
+                      } else if (notification is ScrollEndNotification &&
+                          !_reanchoring) {
+                        _scheduleNextImage();
+                        if (_pendingPosts != null) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted &&
+                                _pages.hasClients &&
+                                !_pages.position.isScrollingNotifier.value) {
+                              _applyLivePosts();
+                            }
+                          });
+                        }
+                      }
                     }
+                    return false;
                   },
-                  onPostRefreshed: (post) {
-                    if (mounted) {
-                      setState(() => _refreshed[index] = post);
-                      unawaited(_rememberRating(post, post.rating));
-                    }
-                  },
-                );
-              },
+                  // Keep offscreen requests under the next-image precache budget.
+                  child: PageView.builder(
+                    key: const Key('viewer-pages'),
+                    controller: _pages,
+                    scrollDirection: settings.swipeDirection ==
+                            ViewerSwipeDirection.horizontal
+                        ? Axis.horizontal
+                        : Axis.vertical,
+                    physics: _zoomed
+                        ? const NeverScrollableScrollPhysics()
+                        : widget.args.livePosts == null
+                            ? const PageScrollPhysics()
+                            : const PageScrollPhysics(
+                                parent: AlwaysScrollableScrollPhysics()),
+                    itemCount: _posts.length,
+                    findChildIndexCallback: widget.args.livePosts == null
+                        ? null
+                        : (key) {
+                            final index = _posts.indexWhere((post) =>
+                                post.postId == (key as ValueKey<String>).value);
+                            return index < 0 ? null : index;
+                          },
+                    onPageChanged: (index) {
+                      if (_reanchoring ||
+                          _exiting ||
+                          index == _index ||
+                          index < 0 ||
+                          index >= _posts.length) return;
+                      _imageSettleTimer?.cancel();
+                      setState(() {
+                        _index = index;
+                        _zoomed = false;
+                      });
+                      widget.args.onViewed?.call(_posts[index].postId);
+                      unawaited(_scheduleCategoryPrefetch(index));
+                      unawaited(_loadMoreIfNeeded());
+                    },
+                    itemBuilder: (_, index) {
+                      final item = _postAt(index);
+                      return ViewerMediaPage(
+                        key: ValueKey(widget.args.livePosts == null
+                            ? 'viewer-page-$index'
+                            : item.postId),
+                        post: item,
+                        profileId: widget.args.profileId,
+                        apiType: widget.args.apiType,
+                        baseUrl: widget.args.baseUrl,
+                        quality:
+                            _quality[item.postId] ?? settings.defaultQuality,
+                        active: index == _index,
+                        routeCovered: routeCovered,
+                        settings: settings,
+                        labels: widget.labels,
+                        videoLifecycle: _videos,
+                        onToggleOverlay: () =>
+                            setState(() => _overlay = !_overlay),
+                        onZoomChanged: (zoomed) {
+                          if (mounted &&
+                              item.postId == _post?.postId &&
+                              zoomed != _zoomed) {
+                            setState(() => _zoomed = zoomed);
+                          }
+                        },
+                        onPostRefreshed: (post) {
+                          if (mounted &&
+                              _posts.any((p) => p.postId == post.postId)) {
+                            setState(() => _refreshed[post.postId] = post);
+                            unawaited(_rememberRating(post, post.rating));
+                          }
+                        },
+                      );
+                    },
+                  )),
             ),
-          ),
-          if (_overlay) ...[
-            Align(
-                alignment: Alignment.topCenter,
-                child: Material(
-                    key: const Key('viewer-top-overlay'),
-                    color: colors.surface.withOpacity(.9),
-                    child: SafeArea(
-                        bottom: false,
-                        child: Row(children: [
-                          IconButton(
-                              key: const Key('viewer-close'),
-                              tooltip: l.actionClose,
-                              onPressed: () => Navigator.maybePop(context),
-                              icon: const Icon(Icons.close_rounded)),
-                          Expanded(
-                              child: Text(
-                                  '${_index + 1} / ${widget.args.posts.length}',
-                                  key: const Key('viewer-position'))),
-                          TextButton(
-                              key: const Key('viewer-quality'),
-                              onPressed: () => setState(() => _quality[_index] =
-                                  quality == ViewerQuality.sample
-                                      ? ViewerQuality.original
-                                      : ViewerQuality.sample),
-                              child: Text(quality == ViewerQuality.sample
-                                  ? widget.labels.loadOriginal
-                                  : widget.labels.sample)),
-                          IconButton(
-                              key: const Key('viewer-fullscreen'),
-                              tooltip: widget.labels.fullscreen,
-                              onPressed: () {
-                                setState(() => _immersive = !_immersive);
-                                unawaited(_setSystemUi(_immersive
-                                    ? SystemUiMode.immersiveSticky
-                                    : SystemUiMode.edgeToEdge));
-                              },
-                              icon: Icon(_immersive
-                                  ? Icons.fullscreen_exit_rounded
-                                  : Icons.fullscreen_rounded)),
-                        ])))),
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: SafeArea(
-                top: false,
-                minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 360),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(28),
-                    child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                        child: Material(
-                            key: const Key('viewer-bottom-overlay'),
-                            color: colors.scrim.withOpacity(.64),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(28),
-                              side: BorderSide(
-                                  color: dockForeground.withOpacity(.18)),
-                            ),
-                            child: IconButtonTheme(
-                                data: IconButtonThemeData(
-                                    style: IconButton.styleFrom(
-                                  foregroundColor: dockForeground,
-                                  disabledForegroundColor:
-                                      dockForeground.withOpacity(.38),
-                                )),
-                                child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 4),
-                                    child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceEvenly,
-                                        children: [
-                                          IconButton(
-                                              key: const Key('viewer-bookmark'),
-                                              tooltip: l.bookmarkToggle,
-                                              onPressed:
-                                                  widget.args.onToggleBookmark ==
-                                                              null ||
-                                                          _bookmarkPending
-                                                              .contains(
-                                                                  post.postId)
-                                                      ? null
-                                                      : () => _bookmark(post),
-                                              icon: Icon(_isBookmarked(post)
-                                                  ? Icons.bookmark_rounded
-                                                  : Icons
-                                                      .bookmark_border_rounded)),
-                                          IconButton(
-                                              key: const Key('viewer-download'),
-                                              tooltip: widget
-                                                  .labels.downloadOriginal,
-                                              onPressed: widget.args
-                                                          .onDownloadPost ==
-                                                      null
-                                                  ? null
-                                                  : () => _run(() => widget.args
-                                                      .onDownloadPost!(post)),
-                                              icon: const Icon(
-                                                  Icons.download_rounded)),
-                                          IconButton(
-                                              key: const Key(
-                                                  'viewer-open-source'),
-                                              tooltip: widget.labels.openSource,
-                                              onPressed: (source == null ||
-                                                          source.isEmpty) &&
-                                                      !_needsPostPageResolution(
-                                                          post)
-                                                  ? null
-                                                  : () => _run(() async {
-                                                        final url =
+            if (_overlay) ...[
+              Align(
+                  alignment: Alignment.topCenter,
+                  child: Material(
+                      key: const Key('viewer-top-overlay'),
+                      color: colors.surface.withOpacity(.9),
+                      child: SafeArea(
+                          bottom: false,
+                          child: Row(children: [
+                            IconButton(
+                                key: const Key('viewer-close'),
+                                tooltip: l.actionClose,
+                                onPressed: () => Navigator.maybePop(context),
+                                icon: const Icon(Icons.close_rounded)),
+                            Expanded(
+                                child: Text('${_index + 1} / ${_posts.length}',
+                                    key: const Key('viewer-position'))),
+                            if (_loadingMore)
+                              const SizedBox.square(
+                                dimension: 14,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            TextButton(
+                                key: const Key('viewer-quality'),
+                                onPressed: () => setState(() =>
+                                    _quality[post.postId] =
+                                        quality == ViewerQuality.sample
+                                            ? ViewerQuality.original
+                                            : ViewerQuality.sample),
+                                child: Text(quality == ViewerQuality.sample
+                                    ? widget.labels.loadOriginal
+                                    : widget.labels.sample)),
+                            IconButton(
+                                key: const Key('viewer-fullscreen'),
+                                tooltip: widget.labels.fullscreen,
+                                onPressed: () {
+                                  setState(() => _immersive = !_immersive);
+                                  unawaited(_setSystemUi(_immersive
+                                      ? SystemUiMode.immersiveSticky
+                                      : SystemUiMode.edgeToEdge));
+                                },
+                                icon: Icon(_immersive
+                                    ? Icons.fullscreen_exit_rounded
+                                    : Icons.fullscreen_rounded)),
+                          ])))),
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: SafeArea(
+                  top: false,
+                  minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 360),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(28),
+                      child: BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                          child: Material(
+                              key: const Key('viewer-bottom-overlay'),
+                              color: colors.scrim.withOpacity(.64),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(28),
+                                side: BorderSide(
+                                    color: dockForeground.withOpacity(.18)),
+                              ),
+                              child: IconButtonTheme(
+                                  data: IconButtonThemeData(
+                                      style: IconButton.styleFrom(
+                                    foregroundColor: dockForeground,
+                                    disabledForegroundColor:
+                                        dockForeground.withOpacity(.38),
+                                  )),
+                                  child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 4),
+                                      child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceEvenly,
+                                          children: [
+                                            IconButton(
+                                                key: const Key(
+                                                    'viewer-bookmark'),
+                                                tooltip: l.bookmarkToggle,
+                                                onPressed:
+                                                    widget.args.onToggleBookmark ==
+                                                                null ||
+                                                            _bookmarkPending
+                                                                .contains(
+                                                                    post.postId)
+                                                        ? null
+                                                        : () => _bookmark(post),
+                                                icon: Icon(_isBookmarked(post)
+                                                    ? Icons.bookmark_rounded
+                                                    : Icons
+                                                        .bookmark_border_rounded)),
+                                            IconButton(
+                                                key: const Key(
+                                                    'viewer-download'),
+                                                tooltip: widget
+                                                    .labels.downloadOriginal,
+                                                onPressed: _canDownload
+                                                    ? () => _download(post)
+                                                    : null,
+                                                icon: const Icon(
+                                                    Icons.download_rounded)),
+                                            IconButton(
+                                                key: const Key(
+                                                    'viewer-open-source'),
+                                                tooltip:
+                                                    widget.labels.openSource,
+                                                onPressed: (source == null ||
+                                                            source.isEmpty) &&
+                                                        !_needsPostPageResolution(
+                                                            post)
+                                                    ? null
+                                                    : () => _run(() async {
+                                                          final url =
+                                                              await _resolvePostPageUrl(
+                                                                  post);
+                                                          if (url != null &&
+                                                              url.isNotEmpty) {
+                                                            await external
+                                                                .openExternalUrl(
+                                                                    url);
+                                                          }
+                                                        }),
+                                                icon: const Icon(
+                                                    Icons.open_in_new_rounded)),
+                                            IconButton(
+                                                key: const Key('viewer-share'),
+                                                tooltip: widget.labels.share,
+                                                onPressed: () => _run(() async =>
+                                                    external.sharePost(
+                                                        text: post.postId,
+                                                        url:
                                                             await _resolvePostPageUrl(
-                                                                post);
-                                                        if (url != null &&
-                                                            url.isNotEmpty) {
-                                                          await external
-                                                              .openExternalUrl(
-                                                                  url);
-                                                        }
-                                                      }),
-                                              icon: const Icon(
-                                                  Icons.open_in_new_rounded)),
-                                          IconButton(
-                                              key: const Key('viewer-share'),
-                                              tooltip: widget.labels.share,
-                                              onPressed: () => _run(() async =>
-                                                  external.sharePost(
-                                                      text: post.postId,
-                                                      url:
-                                                          await _resolvePostPageUrl(
-                                                              post))),
-                                              icon: const Icon(
-                                                  Icons.share_rounded)),
-                                          IconButton(
-                                              key: const Key('viewer-info'),
-                                              tooltip: l.postInfo,
-                                              onPressed: () => _info(post),
-                                              icon: const Icon(
-                                                  Icons.info_outline_rounded)),
-                                        ]))))),
+                                                                post))),
+                                                icon: const Icon(
+                                                    Icons.share_rounded)),
+                                            IconButton(
+                                                key: const Key('viewer-info'),
+                                                tooltip: l.postInfo,
+                                                onPressed: () => _info(post),
+                                                icon: const Icon(Icons
+                                                    .info_outline_rounded)),
+                                          ]))))),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
-        ]),
+            ],
+          ]),
+        ),
       ),
     );
   }

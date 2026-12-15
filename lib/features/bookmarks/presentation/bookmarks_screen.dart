@@ -1,7 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
-import '../../../app/router/navigation_dock.dart';
 import '../../../app/router/download_feedback.dart';
+import '../../feed/presentation/grid_scroll_position.dart';
 import '../../feed/presentation/post_quick_actions_sheet.dart';
 import '../../feed/presentation/selection_action_bar.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -25,7 +27,7 @@ import 'bookmark_folders_bar.dart';
 import 'bookmark_site_badge.dart';
 import 'bookmarks_labels.dart';
 
-typedef OpenBookmark = void Function(
+typedef OpenBookmark = FutureOr<String?> Function(
     List<BooruPost> posts, int index, int profileId, BooruApiType apiType);
 
 class BookmarksScreen extends ConsumerStatefulWidget {
@@ -44,6 +46,7 @@ class BookmarksScreen extends ConsumerStatefulWidget {
 
 class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
   final _scrollController = ScrollController();
+  late final _grid = GridScrollPosition(_scrollController);
   BookmarksLabels get labels => widget.labels;
 
   @override
@@ -106,6 +109,8 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
         const FeedViewConfig();
     final blurMode = settings?.nsfwBlurMode ?? NsfwBlurMode.off;
     final isGrid = config.layoutType == FeedLayoutType.grid;
+    double aspectRatio(BooruPost post) =>
+        isGrid ? 1 : (post.aspectRatio ?? 0.8).clamp(0.45, 2.2);
     return Scaffold(
       extendBody: true,
       body: SafeArea(
@@ -129,7 +134,12 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                       .contains((e.bookmark.profileId, e.bookmark.postId)))
                   .length;
               widget.onBulkDownload(entries);
-              showDownloadFeedback(context, added);
+              showDownloadFeedback(context, added,
+                  margin: data.selectedIds.isEmpty
+                      ? collectionFeedbackMargin
+                      : collectionFeedbackMargin +
+                          const EdgeInsets.only(
+                              bottom: SelectionActionBar.height));
             }
 
             final scroll = NotificationListener<ScrollNotification>(
@@ -306,6 +316,7 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                     )
                   else
                     SliverPadding(
+                      key: _grid.key,
                       padding: EdgeInsets.fromLTRB(
                           8 + config.cardPadding,
                           8 + config.cardPadding,
@@ -324,10 +335,7 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                             final entry = data.entries[index];
                             final post = entry.toBooruPost();
                             return AspectRatio(
-                                aspectRatio: isGrid
-                                    ? 1.0
-                                    : (post.aspectRatio ?? 0.8)
-                                        .clamp(0.45, 2.2),
+                                aspectRatio: aspectRatio(post),
                                 child: BookmarkScreenTile(
                                     entry: entry,
                                     labels: labels,
@@ -341,7 +349,7 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                                       entry.bookmark.profileId,
                                       entry.bookmark.postId
                                     )],
-                                    onTap: () {
+                                    onTap: () async {
                                       if (data.selectedIds.isNotEmpty) {
                                         controller
                                             .toggleSelection(entry.bookmark.id);
@@ -352,13 +360,36 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                                               e.bookmark.profileId ==
                                               entry.bookmark.profileId)
                                           .toList();
-                                      widget.onOpenBookmark(
-                                          sameProfile
-                                              .map((e) => e.toBooruPost())
-                                              .toList(),
-                                          sameProfile.indexOf(entry),
-                                          entry.bookmark.profileId,
-                                          entry.apiType);
+                                      final viewedId =
+                                          await widget.onOpenBookmark(
+                                              sameProfile
+                                                  .map((e) => e.toBooruPost())
+                                                  .toList(),
+                                              sameProfile.indexOf(entry),
+                                              entry.bookmark.profileId,
+                                              entry.apiType);
+                                      if (!mounted ||
+                                          viewedId == null ||
+                                          viewedId == post.postId) return;
+                                      await WidgetsBinding.instance.endOfFrame;
+                                      if (!mounted) return;
+                                      final entries = ref
+                                          .read(bookmarksControllerProvider)
+                                          .valueOrNull
+                                          ?.entries;
+                                      if (entries == null) return;
+                                      final index = entries.indexWhere((item) =>
+                                          item.bookmark.profileId ==
+                                              entry.bookmark.profileId &&
+                                          item.bookmark.postId == viewedId);
+                                      await _grid.reveal(
+                                          index,
+                                          config,
+                                          (i) => aspectRatio(
+                                              entries[i].toBooruPost()),
+                                          topPadding: 8 + config.cardPadding,
+                                          horizontalPadding:
+                                              8 + config.cardPadding);
                                     },
                                     onLongPress: () => handlePostLongPress(
                                         this.context, ref,
@@ -433,7 +464,8 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
             return Stack(alignment: Alignment.bottomCenter, children: [
               scroll,
               if (data.selectedIds.isNotEmpty)
-                DockAwareSafeArea(
+                SafeArea(
+                    top: false,
                     child: SelectionActionBar(
                         key: const Key('selection-bar'),
                         count: data.selectedIds.length,
@@ -444,8 +476,8 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                             for (final entry in data.entries)
                               entry.bookmark.id: entry.bookmark.sourceUrl,
                           };
-                          copyPostLinks(context,
-                              data.selectedIds.map((id) => urls[id]));
+                          copyPostLinks(
+                              context, data.selectedIds.map((id) => urls[id]));
                           controller.clearSelection();
                         },
                         downloadLabel: labels.download,

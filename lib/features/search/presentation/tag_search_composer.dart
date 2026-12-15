@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/booru/booru.dart';
+import '../../../core/models/booru_api_type.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../feed/presentation/feed_labels.dart' show categoryLabel;
 import '../providers/favorite_tags_provider.dart';
 import '../providers/recent_search_tags_provider.dart';
+import '../utils/search_query_utils.dart';
 
 /// Live autocomplete state rendered by [showTagSearchComposer].
 class TagComposerSuggestions {
@@ -41,6 +43,7 @@ typedef TagSuggestionFetcher = FutureOr<List<BooruTagSuggestion>> Function(
 Future<List<String>?> showTagSearchComposer(
   BuildContext context, {
   List<String> initialTags = const <String>[],
+  BooruApiType? apiType,
   void Function(String prefix)? onPrefixChanged,
   TagComposerSuggestions Function(BuildContext context, WidgetRef ref)?
       suggestionsBuilder,
@@ -56,6 +59,7 @@ Future<List<String>?> showTagSearchComposer(
       fullscreenDialog: true,
       builder: (_) => _TagSearchComposerPage(
         initialTags: initialTags,
+        apiType: apiType,
         onPrefixChanged: onPrefixChanged,
         suggestionsBuilder: suggestionsBuilder,
         fetchSuggestions: fetchSuggestions,
@@ -71,6 +75,7 @@ Future<List<String>?> showTagSearchComposer(
 class _TagSearchComposerPage extends ConsumerStatefulWidget {
   const _TagSearchComposerPage({
     required this.initialTags,
+    this.apiType,
     this.onPrefixChanged,
     this.suggestionsBuilder,
     this.fetchSuggestions,
@@ -81,6 +86,7 @@ class _TagSearchComposerPage extends ConsumerStatefulWidget {
   });
 
   final List<String> initialTags;
+  final BooruApiType? apiType;
   final void Function(String prefix)? onPrefixChanged;
   final TagComposerSuggestions Function(BuildContext context, WidgetRef ref)?
       suggestionsBuilder;
@@ -130,7 +136,10 @@ class _TagSearchComposerPageState
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return;
     final isNegated = exclude || trimmed.startsWith('-');
-    final base = trimmed.replaceFirst(RegExp(r'^-+'), '');
+    final name = trimmed.replaceFirst(RegExp(r'^-+'), '');
+    final apiType = widget.apiType;
+    final base =
+        apiType == null ? name : normalizeSearchTag(name, apiType: apiType);
     if (base.isEmpty) return;
     final token = isNegated ? '-$base' : base;
     final opposite = isNegated ? base : '-$base';
@@ -141,10 +150,7 @@ class _TagSearchComposerPageState
   }
 
   List<String> _effectivePreviewTags() {
-    final pending = _input.text
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((token) => token.isNotEmpty);
+    final pending = tokenizeSearchQuery(_input.text, apiType: widget.apiType);
     if (pending.isEmpty) return List<String>.unmodifiable(_tags);
     final preview = List<String>.of(_tags);
     for (final raw in pending) {
@@ -160,9 +166,8 @@ class _TagSearchComposerPageState
   }
 
   void _onInputChanged(String value) {
-    final trimmed = value.trim();
-    final prefix =
-        trimmed.split(RegExp(r'\s+')).last.replaceFirst(RegExp(r'^-+'), '');
+    final tokens = tokenizeSearchQuery(value, apiType: widget.apiType);
+    final prefix = (tokens.lastOrNull ?? '').replaceFirst(RegExp(r'^-+'), '');
     setState(() => _hasTypedPrefix = prefix.isNotEmpty);
     if (widget.onPrefixChanged != null) {
       widget.onPrefixChanged!(prefix);
@@ -234,7 +239,7 @@ class _TagSearchComposerPageState
 
   void _pickFavorite(String query) {
     setState(() {
-      for (final token in query.split(RegExp(r'\s+'))) {
+      for (final token in tokenizeSearchQuery(query, apiType: widget.apiType)) {
         _appendRawToken(token);
       }
       _input.clear();
@@ -248,7 +253,7 @@ class _TagSearchComposerPageState
   void _onInputSubmitted(String value) {
     final trimmed = value.trim();
     if (trimmed.isNotEmpty) {
-      for (final token in trimmed.split(RegExp(r'\s+'))) {
+      for (final token in tokenizeSearchQuery(trimmed, apiType: widget.apiType)) {
         _appendRawToken(token);
       }
       _input.clear();
@@ -259,7 +264,7 @@ class _TagSearchComposerPageState
   void _submitAll() {
     final trimmed = _input.text.trim();
     if (trimmed.isNotEmpty) {
-      for (final token in trimmed.split(RegExp(r'\s+'))) {
+      for (final token in tokenizeSearchQuery(trimmed, apiType: widget.apiType)) {
         _appendRawToken(token);
       }
     }
@@ -285,7 +290,8 @@ class _TagSearchComposerPageState
     final favoriteTags =
         ref.watch(favoriteTagsProvider).valueOrNull ?? const <String>[];
     final showFavoriteTags = !_hasTypedPrefix && favoriteTags.isNotEmpty;
-    final currentQuery = _effectivePreviewTags().join(' ');
+    final currentQuery =
+        joinSearchQuery(_effectivePreviewTags(), apiType: widget.apiType);
     final isFavorite =
         FavoriteTagsController.containsTag(favoriteTags, currentQuery);
     final watchedSuggestions = widget.suggestionsBuilder?.call(context, ref);

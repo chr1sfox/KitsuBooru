@@ -397,8 +397,8 @@ RamBudgetConfig ramSettingsFromJson(Map<String, dynamic> json) =>
           80 * 1024 * 1024,
       maxThumbnailDecodePx:
           _integer(json['maxThumbnailDecodePx'], 1, 4096) ?? 720,
-      maxRetainedFeedPosts:
-          _integer(json['maxRetainedFeedPosts'], 1, 100000) ?? 1500,
+      maxRetainedFeedPosts: _integer(json['maxRetainedFeedPosts'], 1, 100000) ??
+          RamBudgetConfig.defaultMaxRetainedFeedPosts,
       maxSessionSnapshotPosts:
           _integer(json['maxSessionSnapshotPosts'], 0, 5000) ?? 60,
     );

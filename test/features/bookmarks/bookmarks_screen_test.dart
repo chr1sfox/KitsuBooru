@@ -106,7 +106,7 @@ void main() {
               supportedLocales: AppLocalizations.supportedLocales,
               home: BookmarksScreen(
                   labels: labels,
-                  onOpenBookmark: (_, __, ___, ____) {},
+                  onOpenBookmark: (_, __, ___, ____) => null,
                   onBulkDownload: download ?? (_) {})));
 
   testWidgets(
@@ -1181,6 +1181,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Added to downloads: 1'), findsOneWidget);
     await tester.ensureVisible(find.byTooltip('Move'));
+    expect(find.byTooltip('Move').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('Move'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cats').last);

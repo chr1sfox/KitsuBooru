@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kitsu/app/router/app_router.dart';
 import 'package:kitsu/core/booru/booru.dart';
 import 'package:kitsu/core/database/database.dart';
+import 'package:kitsu/core/models/booru_api_type.dart';
 import 'package:kitsu/core/network/network.dart';
 import 'package:kitsu/core/providers/core_providers.dart';
 import 'package:kitsu/features/blacklist/blacklist.dart';
@@ -27,10 +28,13 @@ import 'feed_test_support.dart';
 import '../../media_cache_test_support.dart';
 
 Future<FeedTestApp> boot(WidgetTester tester,
-    {WidgetTestAdapter? adapter, List<String> alwaysTags = const []}) async {
+    {WidgetTestAdapter? adapter,
+    List<String> alwaysTags = const [],
+    BooruApiType apiType = BooruApiType.moebooru}) async {
   final app = (await tester.runAsync(() => FeedTestApp.create(
       adapter: adapter ?? WidgetTestAdapter(posts: syntheticPosts(50)),
-      alwaysTags: alwaysTags)))!;
+      alwaysTags: alwaysTags,
+      apiType: apiType)))!;
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
@@ -89,6 +93,7 @@ void main() {
       () async {
     final app = await FeedTestApp.create(waitForFeed: false);
     addTearDown(app.close);
+    app.adapter.posts = syntheticPosts(5);
     final profile = app.container.read(activeProfileProvider).requireValue!;
     final blacklist = Completer<EffectiveBlacklistEngine>();
     final config = Completer<FeedViewConfig>();
@@ -176,8 +181,7 @@ void main() {
     expect(secondController.mounted, isFalse);
   });
 
-  test(
-      'last page keeps leading card indices within the post budget and writes no session',
+  test('tag feed publishes only bounded windows and writes no session',
       () async {
     final db = KitsuDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
@@ -197,19 +201,76 @@ void main() {
     final remove = controller.addListener(states.add, fireImmediately: false);
     addTearDown(remove);
     await controller.search(['bounded_tag']);
-    final firstIds = states.last.rawPosts.map((post) => post.postId).toList();
     await controller.loadMore();
-    expect(states.last.rawPosts.length, 45);
-    expect(states.last.rawPosts.take(40).map((post) => post.postId), firstIds);
-    expect(states.last.hasMore, isFalse);
+    expect(states.last.rawPosts.map((post) => post.postId),
+        syntheticPosts(45, offset: 35).map((post) => post.postId));
+    expect(states.last.hasMore, isTrue);
+    expect(states.last.nextPage, 3);
+    expect(states.every((state) => state.rawPosts.length <= 45), isTrue);
     expect(await db.feedSessionsDao.getSessionForProfile(1), isNull);
     controller.setPostLimit(10);
     expect(states.last.rawPosts.length, 10);
-    expect(states.last.rawPosts.first.postId, firstIds.first);
-    final calls = adapter.requests.length;
+    expect(states.last.rawPosts.first.postId, '930');
     await controller.loadMore();
-    expect(adapter.requests.length, calls);
+    expect(adapter.requests.last.page, 3);
+    expect(states.last.rawPosts.first.postId, '890');
+    expect(states.last.hasMore, isTrue);
   });
+
+  test('tag feed paginates through over 5,000 posts in a bounded window',
+      () async {
+    final adapter = WidgetTestAdapter()
+      ..fetch = (request) async => FeedPageResult(
+          posts: syntheticPosts(40, offset: (request.page - 1) * 40),
+          hasMore: true,
+          rawPostCount: 40,
+          nextPage: request.page + 1);
+    final app = await FeedTestApp.create(adapter: adapter, waitForFeed: false);
+    addTearDown(app.close);
+    final profile = app.container.read(activeProfileProvider).requireValue!;
+    final args = TagFeedLaunchArgs(profile: profile, initialQuery: 'fox');
+    final provider = tagSearchFeedProvider(args);
+    app.container.listen(provider, (_, __) {});
+    await app.container.read(kitsuSettingsControllerProvider.future);
+    final controller = app.container.read(provider.notifier);
+    expect(controller.maxPosts, 1500);
+    await app.container
+        .read(kitsuSettingsControllerProvider.notifier)
+        .setRamBudgetConfig(const RamBudgetConfig(maxRetainedFeedPosts: 365));
+    await controller.search(['fox']);
+    for (var page = 2; page <= 8; page++) {
+      await controller.loadMore();
+    }
+    expect(app.container.read(provider).rawPosts, hasLength(320));
+    expect(app.container.read(provider).hasMore, isTrue);
+    await controller.loadMore();
+    await controller.loadMore();
+    expect(app.container.read(provider).rawPosts, hasLength(365));
+    for (var page = 11; page <= 130; page++) {
+      await controller.loadMore();
+      expect(app.container.read(provider).rawPosts, hasLength(365));
+      expect(app.container.read(provider).hasMore, isTrue);
+    }
+    expect(adapter.requests.map((request) => request.page),
+        List.generate(130, (i) => i + 1));
+  });
+
+  for (final (apiType, tags) in [
+    (BooruApiType.zerochan, ['Genshin Impact']),
+    (BooruApiType.moebooru, ['Genshin', 'Impact']),
+  ]) {
+    testWidgets('tag route preserves $apiType query boundaries',
+        (tester) async {
+      final app = await boot(tester, apiType: apiType);
+      final profile = app.container.read(activeProfileProvider).requireValue!;
+      app.container.read(appRouterProvider).push(AppRoutes.tagFeed,
+          extra: TagFeedLaunchArgs(
+              profile: profile, initialQuery: ' Genshin Impact '));
+      await flushUi(tester);
+      expect(find.byType(TagSearchFeedScreen), findsOneWidget);
+      expect(app.adapter.requests.last.tags, tags);
+    });
+  }
 
   test('disposal before adapter resolution prevents a late HTTP request',
       () async {
@@ -254,6 +315,7 @@ void main() {
     pages.controller!.jumpToPage(viewer(tester).args.initialIndex + 1);
     await tester.pumpAndSettle();
     final currentIndex = pages.controller!.page;
+    final viewedId = viewer(tester).args.posts[currentIndex!.round()].postId;
     await tapViewerTag(tester, 'fox_ears');
     await flushUi(tester);
     final args = tagArgs(tester);
@@ -274,7 +336,8 @@ void main() {
     expect(app.controller, same(originalController));
     expect(app.state.rawPosts, same(originalPosts));
     expect(app.state.queryTags, ['original_query']);
-    expect(scroll.offset, 400);
+    expect(
+        find.byKey(ValueKey('post-$viewedId')).hitTestable(), findsOneWidget);
     expect(app.adapter.requests.length, originalCalls + 1);
     final session = await tester.runAsync(
         () => app.db.feedSessionsDao.getSessionForProfile(app.profileId));
@@ -587,6 +650,42 @@ void main() {
     expect(app.adapter.requests.length, calls + 1);
   });
 
+  testWidgets('Bookmarks reveal the last viewed tile after a swipe',
+      (tester) async {
+    final app = await boot(tester);
+    await tester.runAsync(() => app.container
+        .read(feedActionsProvider)
+        .bookmarkPosts(app.profileId, syntheticPosts(50)));
+    app.container.read(appRouterProvider).go(AppRoutes.bookmarks);
+    await flushUi(tester);
+    final scroll = tester
+        .widget<CustomScrollView>(find.byKey(const Key('bookmarks-scroll')))
+        .controller!;
+    scroll.jumpTo(500);
+    await tester.pumpAndSettle();
+    final offset = scroll.offset;
+    final card = find.byType(BookmarkScreenTile).hitTestable().first;
+    await tester.tap(card);
+    await flushUi(tester);
+    await systemBack(tester);
+    expect(scroll.offset, offset);
+
+    await tester.tap(card);
+    await flushUi(tester);
+    final targetId = viewer(tester).args.posts[42].postId;
+    final target = find.byWidgetPredicate((widget) =>
+        widget is BookmarkScreenTile &&
+        widget.entry.bookmark.postId == targetId);
+    expect(target, findsNothing);
+    tester
+        .widget<PageView>(find.byKey(const Key('viewer-pages')))
+        .controller!
+        .jumpToPage(42);
+    await tester.pumpAndSettle();
+    await systemBack(tester);
+    expect(target.hitTestable(), findsOneWidget);
+  });
+
   testWidgets(
       'Pools viewer and related viewer preserve their full return stack',
       (tester) async {
@@ -651,7 +750,18 @@ void main() {
   testWidgets(
       'memory cap respects RAM settings without persisting tag sessions',
       (tester) async {
-    final app = await boot(tester, alwaysTags: ['always_tag']);
+    final adapter = WidgetTestAdapter()
+      ..fetch = (request) async => request.tags.contains('bounded_tag')
+          ? FeedPageResult(
+              posts: syntheticPosts(request.limit,
+                  offset: (request.page - 1) * request.limit),
+              hasMore: true,
+              rawPostCount: request.limit,
+              nextPage: request.page + 1)
+          : FeedPageResult(
+              posts: syntheticPosts(20), hasMore: false, rawPostCount: 20);
+    final app =
+        await boot(tester, adapter: adapter, alwaysTags: ['always_tag']);
     await tester.runAsync(() => app.container
         .read(kitsuSettingsControllerProvider.notifier)
         .setRamBudgetConfig(const RamBudgetConfig(maxRetainedFeedPosts: 5)));
@@ -665,14 +775,236 @@ void main() {
     final state = app.container.read(tagSearchFeedProvider(args));
     expect(controller.maxPosts, 5);
     expect(state.rawPosts.length, 5);
-    expect(state.hasMore, isFalse);
+    expect(state.hasMore, isTrue);
     expect(app.adapter.requests.last.tags, ['bounded_tag', 'always_tag']);
     expect(app.adapter.requests.last.limit, 5);
     expect(app.state.rawPosts, same(originalPosts));
-    final calls = app.adapter.requests.length;
-    await controller.loadMore();
-    expect(app.adapter.requests.length, calls);
+    await tester.runAsync(controller.loadMore);
+    final next = app.container.read(tagSearchFeedProvider(args));
+    expect(next.rawPosts.map((post) => post.postId),
+        ['995', '994', '993', '992', '991']);
+    expect(next.hasMore, isTrue);
+    expect(next.nextPage, 3);
   });
+
+  for (final layout in FeedLayoutType.values) {
+    testWidgets('tag $layout preserves a visible tile through pagination',
+        (tester) async {
+      final gate = Completer<FeedPageResult>();
+      final adapter = WidgetTestAdapter()
+        ..fetch = (request) async {
+          if (request.page > 1) return gate.future;
+          return FeedPageResult(
+              posts: syntheticPosts(40),
+              hasMore: true,
+              nextPage: 2,
+              rawPostCount: 40);
+        };
+      final app = await boot(tester, adapter: adapter);
+      await tester.runAsync(() async {
+        final settings =
+            app.container.read(kitsuSettingsControllerProvider.notifier);
+        await settings
+            .setFeedConfig(FeedViewConfig(layoutType: layout, columnCount: 2));
+        await settings.setRamBudgetConfig(
+            const RamBudgetConfig(maxRetainedFeedPosts: 40));
+      });
+      await flushUi(tester);
+      app.container.read(appRouterProvider).push(AppRoutes.tagFeed,
+          extra: TagFeedLaunchArgs(
+              profile: app.container.read(activeProfileProvider).requireValue!,
+              initialQuery: 'fox'));
+      await flushUi(tester);
+
+      final scroll = tester
+          .widget<CustomScrollView>(find.byKey(const Key('tag-feed-scroll')))
+          .controller!;
+      scroll.jumpTo(3600);
+      await tester.pumpAndSettle();
+      final viewport = tester.getRect(find.byKey(const Key('tag-feed-scroll')));
+      final anchor = find
+          .byWidgetPredicate((widget) =>
+              widget is PostGridCard &&
+              tester.getTopLeft(find.byKey(widget.key!)).dy >= viewport.top)
+          .first;
+      final anchorKey = tester.widget<PostGridCard>(anchor).key!;
+      final anchorTile = find.byKey(anchorKey);
+      final before = tester.getTopLeft(anchorTile).dy;
+
+      final provider = tagSearchFeedProvider(tagArgs(tester));
+      final load = app.container.read(provider.notifier).loadMore();
+      await tester.pump();
+      expect(app.container.read(provider).isLoadingMore, isTrue);
+      final slivers = tester
+          .widget<CustomScrollView>(find.byKey(const Key('tag-feed-scroll')))
+          .slivers;
+      expect(
+          slivers
+              .whereType<SliverToBoxAdapter>()
+              .where((sliver) => sliver.child is TextButton),
+          isEmpty);
+      expect(find.text('Download selected'), findsNothing);
+      gate.complete(FeedPageResult(
+          posts: syntheticPosts(6, offset: 40),
+          hasMore: false,
+          rawPostCount: 6));
+      await load;
+      await flushUi(tester);
+      expect(app.container.read(provider).rawPosts.first.postId, '994');
+      expect(tester.getTopLeft(anchorTile).dy, closeTo(before, 1));
+      expect(find.text('Download selected'), findsNothing);
+    });
+  }
+
+  testWidgets('tag viewer pages through a trim and returns to a new tile',
+      (tester) async {
+    final gate = Completer<FeedPageResult>();
+    final adapter = WidgetTestAdapter()
+      ..fetch = (request) async {
+        if (!request.tags.contains('fox')) {
+          return FeedPageResult(
+              posts: syntheticPosts(12), hasMore: false, rawPostCount: 12);
+        }
+        if (request.page == 2) return gate.future;
+        return FeedPageResult(
+            posts: syntheticPosts(12),
+            hasMore: true,
+            nextPage: 2,
+            rawPostCount: 12);
+      };
+    final app = await boot(tester, adapter: adapter);
+    await tester.runAsync(() => app.container
+        .read(kitsuSettingsControllerProvider.notifier)
+        .setRamBudgetConfig(const RamBudgetConfig(maxRetainedFeedPosts: 15)));
+    await flushUi(tester);
+    final mainPosts = app.state.rawPosts;
+    app.container.read(appRouterProvider).push(AppRoutes.tagFeed,
+        extra: TagFeedLaunchArgs(
+            profile: app.container.read(activeProfileProvider).requireValue!,
+            initialQuery: 'fox'));
+    await flushUi(tester);
+    await openViewer(tester);
+    final pages = tester
+        .widget<PageView>(find.byKey(const Key('viewer-pages')))
+        .controller!;
+    pages.jumpToPage(9);
+    await tester.pump();
+    expect(find.text('10 / 12'), findsOneWidget);
+    expect(adapter.requests.last.page, 2);
+    gate.complete(FeedPageResult(
+        posts: syntheticPosts(8, offset: 12), hasMore: false, rawPostCount: 8));
+    await flushUi(tester);
+    expect(find.text('5 / 15'), findsOneWidget);
+    expect(find.byKey(const ValueKey('991')).hitTestable(), findsOneWidget);
+    pages.jumpToPage(12);
+    await tester.pumpAndSettle();
+    await systemBack(tester);
+    expect(find.byKey(const Key('tag-post-983')).hitTestable(), findsOneWidget);
+    expect(app.state.rawPosts, same(mainPosts));
+  });
+
+  testWidgets('viewer blacklist removes matching posts even with Hide viewed',
+      (tester) async {
+    final posts = syntheticPosts(12);
+    for (final index in [1, 2]) {
+      posts[index] = posts[index].copyWith(tags: const ['viewer_blocked']);
+    }
+    final adapter = WidgetTestAdapter()
+      ..fetch = (request) async => request.page == 1
+          ? FeedPageResult(
+              posts: posts, hasMore: true, nextPage: 2, rawPostCount: 12)
+          : const FeedPageResult(
+              posts: [
+                BooruPost(postId: 'new-blocked', tags: ['viewer_blocked']),
+                BooruPost(postId: 'new-visible'),
+              ],
+              hasMore: false,
+              rawPostCount: 2);
+    final app = await boot(tester, adapter: adapter);
+    await tester.runAsync(() => app.container
+        .read(kitsuSettingsControllerProvider.notifier)
+        .setFeedConfig(const FeedViewConfig(hideViewed: true)));
+    await flushUi(tester);
+    await openViewer(tester);
+    final pages = tester
+        .widget<PageView>(find.byKey(const Key('viewer-pages')))
+        .controller!;
+    pages.jumpToPage(1);
+    await tester.pumpAndSettle();
+    pages.jumpToPage(0);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('1000')).hitTestable(), findsOneWidget);
+    expect(app.state.visiblePosts.map((post) => post.postId),
+        isNot(contains('1000')));
+    pages.jumpToPage(1);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await flushUi(tester);
+    await tester.longPress(find.byKey(const Key('viewer-tag-viewer_blocked')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('tag-action-blacklist')));
+    await flushUi(tester);
+    final live = viewer(tester).args.livePosts!;
+    expect(live.value.map((post) => post.postId),
+        ['1000', ...posts.skip(3).map((post) => post.postId)]);
+    await systemBack(tester);
+    expect(find.byKey(const ValueKey('997')).hitTestable(), findsOneWidget);
+    await tester.runAsync(app.controller.loadMore);
+    await flushUi(tester);
+    expect(live.value.map((post) => post.postId),
+        ['1000', ...posts.skip(3).map((post) => post.postId), 'new-visible']);
+    pages.jumpToPage(0);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byKey(const Key('viewer-pages')),
+        const Offset(-650, 0));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('997')).hitTestable(), findsOneWidget);
+  });
+
+  for (final tagFeed in [false, true]) {
+    testWidgets('Zerochan includes and composes multi-word tags in '
+        '${tagFeed ? 'Tag Search' : 'Feed'}', (tester) async {
+      const apiType = BooruApiType.zerochan;
+      final posts = [const BooruPost(postId: '1', tags: ['Night Sky'])];
+      final app = await boot(tester,
+          apiType: apiType,
+          adapter: WidgetTestAdapter(posts: posts, apiType: apiType));
+      await tester.runAsync(() => app.container
+          .read(kitsuSettingsControllerProvider.notifier)
+          .setFeedLongPressAction(FeedLongPressAction.info));
+      await flushUi(tester);
+      if (tagFeed) {
+        await openViewer(tester);
+        await viewer(tester).args.onSearchTag!('Fantasy World');
+        await flushUi(tester);
+      } else {
+        await tester.tap(find.byKey(const Key('feed-search')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+            find.byKey(const Key('tag-composer-input')), 'Fantasy World');
+        await tester.tap(find.byKey(const Key('tag-composer-search')));
+        await flushUi(tester);
+      }
+      expect(app.adapter.requests.last.tags, ['Fantasy World']);
+      await tester.longPress(find.byType(PostGridCard).hitTestable().first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Night Sky'));
+      await flushUi(tester);
+      expect(app.adapter.requests.last.tags, ['Fantasy World', 'Night Sky']);
+
+      await tester.tap(
+          find.byKey(Key(tagFeed ? 'tag-feed-search' : 'feed-search')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('tag-chip-Fantasy World')), findsOneWidget);
+      expect(find.byKey(const ValueKey('tag-chip-Night Sky')), findsOneWidget);
+      await tester.enterText(
+          find.byKey(const Key('tag-composer-input')), 'Winter Moon, Red Fox');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await flushUi(tester);
+      expect(app.adapter.requests.last.tags,
+          ['Fantasy World', 'Night Sky', 'Winter Moon', 'Red Fox']);
+    });
+  }
 
   testWidgets(
       'identical queries have separate disposable family state and filters',

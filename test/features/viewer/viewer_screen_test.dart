@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kitsu/core/booru/booru.dart';
@@ -333,13 +334,21 @@ class _VerificationAdapter extends Mock
   }
 }
 
+class _LivePosts extends ValueNotifier<List<BooruPost>> {
+  _LivePosts(super.value);
+
+  bool get isObserved => hasListeners;
+}
+
 class Harness {
   Harness(
       {this.settings = const ViewerSettings(),
+      this.pendingSettings,
       this.language = 'en',
       this.adapter,
       this.database,
       this.verification,
+      this.renderImages = false,
       SankakuMediaRefreshService? refreshService,
       this.labels = const ViewerLabels(
           sample: "Sample",
@@ -361,10 +370,12 @@ class Harness {
           fileSize: "File size")})
       : _customRefreshService = refreshService;
   final ViewerSettings settings;
+  final Future<ViewerSettings>? pendingSettings;
   final String language;
   final BooruAdapter? adapter;
   final KitsuDatabase? database;
   final SiteVerificationService? verification;
+  final bool renderImages;
   final tickerEnabled = ValueNotifier(true);
   final ViewerLabels labels;
   final actions = RecordingActions();
@@ -392,7 +403,8 @@ class Harness {
       if (adapter != null)
         booruAdapterForProfileProvider
             .overrideWith((ref, id) async => adapter!),
-      effectiveViewerSettingsProvider.overrideWith((ref, id) async => settings),
+      effectiveViewerSettingsProvider
+          .overrideWith((ref, id) async => pendingSettings ?? settings),
       viewerExternalActionsProvider.overrideWithValue(actions),
       viewerVideoControllerFactoryProvider.overrideWithValue(videos.create),
       sankakuMediaRefreshServiceProvider
@@ -403,6 +415,7 @@ class Harness {
         if (failure != null) {
           return image.errorWidget!(context, image.imageUrl, failure);
         }
+        if (renderImages) return image;
         return ColoredBox(
             color: Theme.of(context).colorScheme.surfaceContainerHighest);
       }),
@@ -494,6 +507,23 @@ Future<void> doubleTap(WidgetTester tester) async {
   await frames(tester);
 }
 
+class RecordingMediaCache extends Mock
+    implements BaseCacheManager, ImageCacheManager {
+  final requests =
+      <({String url, String? key, Map<String, String>? headers})>[];
+
+  @override
+  Stream<FileResponse> getImageFile(String url,
+      {String? key,
+      Map<String, String>? headers,
+      bool withProgress = false,
+      int? maxHeight,
+      int? maxWidth}) {
+    requests.add((url: url, key: key, headers: headers));
+    return const Stream.empty();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => registerFallbackValue(_BuildContext()));
@@ -511,6 +541,164 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(webChannel, null);
   });
+
+  testWidgets(
+      'paints the cached Sankaku thumbnail while sample or original loads',
+      (tester) async {
+    const thumbnailUrl = 'https://cdn.example.test/thumb-101.jpg';
+    const baseUrl = 'https://booru.example.test';
+    final post = first.copyWith(thumbnailUrl: thumbnailUrl);
+    final cacheKey = buildStableMediaCacheKey(
+        profileId: 7, postId: post.postId, variant: MediaVariant.thumbnail);
+    final cache = RecordingMediaCache();
+    CachedNetworkImageProvider.defaultCacheManager = cache;
+    final provider = ResizeImage(
+        CachedNetworkImageProvider(thumbnailUrl, cacheKey: cacheKey),
+        width: 720);
+    final key = await provider.obtainKey(ImageConfiguration.empty);
+    final thumbnail =
+        (await tester.runAsync(() => createTestImage(width: 8, height: 6)))!;
+    final images = PaintingBinding.instance.imageCache;
+    images.putIfAbsent(
+        key,
+        () => OneFrameImageStreamCompleter(
+            Future.value(ImageInfo(image: thumbnail))));
+    addTearDown(() => images.evict(key));
+
+    final h = Harness(renderImages: true);
+    await h.boot(tester,
+        launch(posts: [post], apiType: BooruApiType.sankaku, baseUrl: baseUrl));
+    final preview = find.byKey(const Key('viewer-thumbnail-preview'));
+    void expectPreview() {
+      final image = tester.widget<CachedNetworkImage>(preview);
+      expect(image.httpHeaders!['Referer'], '$baseUrl/');
+      expect(image.cacheKey, cacheKey);
+      expect(image.imageUrl, thumbnailUrl);
+      expect(image.fadeInDuration, Duration.zero);
+      expect(
+          tester
+              .widget<RawImage>(
+                  find.descendant(of: preview, matching: find.byType(RawImage)))
+              .image,
+          isNotNull);
+    }
+
+    expectPreview();
+    expect(cache.requests.map((request) => request.url), [post.sampleUrl]);
+    await tester.tap(find.byKey(const Key('viewer-quality')));
+    await frames(tester);
+    expectPreview();
+    expect(cache.requests.map((request) => request.url),
+        [post.sampleUrl, post.originalUrl]);
+  });
+
+  testWidgets(
+      'precache waits for settle and uses the next page image cache key',
+      (tester) async {
+    const baseUrl = 'https://booru.example.test';
+    final third = first.copyWith(
+        postId: '104', sampleUrl: 'https://cdn.example.test/sample-104.jpg');
+    final cache = RecordingMediaCache();
+    CachedNetworkImageProvider.defaultCacheManager = cache;
+    final h = Harness();
+    await h.boot(
+        tester,
+        launch(
+            posts: [first, second, third],
+            apiType: BooruApiType.sankaku,
+            baseUrl: baseUrl),
+        settle: false);
+    await tester.pump(const Duration(milliseconds: 249));
+    expect(cache.requests, isEmpty);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(cache.requests.map((request) => request.url), [second.sampleUrl]);
+
+    final request = cache.requests.single;
+    expect(
+        request.key,
+        buildStableMediaCacheKey(
+            profileId: 7, postId: second.postId, variant: MediaVariant.sample));
+    expect(request.headers!['Referer'], '$baseUrl/');
+    await swipe(tester);
+    final visible = h.images[second.sampleUrl]!;
+    expect(visible.cacheKey, request.key);
+    expect(visible.httpHeaders, request.headers);
+    final provider = ResizeImage(
+        CachedNetworkImageProvider(visible.imageUrl,
+            headers: visible.httpHeaders, cacheKey: visible.cacheKey),
+        width: visible.memCacheWidth);
+    final status = await provider.obtainCacheStatus(
+        configuration: ImageConfiguration.empty);
+    expect(status!.pending, isTrue);
+  });
+
+  for (final (label, next) in [
+    ('video', movie),
+    (
+      'expired Sankaku image',
+      first.copyWith(
+          postId: '104', sampleUrl: 'https://cdn.example.test/expired.jpg?e=1')
+    ),
+  ]) {
+    testWidgets('next-image precache skips a $label', (tester) async {
+      final cache = RecordingMediaCache();
+      CachedNetworkImageProvider.defaultCacheManager = cache;
+      final h = Harness();
+      await h.boot(tester,
+          launch(posts: [first, next, second], apiType: BooruApiType.sankaku));
+      expect(cache.requests, isEmpty);
+      expect(h.refresh.calls, isEmpty);
+      expect(h.videos.videos, isEmpty);
+    });
+  }
+
+  testWidgets('swiping or closing cancels pending next-image precache',
+      (tester) async {
+    final third = first.copyWith(
+        postId: '104', sampleUrl: 'https://cdn.example.test/sample-104.jpg');
+    final cache = RecordingMediaCache();
+    CachedNetworkImageProvider.defaultCacheManager = cache;
+    final h = Harness();
+    await h.boot(tester, launch(posts: [first, second, third]), settle: false);
+    final controller = tester
+        .widget<PageView>(find.byKey(const Key('viewer-pages')))
+        .controller!;
+    unawaited(controller.animateToPage(1,
+        duration: const Duration(milliseconds: 400), curve: Curves.linear));
+    expect(controller.position.isScrollingNotifier.value, isTrue);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(cache.requests, isEmpty);
+    await tester.pump(const Duration(milliseconds: 125));
+    expect(controller.page, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(cache.requests, isEmpty);
+  });
+
+  for (final (label, size, prefetch) in [
+    ('oversized', 8000.0, false),
+    ('unknown-size', null, false),
+    ('small', 1200.0, true),
+  ]) {
+    testWidgets('original precache with a $label image', (tester) async {
+      final next = BooruPost(
+          postId: 'original',
+          originalUrl: 'https://cdn.example.test/original.jpg',
+          width: size,
+          height: size);
+      final cache = RecordingMediaCache();
+      CachedNetworkImageProvider.defaultCacheManager = cache;
+      final h = Harness(
+          settings: const ViewerSettings(defaultQuality: ViewerQuality.original));
+      await h.boot(tester, launch(posts: [first, next]));
+      expect(cache.requests.map((request) => request.url),
+          prefetch ? [next.originalUrl] : isEmpty);
+      await swipe(tester);
+      expect(h.images[next.originalUrl], isNotNull);
+      expect(h.images[next.originalUrl]!.memCacheWidth, isNull);
+    });
+  }
 
   for (final language in ['en', 'ru']) {
     testWidgets('sorting state on frame zero and Show unsorted ($language)',
@@ -2535,6 +2723,159 @@ void main() {
     expect(find.byIcon(Icons.bookmark_border_rounded), findsOneWidget);
   });
 
+  testWidgets('live pagination deduplicates loads and anchors by post ID',
+      (tester) async {
+    final initial = List.generate(12, (i) => BooruPost(postId: 'live-$i'));
+    final nextPage = List.generate(8, (i) => BooruPost(postId: 'next-$i'));
+    final live = _LivePosts(initial);
+    addTearDown(live.dispose);
+    final gate = Completer<void>();
+    final viewed = <String>[];
+    final exited = <String>[];
+    var loads = 0;
+    var hasMore = true;
+    await Harness().boot(
+        tester,
+        ViewerLaunchArgs(
+            posts: initial,
+            initialIndex: 6,
+            profileId: 7,
+            apiType: BooruApiType.moebooru,
+            livePosts: live,
+            hasMorePosts: () => hasMore,
+            onLoadMorePosts: () async {
+              loads++;
+              await gate.future;
+              hasMore = false;
+              live.value = [...initial, ...nextPage];
+            },
+            onViewed: viewed.add,
+            onExitToPostId: exited.add));
+    expect(loads, 0);
+    final pages = find.byKey(const Key('viewer-pages'));
+    await tester.fling(pages, const Offset(-550, 0), 1200);
+    await frames(tester);
+    expect(loads, 1);
+    expect(find.text('8 / 12'), findsOneWidget);
+    await tester.fling(pages, const Offset(-550, 0), 1200);
+    await frames(tester);
+    expect(loads, 1);
+    expect(find.text('9 / 12'), findsOneWidget);
+
+    gate.complete();
+    await frames(tester);
+    expect(find.text('9 / 20'), findsOneWidget);
+    final anchor = find.byKey(const ValueKey('live-8'));
+    final before = tester.getCenter(anchor);
+    final anchorState = tester.state(anchor);
+    live.value = [...initial.skip(4), ...nextPage];
+    await frames(tester);
+    expect(find.text('5 / 16'), findsOneWidget);
+    expect(tester.getCenter(anchor), before);
+    expect(tester.state(anchor), same(anchorState));
+    expect(tester.widget<ViewerMediaPage>(anchor).active, isTrue);
+    expect(viewed, ['live-7', 'live-8']);
+    await tester.tap(find.byKey(const Key('viewer-close')));
+    await frames(tester);
+    expect(exited, ['live-8']);
+    expect(live.isObserved, isFalse);
+  });
+
+  testWidgets('viewer download feedback is local and disappears on pop',
+      (tester) async {
+    await Harness().boot(
+        tester,
+        ViewerLaunchArgs(
+            posts: const [second],
+            initialIndex: 0,
+            profileId: 7,
+            apiType: BooruApiType.moebooru,
+            enqueueDownloadPost: (_) => 1));
+    await tester.tap(find.byKey(const Key('viewer-download')));
+    await frames(tester);
+    final snack = find.descendant(
+        of: find.byType(FullscreenViewerScreen),
+        matching: find.byType(SnackBar));
+    expect(snack, findsOneWidget);
+    expect(tester.widget<SnackBar>(snack).margin,
+        const EdgeInsets.fromLTRB(16, 0, 16, 80));
+    await tester.tap(find.byKey(const Key('viewer-close')));
+    await frames(tester);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('Synthetic host'), findsOneWidget);
+  });
+
+  testWidgets('a replacement window preserves the unread posts in order',
+      (tester) async {
+    final oldPage = List.generate(40, (i) => BooruPost(postId: '${i + 1}'));
+    final newPage = List.generate(40, (i) => BooruPost(postId: '${i + 41}'));
+    final live = _LivePosts(oldPage);
+    addTearDown(live.dispose);
+    final loaded = Completer<void>();
+    final viewed = <String>[];
+    var hasMore = true;
+    await Harness().boot(
+        tester,
+        ViewerLaunchArgs(
+          posts: oldPage,
+          initialIndex: 34,
+          profileId: 7,
+          apiType: BooruApiType.moebooru,
+          livePosts: live,
+          onViewed: viewed.add,
+          hasMorePosts: () => hasMore,
+          onLoadMorePosts: () async {
+            await loaded.future;
+            hasMore = false;
+            live.value = [newPage.first, ...newPage];
+          },
+        ));
+    await swipe(tester);
+    expect(viewed, ['36']);
+    loaded.complete();
+    await frames(tester);
+    expect(find.text('1 / 45'), findsOneWidget);
+    for (var i = 0; i < 6; i++) {
+      await swipe(tester);
+    }
+    expect(viewed, ['36', '37', '38', '39', '40', '41', '42']);
+  });
+
+  testWidgets('trim before settings load keeps artwork and actions aligned',
+      (tester) async {
+    final posts = List.generate(10, (i) => BooruPost(postId: 'pending-$i'));
+    final live = _LivePosts(posts);
+    addTearDown(live.dispose);
+    final settings = Completer<ViewerSettings>();
+    final actionIds = <String>[];
+    await Harness(pendingSettings: settings.future).boot(
+        tester,
+        ViewerLaunchArgs(
+          posts: posts,
+          initialIndex: 5,
+          profileId: 7,
+          apiType: BooruApiType.moebooru,
+          livePosts: live,
+          onToggleBookmark: (post) => actionIds.add(post.postId),
+          onDownloadPost: (post) => actionIds.add(post.postId),
+        ),
+        settle: false);
+    final pages = find.byKey(const Key('viewer-pages'));
+    expect(pages, findsNothing);
+    live.value = posts.skip(3).toList();
+    await tester.pump();
+    settings.complete(const ViewerSettings());
+    await frames(tester);
+    expect(tester.widget<PageView>(pages).controller!.page, 2);
+    final artwork = find.byKey(const ValueKey('pending-5'));
+    expect(artwork.hitTestable(), findsOneWidget);
+    expect(tester.widget<ViewerMediaPage>(artwork).active, isTrue);
+    await tester.tap(find.byKey(const Key('viewer-bookmark')));
+    await tester.tap(find.byKey(const Key('viewer-download')));
+    await frames(tester);
+    expect(actionIds, ['pending-5', 'pending-5']);
+  });
+
   testWidgets('missing callbacks and source disable unavailable actions',
       (tester) async {
     final h = Harness();
@@ -2944,5 +3285,80 @@ void main() {
     await frames(tester);
     expect(adapter.requestedIds, ['555']);
     expect(find.text('Artist'), findsOneWidget);
+  });
+
+  testWidgets('info sheet formats raw file_size bytes into human-readable units',
+      (tester) async {
+    final h = Harness();
+    const sizedPost = BooruPost(
+      postId: 'Jbag3D5JpaQ',
+      sourceUrl: 'https://chan.sankakucomplex.com/posts/Jbag3D5JpaQ',
+      sampleUrl: 'https://cdn.example.test/sample-777.jpg',
+      mediaFormat: 'jpg',
+      rawMetadata: {'file_size': 4836485},
+      tags: ['1girl'],
+      tagCategories: {'1girl': TagCategory.general},
+    );
+    await h.boot(
+      tester,
+      launch(
+        posts: [sizedPost],
+        apiType: BooruApiType.sankaku,
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+
+    expect(find.text('File size: 4.61 MB'), findsOneWidget);
+    expect(find.textContaining('4836485 B'), findsNothing);
+  });
+
+  testWidgets('info sheet localizes file_size units in Russian',
+      (tester) async {
+    final h = Harness(
+      language: 'ru',
+      labels: const ViewerLabels(
+        sample: 'Превью',
+        loadOriginal: 'Загрузить оригинал',
+        downloadOriginal: 'Скачать оригинал',
+        openSource: 'Открыть источник',
+        share: 'Поделиться',
+        copyLink: 'Скопировать ссылку',
+        fullscreen: 'Полный экран',
+        play: 'Воспроизвести',
+        pause: 'Пауза',
+        mute: 'Без звука',
+        unmute: 'Со звуком',
+        seek: 'Позиция видео',
+        parentPost: 'Родительский пост',
+        childPosts: 'Дочерние посты',
+        mediaError: 'Не удалось загрузить медиа.',
+        actionError: 'Не удалось выполнить действие.',
+        fileSize: 'Размер файла',
+      ),
+    );
+    const sizedPost = BooruPost(
+      postId: 'Jbag3D5JpaQ',
+      sourceUrl: 'https://chan.sankakucomplex.com/posts/Jbag3D5JpaQ',
+      sampleUrl: 'https://cdn.example.test/sample-777.jpg',
+      mediaFormat: 'jpg',
+      rawMetadata: {'file_size': 4836485},
+      tags: ['1girl'],
+      tagCategories: {'1girl': TagCategory.general},
+    );
+    await h.boot(
+      tester,
+      launch(
+        posts: [sizedPost],
+        apiType: BooruApiType.sankaku,
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('viewer-info')));
+    await frames(tester);
+
+    expect(find.text('Размер файла: 4.61 МБ'), findsOneWidget);
+    expect(find.textContaining('4836485 B'), findsNothing);
   });
 }

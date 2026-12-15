@@ -112,6 +112,7 @@ void main() {
         file_ext="mp4"
         rating="s"
         tags="animated video" />
+  <post id="0" />
 </posts>
 ''';
 
@@ -136,9 +137,9 @@ void main() {
         ),
       );
 
-      expect(page.rawPostCount, 2);
+      expect(page.rawPostCount, 3);
       expect(page.rawMinPostId, 555120);
-      expect(page.hasMore, isTrue); // offset 0 + 2 < count 120
+      expect(page.hasMore, isTrue); // offset 0 + 3 < count 120
       expect(page.nextPage, 2);
       expect(page.posts, hasLength(2));
 
@@ -226,13 +227,14 @@ void main() {
         expect(options.uri.queryParameters['s'], 'fox');
         if (mode == 'map') {
           return _jsonResponse(<String, dynamic>{
-            'fox_girl': 2500,
+            'fox  girl': 2500,
             'fox_ears': 1200,
           });
         }
         if (mode == 'list') {
-          return _jsonResponse(<Map<String, dynamic>>[
-            <String, dynamic>{'name': 'fox_tail', 'count': 900, 'old': 'foxtail'},
+          return _jsonResponse(<Object>[
+            <String, dynamic>{'name': 'fox\t tail', 'count': 900, 'old': 'foxtail'},
+            'fox  ears',
           ]);
         }
         return _jsonResponse(<String, dynamic>{'error': 'disabled'}, statusCode: 404);
@@ -250,7 +252,7 @@ void main() {
 
       mode = 'list';
       final fromList = await adapter.autocompleteTags('fox');
-      expect(fromList, hasLength(1));
+      expect(fromList.map((tag) => tag.name), ['fox_tail', 'fox_ears']);
       expect(fromList[0].name, 'fox_tail');
       expect(fromList[0].postCount, 900);
       expect(fromList[0].antecedentName, 'foxtail');

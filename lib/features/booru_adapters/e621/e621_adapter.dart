@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import '../../../core/booru/booru.dart';
 import '../../../core/models/models.dart';
 import '../../../core/network/network.dart';
+import '../space_delimited_tag.dart';
 
 /// Verified API adapter for **e621 / e926** ([BooruApiType.e621], e.g.
 /// `e621.net`, `e926.net`).
@@ -535,7 +536,7 @@ class E621Adapter
 
         suggestions.add(
           BooruTagSuggestion(
-            name: name,
+            name: normalizeSpaceDelimitedTag(name),
             postCount: _parseInt(map['post_count']),
             category: _parseTagCategory(map['category']),
             antecedentName: _nonEmptyString(map['antecedent_name']),
@@ -924,8 +925,9 @@ class E621Adapter
         final rawGroup = tagsMap[key];
         if (rawGroup is! List) return;
         for (final entry in rawGroup) {
-          final tag = _nonEmptyString(entry);
-          if (tag == null) continue;
+          final name = _nonEmptyString(entry);
+          if (name == null) continue;
+          final tag = normalizeSpaceDelimitedTag(name);
           if (!tagCategories.containsKey(tag)) {
             tags.add(tag);
           }
@@ -944,8 +946,10 @@ class E621Adapter
     } else if (map['tags'] is List) {
       final seenTags = <String>{};
       for (final entry in map['tags'] as List) {
-        final tag = _nonEmptyString(entry);
-        if (tag != null && seenTags.add(tag)) {
+        final name = _nonEmptyString(entry);
+        if (name == null) continue;
+        final tag = normalizeSpaceDelimitedTag(name);
+        if (seenTags.add(tag)) {
           tags.add(tag);
         }
       }

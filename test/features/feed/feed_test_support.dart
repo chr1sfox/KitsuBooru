@@ -40,14 +40,15 @@ List<BooruPost> syntheticPosts(int count, {int offset = 0}) => List.generate(
         ));
 
 class WidgetTestAdapter implements BooruAdapter {
-  WidgetTestAdapter({List<BooruPost>? posts})
+  WidgetTestAdapter(
+      {List<BooruPost>? posts, this.apiType = BooruApiType.moebooru})
       : posts = posts ?? syntheticPosts(6);
   List<BooruPost> posts;
   final requests = <FeedPageRequest>[];
   final prefixes = <String>[];
   Future<FeedPageResult> Function(FeedPageRequest)? fetch;
   @override
-  BooruApiType get apiType => BooruApiType.moebooru;
+  final BooruApiType apiType;
   @override
   BooruCapabilities get capabilities => const BooruCapabilities(
         supportedAuthTypes: {AuthType.anonymous},
@@ -122,7 +123,8 @@ class FeedTestApp {
       List<Override> overrides = const [],
       bool withProfile = true,
       bool waitForFeed = true,
-      Future<BooruAdapter> Function()? adapterResolver,
+      Future<BooruAdapter> Function(Ref)? adapterResolver,
+      BooruApiType apiType = BooruApiType.moebooru,
       List<String> alwaysTags = const []}) async {
     final db = KitsuDatabase.forTesting(NativeDatabase.memory());
     var serverId = 0;
@@ -130,7 +132,7 @@ class FeedTestApp {
     if (withProfile) {
       serverId = await db.serversDao.insertServer(ServersCompanion.insert(
           name: 'Synthetic site',
-          apiType: BooruApiType.moebooru,
+          apiType: apiType,
           baseUrl: 'https://synthetic.example.test'));
       profileId = await db.profilesDao.insertProfile(ProfilesCompanion.insert(
           serverId: serverId,
@@ -144,7 +146,7 @@ class FeedTestApp {
       ...overrides,
       kitsuDatabaseProvider.overrideWithValue(db),
       booruAdapterForProfileProvider.overrideWith((ref, id) async =>
-          adapterResolver == null ? fake : await adapterResolver()),
+          adapterResolver == null ? fake : await adapterResolver(ref)),
     ]);
     await container.read(activeProfileProvider.future);
     if (withProfile && waitForFeed) {

@@ -187,3 +187,6 @@ class FeedState {
         stoppedByLoopGuard: stoppedByLoopGuard ?? this.stoppedByLoopGuard,
       );
 }
+
+List<BooruPost> displayFeedPosts(FeedState state) =>
+    state.isShowingHidden ? state.rawPosts : state.visiblePosts;

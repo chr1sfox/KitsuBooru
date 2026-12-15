@@ -8,6 +8,7 @@ import '../../../core/models/auth_type.dart';
 import '../../../core/models/booru_api_type.dart';
 import '../../../core/models/profile_credentials.dart';
 import '../../../core/network/network.dart';
+import '../space_delimited_tag.dart';
 import 'shimmie2_xml_parser.dart';
 
 /// Verified Shimmie2 adapter (e.g. `https://rule34.paheal.net`) backed by
@@ -414,7 +415,7 @@ class Shimmie2Adapter implements BooruAdapter {
             : int.tryParse(entry.value.toString());
         suggestions.add(
           BooruTagSuggestion(
-            name: name,
+            name: normalizeSpaceDelimitedTag(name),
             postCount: count,
             category: TagCategory.general,
           ),
@@ -430,7 +431,10 @@ class Shimmie2Adapter implements BooruAdapter {
           final name = item.trim();
           if (name.isEmpty) continue;
           suggestions.add(
-            BooruTagSuggestion(name: name, category: TagCategory.general),
+            BooruTagSuggestion(
+              name: normalizeSpaceDelimitedTag(name),
+              category: TagCategory.general,
+            ),
           );
         } else if (item is Map) {
           final map = Map<String, dynamic>.from(item);
@@ -443,7 +447,7 @@ class Shimmie2Adapter implements BooruAdapter {
               : int.tryParse(rawCount?.toString() ?? '');
           suggestions.add(
             BooruTagSuggestion(
-              name: name,
+              name: normalizeSpaceDelimitedTag(name),
               postCount: count,
               category: TagCategory.general,
               antecedentName: _nonEmpty(map['old']?.toString()),

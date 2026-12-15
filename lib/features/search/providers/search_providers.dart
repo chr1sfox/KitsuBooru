@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/booru/booru.dart';
 import '../../../core/database/kitsu_database.dart';
 import '../../../core/models/auth_type.dart';
+import '../../../core/models/booru_api_type.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../booru_adapters/providers/booru_adapter_providers.dart';
 import '../../feed/persistence/feed_session_codec.dart';
@@ -23,6 +24,7 @@ class ProfileSearchController
   late int _profileId;
   late Profile _profile;
   late BooruCapabilities _capabilities;
+  late BooruApiType _apiType;
   Future<void> _writes = Future.value();
   @override
   Future<SearchQueryState> build(int arg) async {
@@ -30,9 +32,9 @@ class ProfileSearchController
     final profile = await ref.watch(profilesDaoProvider).getProfileById(arg);
     if (profile == null) throw ArgumentError.value(arg, 'profileId');
     _profile = profile;
-    _capabilities =
-        (await ref.watch(booruAdapterForProfileProvider(arg).future))
-            .capabilities;
+    final adapter = await ref.watch(booruAdapterForProfileProvider(arg).future);
+    _capabilities = adapter.capabilities;
+    _apiType = adapter.apiType;
     final session =
         await ref.watch(feedSessionsDaoProvider).getSessionForProfile(arg);
     final snapshot =
@@ -47,7 +49,7 @@ class ProfileSearchController
   }
 
   SearchQueryState _make(String query, PostRating? rating, PostSortOrder sort) {
-    final tags = tokenizeSearchQuery(query);
+    final tags = tokenizeSearchQuery(query, apiType: _apiType);
     final always = parseAlwaysIncludeTags(_profile.alwaysIncludeTagsJson);
     final effective = mergeAlwaysIncludeTags(tags, always);
     return SearchQueryState(

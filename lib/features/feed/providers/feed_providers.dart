@@ -57,7 +57,7 @@ final StateNotifierProviderFamily<FeedController, FeedState, int>
             .valueOrNull
             ?.ramBudgetConfig
             .maxRetainedFeedPosts ??
-        1500,
+        RamBudgetConfig.defaultMaxRetainedFeedPosts,
     postFilter: ref.watch(feedPostFilterProvider),
   );
   var disposed = false;

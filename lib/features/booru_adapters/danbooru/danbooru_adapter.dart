@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import '../../../core/booru/booru.dart';
 import '../../../core/models/models.dart';
 import '../../../core/network/network.dart';
+import '../space_delimited_tag.dart';
 
 /// Verified API adapter for **Danbooru v2** ([BooruApiType.danbooru], e.g.
 /// `danbooru.donmai.us`, `safebooru.donmai.us`).
@@ -460,7 +461,7 @@ class DanbooruAdapter
 
         suggestions.add(
           BooruTagSuggestion(
-            name: name,
+            name: normalizeSpaceDelimitedTag(name),
             postCount: _parseInt(map['post_count']),
             category: _parseTagCategory(map['category']),
             antecedentName: _nonEmptyString(map['antecedent']) ??

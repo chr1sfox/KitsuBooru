@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import '../../../core/booru/booru.dart';
 import '../../../core/models/models.dart';
 import '../../../core/network/network.dart';
+import '../space_delimited_tag.dart';
 import '../../../core/security/site_web_session_store.dart';
 import '../../../core/security/site_web_session_interceptor.dart';
 import '../../../core/security/site_verification_service.dart';
@@ -992,7 +993,7 @@ class GelbooruAdapter
 
         suggestions.add(
           BooruTagSuggestion(
-            name: _decodeHtmlEntities(rawValue),
+            name: normalizeSpaceDelimitedTag(_decodeHtmlEntities(rawValue)),
             postCount: postCount,
             category: category,
             antecedentName: _nonEmptyString(map['antecedent']),

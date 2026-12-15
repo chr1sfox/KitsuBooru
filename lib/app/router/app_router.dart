@@ -164,7 +164,8 @@ class _BookmarksRoute extends ConsumerWidget {
         final data = ref.read(bookmarksControllerProvider).requireValue;
         final profile = data.profiles.firstWhere((p) => p.id == profileId);
         final server = data.servers.firstWhere((s) => s.id == profile.serverId);
-        await context.push(AppRoutes.viewer,
+        String? lastViewedId;
+        await context.push<void>(AppRoutes.viewer,
             extra: collectionViewerArgs(
                 context: context,
                 ref: ref,
@@ -175,10 +176,12 @@ class _BookmarksRoute extends ConsumerWidget {
                         parseAlwaysIncludeTags(profile.alwaysIncludeTagsJson)),
                 posts: posts,
                 index: index,
+                onExitToPostId: (id) => lastViewedId = id,
                 bookmarkedIds: posts.map((p) => p.postId).toSet()));
         if (context.mounted) {
           await ref.read(bookmarksControllerProvider.notifier).refresh();
         }
+        return lastViewedId;
       },
       onBulkDownload: (entries) {
         final queue = ref.read(downloadQueueControllerProvider.notifier);
@@ -247,108 +250,102 @@ class _NavigationShellState extends ConsumerState<_NavigationShell> {
           }
           return false;
         },
-        child: NavigationDockScope(
-          hiddenBottom:
-              _dockVisible ? null : MediaQuery.viewPaddingOf(context).bottom,
-          duration: dockDuration,
-          child: widget.shell,
-        ),
+        child: Builder(builder: (bodyContext) {
+          final bodyMedia = MediaQuery.of(bodyContext);
+          final safeBottom = MediaQuery.paddingOf(context).bottom;
+          // An extended body receives the dock's height as padding. Restore
+          // the system inset when the dock animates below it.
+          return MediaQuery(
+              data: bodyMedia.padding.bottom >= safeBottom
+                  ? bodyMedia
+                  : bodyMedia.copyWith(
+                      padding: bodyMedia.padding.copyWith(bottom: safeBottom)),
+              child: widget.shell);
+        }),
       ),
-      bottomNavigationBar: IgnorePointer(
-        ignoring: !_dockVisible,
-        child: AnimatedSlide(
-          offset: _dockVisible ? Offset.zero : const Offset(0, 1.6),
-          duration: dockDuration,
-          curve: NavigationDockScope.curve,
-          child: AnimatedOpacity(
-            opacity: _dockVisible ? 1 : 0,
-            duration: dockDuration,
-            curve: NavigationDockScope.curve,
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(28),
-                    boxShadow: [
-                      BoxShadow(
-                        color: colors.shadow.withOpacity(0.12),
-                        blurRadius: 16,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
+      bottomNavigationBar: NavigationDock(
+        visible: _dockVisible,
+        duration: dockDuration,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: [
+                  BoxShadow(
+                    color: colors.shadow.withOpacity(0.12),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
                   ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(28),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: colors.surfaceContainerHigh.withOpacity(0.84),
-                          borderRadius: BorderRadius.circular(28),
-                          border: Border.all(
-                              color: colors.outlineVariant.withOpacity(0.45)),
-                        ),
-                        child: NavigationBar(
-                          animationDuration:
-                              reduceMotion ? Duration.zero : null,
-                          backgroundColor: Colors.transparent,
-                          elevation: 0,
-                          selectedIndex: widget.shell.currentIndex,
-                          onDestinationSelected: (index) {
-                            if (index == 0 && widget.shell.currentIndex == 0) {
-                              final now = DateTime.now();
-                              if (_lastFeedTabTap != null &&
-                                  now.difference(_lastFeedTabTap!) <=
-                                      const Duration(milliseconds: 400)) {
-                                _lastFeedTabTap = null;
-                                ref
-                                    .read(feedNavCommandProvider.notifier)
-                                    .trigger(FeedNavCommandType.resetSearch);
-                              } else {
-                                _lastFeedTabTap = now;
-                                ref
-                                    .read(feedNavCommandProvider.notifier)
-                                    .trigger(FeedNavCommandType.scrollToTop);
-                              }
-                            } else {
-                              _lastFeedTabTap = null;
-                              widget.shell.goBranch(index);
-                            }
-                          },
-                          destinations: [
-                            NavigationDestination(
-                                key: const Key('nav-feed'),
-                                icon: const Icon(Icons.home_rounded),
-                                selectedIcon: const Icon(Icons.home_rounded),
-                                label: l.feedTitle),
-                            NavigationDestination(
-                                key: const Key('nav-bookmarks'),
-                                icon: const Icon(Icons.bookmarks_rounded),
-                                selectedIcon:
-                                    const Icon(Icons.bookmarks_rounded),
-                                label: l.bookmarksTitle),
-                            NavigationDestination(
-                                key: const Key('nav-downloads'),
-                                icon: Badge.count(
-                                    count: activeCount,
-                                    isLabelVisible: activeCount > 0,
-                                    child: const Icon(Icons.download_rounded)),
-                                selectedIcon: Badge.count(
-                                    count: activeCount,
-                                    isLabelVisible: activeCount > 0,
-                                    child: const Icon(Icons.download_rounded)),
-                                label: l.downloadsTitle),
-                            NavigationDestination(
-                                key: const Key('nav-settings'),
-                                icon: const Icon(Icons.settings_rounded),
-                                selectedIcon:
-                                    const Icon(Icons.settings_rounded),
-                                label: l.settingsTitle),
-                          ],
-                        ),
-                      ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(28),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainerHigh.withOpacity(0.84),
+                      borderRadius: BorderRadius.circular(28),
+                      border: Border.all(
+                          color: colors.outlineVariant.withOpacity(0.45)),
+                    ),
+                    child: NavigationBar(
+                      animationDuration: reduceMotion ? Duration.zero : null,
+                      backgroundColor: Colors.transparent,
+                      elevation: 0,
+                      selectedIndex: widget.shell.currentIndex,
+                      onDestinationSelected: (index) {
+                        if (index == 0 && widget.shell.currentIndex == 0) {
+                          final now = DateTime.now();
+                          if (_lastFeedTabTap != null &&
+                              now.difference(_lastFeedTabTap!) <=
+                                  const Duration(milliseconds: 400)) {
+                            _lastFeedTabTap = null;
+                            ref
+                                .read(feedNavCommandProvider.notifier)
+                                .trigger(FeedNavCommandType.resetSearch);
+                          } else {
+                            _lastFeedTabTap = now;
+                            ref
+                                .read(feedNavCommandProvider.notifier)
+                                .trigger(FeedNavCommandType.scrollToTop);
+                          }
+                        } else {
+                          _lastFeedTabTap = null;
+                          widget.shell.goBranch(index);
+                        }
+                      },
+                      destinations: [
+                        NavigationDestination(
+                            key: const Key('nav-feed'),
+                            icon: const Icon(Icons.home_rounded),
+                            selectedIcon: const Icon(Icons.home_rounded),
+                            label: l.feedTitle),
+                        NavigationDestination(
+                            key: const Key('nav-bookmarks'),
+                            icon: const Icon(Icons.bookmarks_rounded),
+                            selectedIcon: const Icon(Icons.bookmarks_rounded),
+                            label: l.bookmarksTitle),
+                        NavigationDestination(
+                            key: const Key('nav-downloads'),
+                            icon: Badge.count(
+                                count: activeCount,
+                                isLabelVisible: activeCount > 0,
+                                child: const Icon(Icons.download_rounded)),
+                            selectedIcon: Badge.count(
+                                count: activeCount,
+                                isLabelVisible: activeCount > 0,
+                                child: const Icon(Icons.download_rounded)),
+                            label: l.downloadsTitle),
+                        NavigationDestination(
+                            key: const Key('nav-settings'),
+                            icon: const Icon(Icons.settings_rounded),
+                            selectedIcon: const Icon(Icons.settings_rounded),
+                            label: l.settingsTitle),
+                      ],
                     ),
                   ),
                 ),

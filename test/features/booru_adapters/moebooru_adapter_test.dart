@@ -203,7 +203,7 @@ void main() {
             },
             <String, dynamic>{
               'id': 6,
-              'name': 'circle_demo',
+              'name': 'circle\t demo',
               'count': 300,
               'type': 5,
             },
@@ -235,6 +235,7 @@ void main() {
       expect(tags[0].name, 'landscape');
       expect(tags[0].postCount, 9500);
       expect(tags[0].category, TagCategory.general);
+      expect(tags[1].name, 'circle_demo');
       expect(tags[1].category, TagCategory.studio);
     });
 

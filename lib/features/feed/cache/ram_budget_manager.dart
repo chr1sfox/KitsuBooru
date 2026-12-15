@@ -4,11 +4,13 @@ import 'package:flutter/painting.dart';
 
 /// Configurable limits for feed-owned image and post memory.
 class RamBudgetConfig {
+  static const defaultMaxRetainedFeedPosts = 1500;
+
   const RamBudgetConfig({
     this.maxImageCacheEntries = 150,
     this.maxImageCacheBytes = 80 * 1024 * 1024,
     this.maxThumbnailDecodePx = 720,
-    this.maxRetainedFeedPosts = 1500,
+    this.maxRetainedFeedPosts = defaultMaxRetainedFeedPosts,
     this.maxSessionSnapshotPosts = 60,
   });
 

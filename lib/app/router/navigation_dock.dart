@@ -1,42 +1,38 @@
 import 'package:flutter/material.dart';
 
-class NavigationDockScope extends InheritedWidget {
-  const NavigationDockScope({
+class NavigationDock extends StatelessWidget {
+  const NavigationDock({
     super.key,
-    required this.hiddenBottom,
+    required this.visible,
     required this.duration,
-    required super.child,
+    required this.child,
   });
 
-  final double? hiddenBottom;
+  final bool visible;
   final Duration duration;
-  static const curve = Curves.easeOutCubic;
-
-  @override
-  bool updateShouldNotify(NavigationDockScope oldWidget) =>
-      hiddenBottom != oldWidget.hiddenBottom || duration != oldWidget.duration;
-}
-
-class DockAwareSafeArea extends StatelessWidget {
-  const DockAwareSafeArea({super.key, required this.child});
-
   final Widget child;
+  static const _curve = Curves.easeOutCubic;
 
   @override
-  Widget build(BuildContext context) {
-    final dock =
-        context.dependOnInheritedWidgetOfExactType<NavigationDockScope>();
-    // The extended shell body keeps the dock in padding even when offscreen.
-    final bottom = dock?.hiddenBottom ?? MediaQuery.paddingOf(context).bottom;
-    return SafeArea(
-      top: false,
-      bottom: false,
-      child: AnimatedPadding(
-        duration: dock?.duration ?? Duration.zero,
-        curve: NavigationDockScope.curve,
-        padding: EdgeInsets.only(bottom: bottom),
-        child: child,
-      ),
-    );
-  }
+  Widget build(BuildContext context) => IgnorePointer(
+        ignoring: !visible,
+        // Scaffold uses the animated dock height for its floating SnackBars
+        // and for the bottom padding of the extended body.
+        child: AnimatedSize(
+          alignment: Alignment.topCenter,
+          clipBehavior: Clip.none,
+          duration: duration,
+          curve: _curve,
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: visible ? 1 : 0,
+            child: AnimatedOpacity(
+              opacity: visible ? 1 : 0,
+              duration: duration,
+              curve: _curve,
+              child: child,
+            ),
+          ),
+        ),
+      );
 }

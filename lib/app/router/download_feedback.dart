@@ -15,6 +15,17 @@ void enqueueDownloads(
   required BooruApiType apiType,
   required Iterable<BooruPost> posts,
 }) {
+  final count =
+      queueDownloads(ref, profile: profile, apiType: apiType, posts: posts);
+  if (context.mounted) showDownloadFeedback(context, count);
+}
+
+int queueDownloads(
+  WidgetRef ref, {
+  required ProfileWithServer profile,
+  required BooruApiType apiType,
+  required Iterable<BooruPost> posts,
+}) {
   final before = ref.read(downloadQueueControllerProvider).tasks.length;
   ref.read(downloadQueueControllerProvider.notifier).enqueuePosts(
       profileId: profile.profile.id,
@@ -23,20 +34,23 @@ void enqueueDownloads(
       apiType: apiType,
       baseUrl: profile.server.baseUrl,
       posts: posts);
-  if (context.mounted) {
-    showDownloadFeedback(context,
-        ref.read(downloadQueueControllerProvider).tasks.length - before);
-  }
+  return ref.read(downloadQueueControllerProvider).tasks.length - before;
 }
 
-void showDownloadFeedback(BuildContext context, int count) {
+// Scaffold already positions floating SnackBars above its dock or safe inset.
+const collectionFeedbackMargin = EdgeInsets.fromLTRB(16, 0, 16, 12);
+const viewerFeedbackMargin = EdgeInsets.fromLTRB(16, 0, 16, 80);
+
+void showDownloadFeedback(BuildContext context, int count,
+    {EdgeInsets margin = collectionFeedbackMargin,
+    ScaffoldMessengerState? messenger}) {
   final l = AppLocalizations.of(context);
   final router = GoRouter.maybeOf(context);
-  ScaffoldMessenger.of(context)
+  (messenger ?? ScaffoldMessenger.of(context))
     ..removeCurrentSnackBar()
     ..showSnackBar(SnackBar(
       behavior: SnackBarBehavior.floating,
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 92),
+      margin: margin,
       content: Text(l.addedToDownloads(count)),
       action: router == null
           ? null

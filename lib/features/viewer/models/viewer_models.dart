@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show ScaffoldMessengerState;
 
 import '../../../core/booru/booru.dart';
 import '../../../core/models/booru_api_type.dart';
@@ -55,7 +56,7 @@ typedef ViewerRelatedPostsLoader = Future<List<BooruPost>> Function(
 typedef ViewerTagCategoriesLoader = Future<Map<String, TagCategory>>
     Function(List<String> tagNames, {CancelToken? cancelToken});
 
-/// A snapshot of the calling collection. The viewer never invalidates its feed.
+/// The calling collection, optionally backed by a paginating feed.
 @immutable
 class ViewerLaunchArgs {
   ViewerLaunchArgs({
@@ -67,6 +68,12 @@ class ViewerLaunchArgs {
     this.onToggleBookmark,
     this.watchBookmarks = false,
     this.onViewed,
+    this.onExitToPostId,
+    this.livePosts,
+    this.filterRetainedPosts,
+    this.hasMorePosts,
+    this.onLoadMorePosts,
+    this.enqueueDownloadPost,
     this.onDownloadPost,
     this.onSearchTag,
     this.onExcludeTag,
@@ -76,6 +83,7 @@ class ViewerLaunchArgs {
     this.loadTagCategories,
     this.loadPostPools,
     this.onOpenPool,
+    this.onOpenPoolWithMessenger,
     this.isBookmarked,
   }) : posts = List.unmodifiable(posts) {
     if (posts.isEmpty || initialIndex < 0 || initialIndex >= posts.length) {
@@ -91,6 +99,16 @@ class ViewerLaunchArgs {
   final ViewerPostAction? onToggleBookmark;
   final bool watchBookmarks;
   final ValueChanged<String>? onViewed;
+  final ValueChanged<String>? onExitToPostId;
+  final ValueListenable<List<BooruPost>>? livePosts;
+
+  /// Applies current feed filters to posts the viewer still needs after trim.
+  final List<BooruPost> Function(List<BooruPost>)? filterRetainedPosts;
+  final bool Function()? hasMorePosts;
+  final Future<void> Function()? onLoadMorePosts;
+
+  /// Enqueues a download and returns the count for the viewer's own feedback.
+  final int Function(BooruPost post)? enqueueDownloadPost;
 
   /// Always receives the post with its original URL, irrespective of quality.
   final ViewerPostAction? onDownloadPost;
@@ -102,6 +120,8 @@ class ViewerLaunchArgs {
   final ViewerTagCategoriesLoader? loadTagCategories;
   final ViewerPostPoolsLoader? loadPostPools;
   final ViewerOpenPoolAction? onOpenPool;
+  final FutureOr<void> Function(BooruPool, ScaffoldMessengerState)?
+      onOpenPoolWithMessenger;
   final bool Function(BooruPost post)? isBookmarked;
 }
 
@@ -210,6 +230,11 @@ class ViewerMediaSource {
       avif ??= url;
     }
     return avif;
+  }
+
+  static String? thumbnailUrlForPost(BooruPost post) {
+    final url = _httpsUrl(post.thumbnailUrl);
+    return url != null && !_isVideo(post, url) ? url : null;
   }
 
   static String? _httpsUrl(String? rawUrl) {

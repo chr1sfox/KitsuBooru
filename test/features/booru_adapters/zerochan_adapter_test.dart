@@ -143,7 +143,7 @@ void main() {
         expect(options.uri.path, '/Hatsune%20Miku,VOCALOID');
         expect(options.uri.queryParameters.containsKey('json'), isTrue);
         expect(options.uri.queryParameters['p'], '2');
-        expect(options.uri.queryParameters['l'], '2');
+        expect(options.uri.queryParameters['l'], '3');
         expect(options.uri.queryParameters['s'], 'fav');
 
         return _jsonResponse(<String, dynamic>{
@@ -171,6 +171,7 @@ void main() {
               'favs': 15,
               'thumbnail': 'https://s1.zerochan.net/VOCALOID.240.3793600.jpg',
             },
+            <String, dynamic>{'tags': ['Hatsune Miku']},
           ],
         });
       });
@@ -188,12 +189,12 @@ void main() {
         const FeedPageRequest(
           tags: <String>['Hatsune Miku', 'VOCALOID'],
           page: 2,
-          limit: 2,
+          limit: 3,
           sortOrder: PostSortOrder.favorites,
         ),
       );
 
-      expect(result.rawPostCount, 2);
+      expect(result.rawPostCount, 3);
       expect(result.rawMinPostId, 3793600);
       expect(result.hasMore, isTrue);
       expect(result.nextPage, 3);

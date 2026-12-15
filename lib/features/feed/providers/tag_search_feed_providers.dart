@@ -56,8 +56,7 @@ final tagSearchFeedProvider = StateNotifierProvider.autoDispose
         // together. Still fail closed until the blacklist is ready.
         var engine = ref.read(effectiveBlacklistProvider(id)).valueOrNull;
         var config = ref.read(effectiveFeedConfigProvider(id)).valueOrNull;
-        var preferences =
-            ref.read(kitsuSettingsControllerProvider).valueOrNull;
+        var preferences = ref.read(kitsuSettingsControllerProvider).valueOrNull;
         var adapter = ref.read(booruAdapterForProfileProvider(id)).valueOrNull;
         if (engine == null ||
             config == null ||
@@ -90,16 +89,12 @@ final tagSearchFeedProvider = StateNotifierProvider.autoDispose
             .setPostLimit(preferences!.ramBudgetConfig.maxRetainedFeedPosts);
         return adapter!;
       },
-      maxPosts: math.max(
-          1,
-          math.min(
-              300,
-              ref
-                      .read(kitsuSettingsControllerProvider)
-                      .valueOrNull
-                      ?.ramBudgetConfig
-                      .maxRetainedFeedPosts ??
-                  300)));
+      maxPosts: ref
+              .read(kitsuSettingsControllerProvider)
+              .valueOrNull
+              ?.ramBudgetConfig
+              .maxRetainedFeedPosts ??
+          RamBudgetConfig.defaultMaxRetainedFeedPosts);
   ref.listen(effectiveBlacklistProvider(id), (_, next) {
     final engine = next.asData?.value;
     if (engine != null) applyBlacklist(engine);
@@ -119,48 +114,29 @@ final tagSearchFeedProvider = StateNotifierProvider.autoDispose
   return controller;
 });
 
-/// Reuses verified pagination and cancellation without writing the profile's
-/// persisted main-feed session. Pagination stops at the route's memory budget,
-/// so scrolling never silently shifts existing card indices.
+/// Uses the main feed's retention window without saving a profile session.
 class TagSearchFeedController extends FeedController {
   TagSearchFeedController({
     required super.profileId,
     required super.adapterResolver,
     required super.sessionsDao,
-    required int maxPosts,
-  })  : _maxPosts = math.max(1, math.min(300, maxPosts)),
+    int maxPosts = RamBudgetConfig.defaultMaxRetainedFeedPosts,
+  })  : _maxPosts = math.max(1, maxPosts),
         super(pageSize: math.max(1, math.min(40, maxPosts)));
 
   int _maxPosts;
   int get maxPosts => _maxPosts;
 
-  void setPostLimit(int limit) {
-    _maxPosts = math.max(1, math.min(300, limit));
-    _enforcePostLimit();
-  }
+  @override
+  int get retainedPostLimit => maxPosts;
 
-  void _enforcePostLimit() {
-    if (state.rawPosts.length < maxPosts) return;
-    final retained =
-        List<BooruPost>.unmodifiable(state.rawPosts.take(maxPosts));
-    final ids = retained.map((post) => post.postId).toSet();
-    final hidden =
-        state.hiddenPosts.where((post) => ids.contains(post.postId)).toList();
-    // Keep the leading cards and their indices stable at the final page. These
-    // ephemeral sessions stop paging at the cap instead of moving the viewport.
-    state = state.copyWith(
-        rawPosts: retained,
-        visiblePosts: List.unmodifiable(
-            state.visiblePosts.where((post) => ids.contains(post.postId))),
-        hiddenPosts: List.unmodifiable(hidden),
-        uniqueHiddenCount: hidden.length,
-        hasMore: false);
+  void setPostLimit(int limit) {
+    _maxPosts = math.max(1, limit);
+    trimRetainedPosts(maxPosts: maxPosts);
   }
 
   @override
-  Future<void> saveSession() async {
-    _enforcePostLimit();
-  }
+  Future<void> saveSession() async {}
 }
 
 Stream<Set<String>> watchProfileBookmarkIdsForPosts(
@@ -169,7 +145,8 @@ Stream<Set<String>> watchProfileBookmarkIdsForPosts(
   Iterable<String> postIds,
 ) =>
     (dao.select(dao.bookmarks)
-          ..where((t) => t.profileId.equals(profileId) & t.postId.isIn(postIds)))
+          ..where(
+              (t) => t.profileId.equals(profileId) & t.postId.isIn(postIds)))
         .watch()
         .map((rows) => rows.map((row) => row.postId).toSet());
 

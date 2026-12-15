@@ -16,6 +16,32 @@ import '../models/viewer_models.dart';
 import '../providers/viewer_providers.dart';
 import 'viewer_video_player.dart';
 
+int? viewerImageDecodeWidth(
+        BuildContext context, double width, ViewerQuality quality) =>
+    quality == ViewerQuality.sample
+        ? (width * MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(1, 4096)
+        : null;
+
+CachedNetworkImageProvider viewerImageProvider(
+  String url, {
+  required BooruApiType apiType,
+  required String? baseUrl,
+  required int profileId,
+  required String postId,
+  required MediaVariant variant,
+}) =>
+    CachedNetworkImageProvider(
+      url,
+      headers: buildMediaRequestHeaders(
+          apiType: apiType, baseUrl: baseUrl, mediaUrl: url),
+      cacheKey: apiType == BooruApiType.sankaku
+          ? buildStableMediaCacheKey(
+              profileId: profileId, postId: postId, variant: variant)
+          : url,
+    );
+
 class ViewerMediaPage extends ConsumerStatefulWidget {
   const ViewerMediaPage({
     super.key,
@@ -250,6 +276,33 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
     ]));
   }
 
+  CachedNetworkImageProvider _imageProvider(String url, MediaVariant variant) =>
+      viewerImageProvider(url,
+          apiType: widget.apiType,
+          baseUrl: widget.baseUrl,
+          profileId: widget.profileId,
+          postId: _post.postId,
+          variant: variant);
+
+  Widget _imageLoading(String? thumbnailUrl, {double? progress}) {
+    final indicator = Center(child: CircularProgressIndicator(value: progress));
+    if (thumbnailUrl == null) return indicator;
+    final preview = _imageProvider(thumbnailUrl, MediaVariant.thumbnail);
+    return CachedNetworkImage(
+      key: const Key('viewer-thumbnail-preview'),
+      imageUrl: preview.url,
+      httpHeaders: preview.headers,
+      cacheKey: preview.cacheKey,
+      memCacheWidth: 720,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.medium,
+      fadeInDuration: Duration.zero,
+      fadeOutDuration: Duration.zero,
+      placeholder: (_, __) => indicator,
+      errorWidget: (_, __, ___) => indicator,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final candidates = ViewerMediaSource.chainForPost(_post, widget.quality)
@@ -269,6 +322,21 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
         widget.apiType == BooruApiType.sankaku && isUrlExpiredOrExpiring(poster)
             ? null
             : poster;
+    final thumbnail = ViewerMediaSource.thumbnailUrlForPost(_post);
+    final previewUrl = thumbnail == url ||
+            _failedUrls.contains(thumbnail) ||
+            (widget.apiType == BooruApiType.sankaku &&
+                isUrlExpiredOrExpiring(thumbnail))
+        ? null
+        : thumbnail;
+    final posterCacheKey = posterUrl == null
+        ? null
+        : _imageProvider(
+                posterUrl,
+                posterUrl == thumbnail
+                    ? MediaVariant.thumbnail
+                    : MediaVariant.sample)
+            .cacheKey;
     if (expired &&
         widget.active &&
         !_refreshing &&
@@ -290,9 +358,10 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
       media = source.isVideo
           ? ViewerVideoLoading(
               posterUrl: posterUrl,
+              posterCacheKey: posterCacheKey,
               apiType: widget.apiType,
               baseUrl: widget.baseUrl)
-          : const Center(child: CircularProgressIndicator());
+          : _imageLoading(previewUrl);
     } else if (url == null || expired) {
       media = _error(context, source.variant);
     } else if (source.isVideo) {
@@ -303,6 +372,7 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
               apiType: widget.apiType,
               baseUrl: widget.baseUrl,
               posterUrl: posterUrl,
+              posterCacheKey: posterCacheKey,
               lifecycle: widget.videoLifecycle,
               routeCovered: widget.routeCovered,
               initialPosition: _lastVideoPosition,
@@ -318,30 +388,21 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
       media = LayoutBuilder(builder: (context, constraints) {
         // Samples decode near the viewport. Originals retain their full detail
         // only after explicit selection. GIF uses the same animated image codec.
-        final decodeWidth =
-            (constraints.maxWidth * MediaQuery.devicePixelRatioOf(context))
-                .round()
-                .clamp(1, 4096);
+        final provider = _imageProvider(url, source.variant);
         final image = CachedNetworkImage(
           key: ValueKey('$url:$_retry'),
           imageUrl: url,
-          httpHeaders: buildMediaRequestHeaders(
-              apiType: widget.apiType, baseUrl: widget.baseUrl, mediaUrl: url),
-          cacheKey: widget.apiType == BooruApiType.sankaku
-              ? SankakuMediaRefreshService.buildStableMediaCacheKey(
-                  profileId: widget.profileId,
-                  postId: _post.postId,
-                  variant: source.variant)
-              : null,
-          memCacheWidth:
-              widget.quality == ViewerQuality.sample ? decodeWidth : null,
+          httpHeaders: provider.headers,
+          cacheKey: provider.cacheKey,
+          memCacheWidth: viewerImageDecodeWidth(
+              context, constraints.maxWidth, widget.quality),
           fit: BoxFit.contain,
           fadeInDuration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
               : const Duration(milliseconds: 120),
           fadeOutDuration: Duration.zero,
-          progressIndicatorBuilder: (_, __, progress) => Center(
-              child: CircularProgressIndicator(value: progress.progress)),
+          progressIndicatorBuilder: (_, __, progress) =>
+              _imageLoading(previewUrl, progress: progress.progress),
           errorWidget: (context, _, error) {
             _mediaError(source.variant, url, error);
             return _error(context, source.variant);

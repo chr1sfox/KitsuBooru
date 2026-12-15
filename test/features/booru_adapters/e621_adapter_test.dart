@@ -146,7 +146,7 @@ void main() {
               'rating': 's',
               'tags': <String, dynamic>{
                 'general': <String>['solo', 'forest'],
-                'artist': <String>['artist_fox'],
+                'artist': <String>['artist\t fox'],
                 'character': <String>['kitsu_chan'],
                 'copyright': <String>['original'],
                 'species': <String>['canid', 'fox'],
@@ -235,7 +235,7 @@ void main() {
           },
           <String, dynamic>{
             'id': 2,
-            'name': 'fox_lore',
+            'name': 'fox  lore',
             'post_count': 120,
             'category': 8,
           },
@@ -261,6 +261,7 @@ void main() {
       expect(full[0].name, 'fox');
       expect(full[0].category, TagCategory.species);
       expect(full[0].antecedentName, 'vulpes');
+      expect(full[1].name, 'fox_lore');
       expect(full[1].category, TagCategory.lore);
     });
 
@@ -362,7 +363,7 @@ void main() {
               'pools': <int>[777],
               'rating': 's',
               'sources': <String>['https://example.invalid/art/6900099'],
-              'tags': <String>['fox', 'solo', 'forest', 'fox'],
+              'tags': <String>['fox', 'solo', 'pine forest', 'pine_forest'],
             },
             <String, dynamic>{
               'id': 6900100,
@@ -536,7 +537,7 @@ void main() {
           <String>['6900100', '6900099']);
       expect(poolPosts.first.thumbnailUrl,
           'https://static1.e621.net/data/preview/22/22/6900100.webp');
-      expect(poolPosts.last.tags, <String>['fox', 'solo', 'forest']);
+      expect(poolPosts.last.tags, <String>['fox', 'solo', 'pine_forest']);
       expect(poolPosts.last.hasChildren, isTrue);
       expect(poolPosts.last.score, 116);
     });

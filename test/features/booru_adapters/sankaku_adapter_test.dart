@@ -705,6 +705,125 @@ void main() {
       expect(calls, 2);
     });
 
+    test('searches legacy tag tokens and follows a cursor on an unparsed page',
+        () async {
+      final http = _RecordingHttpClientAdapter((options) async {
+        switch (options.uri.queryParameters['next']) {
+          case null:
+            return _jsonResponse({
+              'meta': {'next': 'synthetic-next'},
+              'data': [
+                {'status': 'deleted'},
+              ],
+            });
+          case 'synthetic-next':
+            return _jsonResponse({
+              'meta': {'next': 'synthetic-last'},
+              'data': [],
+            });
+          case 'synthetic-last':
+            return _jsonResponse({
+              'meta': {'next': ' '},
+              'data': [
+                {'id': 'TestHash0a1', 'status': 'deleted'},
+                {'id': 42, 'is_premium': true},
+              ],
+            });
+          default:
+            throw StateError('Unexpected cursor');
+        }
+      });
+      final dio = KitsuHttpClient.createDio(httpClientAdapter: http);
+      addTearDown(dio.close);
+      final adapter = SankakuAdapter(
+          BooruAdapterDependencies(siteContext: chanSiteContext, dio: dio));
+      const tags = [' Example  Artist\t(Studio) ', '-Extra Tag'];
+
+      final first = await adapter.fetchPosts(
+          const FeedPageRequest(tags: tags, limit: 2));
+      expect(first.posts, isEmpty);
+      expect(first.rawPostCount, 1);
+      expect(first.hasMore, isTrue);
+      expect(first.nextCursor, 'synthetic-next');
+
+      final empty = await adapter.fetchPosts(
+          FeedPageRequest(tags: tags, limit: 2, cursor: first.nextCursor));
+      expect(empty.posts, isEmpty);
+      expect(empty.rawPostCount, 0);
+      expect(empty.hasMore, isTrue);
+      expect(empty.nextCursor, 'synthetic-last');
+
+      final last = await adapter.fetchPosts(
+          FeedPageRequest(tags: tags, limit: 2, cursor: empty.nextCursor));
+      expect(last.posts.map((post) => post.postId), ['TestHash0a1', '42']);
+      expect(last.rawPostCount, 2);
+      expect(last.hasMore, isFalse);
+      expect(last.nextCursor, isNull);
+      for (final request in http.recordedRequests) {
+        expect(request.uri.path, '/posts/keyset');
+        expect(request.uri.queryParameters['lang'], 'en');
+        expect(request.uri.queryParameters['tags'],
+            'Example_Artist_(Studio) -Extra_Tag');
+      }
+    });
+
+    test('a full legacy list without a next cursor cannot continue', () async {
+      final dio = KitsuHttpClient.createDio(
+        httpClientAdapter: _RecordingHttpClientAdapter(
+          (_) async => _jsonResponse([{'id': 42}]),
+        ),
+      );
+      addTearDown(dio.close);
+      final adapter = SankakuAdapter(
+          BooruAdapterDependencies(siteContext: chanSiteContext, dio: dio));
+
+      final page = await adapter.fetchPosts(const FeedPageRequest(limit: 1));
+      expect(page.posts.single.postId, '42');
+      expect(page.rawPostCount, 1);
+      expect(page.nextCursor, isNull);
+      expect(page.hasMore, isFalse);
+    });
+
+    test('keeps canonical tag tokens and legacy display category keys',
+        () async {
+      final dio = KitsuHttpClient.createDio(
+        httpClientAdapter: _RecordingHttpClientAdapter((_) async {
+          return _jsonResponse({
+            'id': 'TestHash0a1',
+            'tags': [
+              {
+                'tagName': 'example_artist_(studio)',
+                'name': 'Example Artist (Studio)',
+                'type': 1,
+              },
+              {'name': 'Fantasy\t\tWorld', 'tagName': ' ', 'type': 3},
+              {'tagName': 'canonical_only', 'type': 4},
+              ' string  tag ',
+              {'name': ' ', 'tagName': ''},
+            ],
+          });
+        }),
+      );
+      addTearDown(dio.close);
+      final adapter = SankakuAdapter(
+          BooruAdapterDependencies(siteContext: chanSiteContext, dio: dio));
+      final post = (await adapter.fetchPostById('TestHash0a1'))!;
+
+      expect(post.tags, [
+        'example_artist_(studio)',
+        'Fantasy_World',
+        'canonical_only',
+        'string_tag',
+      ]);
+      expect(post.tagCategories, {
+        'example_artist_(studio)': TagCategory.artist,
+        'Example Artist (Studio)': TagCategory.artist,
+        'Fantasy_World': TagCategory.copyright,
+        'Fantasy\t\tWorld': TagCategory.copyright,
+        'canonical_only': TagCategory.character,
+      });
+    });
+
     test('API v2 upgrades numeric lookup and refreshed source URLs', () async {
       final http = _RecordingHttpClientAdapter((options) async {
         expect(options.uri.path, '/posts/123456');
@@ -1085,10 +1204,13 @@ void main() {
           },
           <String, dynamic>{
             'id': 11,
-            'name': 'kitsune_artist',
+            'tagName': 'kitsune_artist',
+            'name': 'Kitsune Artist',
             'type': 1,
             'count': 150,
           },
+          <String, dynamic>{'name': 'Kitsune\t  Spirit', 'tagName': ''},
+          <String, dynamic>{'tag': ' kitsune  lore '},
         ]);
       });
 
@@ -1098,7 +1220,8 @@ void main() {
       );
 
       final suggestions = await adapter.autocompleteTags('kits', limit: 10);
-      expect(suggestions, hasLength(2));
+      expect(suggestions.map((suggestion) => suggestion.name),
+          ['kitsune', 'kitsune_artist', 'Kitsune_Spirit', 'kitsune_lore']);
       expect(suggestions[0].name, 'kitsune');
       expect(suggestions[0].postCount, 4200);
       expect(suggestions[0].category, TagCategory.general);

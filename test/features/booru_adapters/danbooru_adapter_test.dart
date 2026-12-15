@@ -271,8 +271,7 @@ void main() {
           },
           <String, dynamic>{
             'type': 'tag',
-            'label': 'artist_demo',
-            'value': 'artist_demo',
+            'label': 'artist\t demo',
             'category': 1,
             'post_count': 412,
           },
@@ -293,6 +292,7 @@ void main() {
       expect(list[0].postCount, 88000);
       expect(list[0].category, TagCategory.general);
       expect(list[0].antecedentName, 'kitsune');
+      expect(list[1].name, 'artist_demo');
       expect(list[1].category, TagCategory.artist);
     });
 
