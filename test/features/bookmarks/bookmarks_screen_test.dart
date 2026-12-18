@@ -1362,4 +1362,74 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(BookmarkScreenTile), findsNWidgets(3));
   });
+
+  testWidgets(
+      'non-Sankaku bookmark controller refreshes failed media via adapter and persists to SQLite',
+      (tester) async {
+    useNoIoMediaCache();
+    final db2 = KitsuDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db2.close);
+    final srv = await db2.serversDao.insertServer(ServersCompanion.insert(
+      name: 'Danbooru',
+      baseUrl: 'https://danbooru.donmai.us',
+      apiType: BooruApiType.danbooru,
+    ));
+    final prof = await db2.profilesDao.insertProfile(ProfilesCompanion.insert(
+      serverId: srv,
+      name: 'Default',
+    ));
+    final bId = await db2.bookmarksDao.insertBookmark(BookmarksCompanion.insert(
+      profileId: prof,
+      postId: '501',
+      tagsJson: const Value('["1girl"]'),
+      cachedThumbnailUrl:
+          const Value('https://cdn.example.test/old-501-thumb.jpg'),
+      cachedSampleUrl:
+          const Value('https://cdn.example.test/old-501-sample.jpg'),
+      cachedOriginalUrl:
+          const Value('https://cdn.example.test/old-501-orig.jpg'),
+    ));
+    final adapter = _FixedRefreshAdapter(const RefreshedPostMedia(
+      postId: '501',
+      thumbnailUrl: 'https://cdn.example.test/new-501-thumb.jpg',
+      sampleUrl: 'https://cdn.example.test/new-501-sample.jpg',
+      originalUrl: 'https://cdn.example.test/new-501-orig.png',
+    ));
+    final container = ProviderContainer(overrides: [
+      kitsuDatabaseProvider.overrideWithValue(db2),
+      booruAdapterForProfileProvider.overrideWith((ref, id) async => adapter),
+      bookmarkMediaCacheEvictorProvider.overrideWithValue((_) async {}),
+    ]);
+    addTearDown(container.dispose);
+
+    final initial = await container.read(bookmarksControllerProvider.future);
+    expect(initial.entries, hasLength(1));
+
+    await container
+        .read(bookmarksControllerProvider.notifier)
+        .refreshExpiredMediaForBookmark(initial.entries.first,
+            afterLoadError: true);
+
+    expect(adapter.refreshCalls, 1);
+    final updatedRow = await db2.bookmarksDao.getBookmarkById(bId);
+    expect(updatedRow!.cachedSampleUrl,
+        'https://cdn.example.test/new-501-sample.jpg');
+    final latest = container.read(bookmarksControllerProvider).requireValue;
+    expect(latest.media[(prof, '501')]?.resolution?.isSuccess, isTrue);
+    expect(latest.entries.first.bookmark.cachedThumbnailUrl,
+        'https://cdn.example.test/new-501-thumb.jpg');
+  });
+}
+
+class _FixedRefreshAdapter extends FakeAdapter {
+  _FixedRefreshAdapter(this.media) : super(200);
+  final RefreshedPostMedia media;
+  int refreshCalls = 0;
+
+  @override
+  Future<RefreshedPostMedia> refreshPostMedia(String postId,
+      {cancelToken}) async {
+    refreshCalls++;
+    return media;
+  }
 }

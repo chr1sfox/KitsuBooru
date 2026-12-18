@@ -16,7 +16,7 @@ import 'package:kitsu/features/feed/providers/feed_actions_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+import 'package:kitsu/features/feed/presentation/grid_scroll_position.dart';
 import 'package:kitsu/features/settings/settings.dart';
 import 'package:kitsu/core/booru/booru.dart';
 import 'package:kitsu/core/database/database.dart';
@@ -229,8 +229,9 @@ void main() {
         adapter: WidgetTestAdapter(posts: syntheticPosts(50)));
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byKey(const Key('hidden-counter')), findsNothing);
-    expect(find.byKey(const Key('masonry-feed')), findsOneWidget);
-    expect(find.byType(SliverMasonryGrid), findsOneWidget);
+    final grid =
+        tester.widget<SliverGrid>(find.byKey(const Key('masonry-feed')));
+    expect(grid.gridDelegate, isA<MasonrySliverGridDelegate>());
     await tester.tap(find.byKey(const Key('filter-display')));
     await tester.pumpAndSettle();
     final sheetScrollable = find.descendant(
@@ -253,10 +254,10 @@ void main() {
     await flushUi(tester);
     app.container.read(appRouterProvider).pop();
     await tester.pumpAndSettle();
-    final grid =
+    final regularGrid =
         tester.widget<SliverGrid>(find.byKey(const Key('regular-feed')));
     expect(
-        (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
+        (regularGrid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
             .crossAxisCount,
         4);
     final scrollView =

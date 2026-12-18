@@ -2,13 +2,13 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:kitsu/core/booru/booru.dart';
 import 'package:kitsu/core/models/models.dart';
 import 'package:kitsu/features/booru_adapters/booru_adapters.dart';
 import 'package:kitsu/features/feed/feed.dart';
+import 'package:kitsu/features/feed/presentation/grid_scroll_position.dart';
 import 'package:kitsu/features/feed/presentation/post_grid_card.dart';
 import 'package:kitsu/features/feed/presentation/post_info_sheet.dart';
 import 'package:kitsu/features/search/search.dart';
@@ -93,8 +93,9 @@ void main() {
             .cardSpacing,
         9);
     expect(
-        tester
-            .widget<SliverMasonryGrid>(find.byKey(const Key('masonry-feed')))
+        (tester
+                .widget<SliverGrid>(find.byKey(const Key('masonry-feed')))
+                .gridDelegate as MasonrySliverGridDelegate)
             .mainAxisSpacing,
         9);
   });
@@ -301,5 +302,44 @@ void main() {
     await systemBack(tester);
     expect(app.state.viewedPostIds, containsAll(['1000', '999']),
         reason: 'first visible=${app.state.visiblePosts.first.postId}');
+  });
+
+  testWidgets(
+      'deep masonry scroll builds only visible cards and preserves exact column X and card Y on front trim',
+      (tester) async {
+    final posts = [
+      for (var i = 0; i < 400; i++)
+        BooruPost(
+          postId: '${1000 - i}',
+          width: 300,
+          height: i.isEven ? 300 : 480,
+          rating: PostRating.general,
+        ),
+    ];
+    final app = await boot(tester, adapter: WidgetTestAdapter(posts: posts));
+    final scroll = tester
+        .widget<CustomScrollView>(find.byKey(const Key('feed-scroll')))
+        .controller!;
+    scroll.jumpTo(scroll.position.maxScrollExtent - 600);
+    await flushUi(tester);
+
+    // Leading index-0 card must NOT be built when viewport is scrolled deep down.
+    expect(find.byKey(const ValueKey('post-1000')), findsNothing);
+    final visibleCards =
+        tester.widgetList<PostGridCard>(find.byType(PostGridCard)).toList();
+    expect(visibleCards, isNotEmpty);
+    final targetPostId = visibleCards.first.post.postId;
+    final targetFinder = find.byKey(ValueKey('post-$targetPostId'));
+    final beforeRect = tester.getRect(targetFinder);
+    final beforeOffset = scroll.offset;
+
+    expect(app.controller.trimRetainedPosts(maxPosts: 150), 250);
+    await flushUi(tester);
+
+    expect(app.state.rawPosts, hasLength(150));
+    expect(scroll.offset, lessThan(beforeOffset));
+    final afterRect = tester.getRect(targetFinder);
+    expect(afterRect.left, closeTo(beforeRect.left, 0.5));
+    expect(afterRect.top, closeTo(beforeRect.top, 1.5));
   });
 }

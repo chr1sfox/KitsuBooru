@@ -1,11 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:kitsu/core/booru/booru.dart';
 import 'package:kitsu/core/database/kitsu_database.dart';
 import 'package:kitsu/features/blacklist/blacklist.dart';
 import 'package:kitsu/features/bookmarks/bookmarks.dart';
+import 'package:kitsu/features/feed/presentation/grid_scroll_position.dart';
 import 'package:kitsu/features/feed/presentation/post_grid_card.dart';
 import 'package:kitsu/features/feed/providers/feed_actions_provider.dart';
 import 'package:kitsu/features/settings/settings.dart';
@@ -55,10 +55,9 @@ void main() {
       await tester.runAsync(() => global.updateFeed(
           (base) => FeedSettingsOverrides(columnCount: count).applyTo(base)));
       await flushUi(tester);
-      final grid = tester
-          .widget<SliverMasonryGrid>(find.byKey(const Key('masonry-feed')));
-      final delegate =
-          grid.gridDelegate as SliverSimpleGridDelegateWithFixedCrossAxisCount;
+      final grid =
+          tester.widget<SliverGrid>(find.byKey(const Key('masonry-feed')));
+      final delegate = grid.gridDelegate as MasonrySliverGridDelegate;
       final layers = c.read(settingsLayersProvider(app.profileId)).requireValue;
       expect(
           c

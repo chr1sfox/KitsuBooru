@@ -501,18 +501,20 @@ class FeedController extends StateNotifier<FeedState> {
       final basePosts =
           replacingFirstPage ? const <BooruPost>[] : state.rawPosts;
       final previousCursor = replacingFirstPage ? null : state.nextCursor;
-      final filter =
-          (_runtimePostFilter ?? _postFilter)(basePosts + page.posts);
       var hasMore = page.hasMore;
       var nextCursor = page.nextCursor;
       var nextPage = page.nextPage;
       var loopGuard = replacingFirstPage ? false : state.stoppedByLoopGuard;
 
       if (_gelbooruPaginator != null) {
-        final outcome = _gelbooruPaginator!.consumePage(page, filter: (post) {
-          return filter.visiblePosts
-              .any((candidate) => candidate.postId == post.postId);
-        });
+        final visiblePageIds = _computeFilter(page.posts)
+            .visiblePosts
+            .map((post) => post.postId)
+            .toSet();
+        final outcome = _gelbooruPaginator!.consumePage(
+          page,
+          filter: (post) => visiblePageIds.contains(post.postId),
+        );
         hasMore = outcome.hasMore;
         nextCursor = outcome.nextCursor?.toString();
         nextPage = _gelbooruPaginator!.nextPage;
@@ -544,9 +546,24 @@ class FeedController extends StateNotifier<FeedState> {
       }
       final mergedRaw =
           List<BooruPost>.unmodifiable(_mergeUnique(basePosts, page.posts));
-      final filtered = _computeFilter(mergedRaw);
-      final next = state.copyWith(
-        rawPosts: mergedRaw,
+      final limit = retainedPostLimit;
+      final List<BooruPost> retained;
+      var trimmed = false;
+      var keepAnchor = false;
+      if (limit != null && mergedRaw.length > limit && mergedRaw.isNotEmpty) {
+        final removed = limit <= 0 ? mergedRaw.length : mergedRaw.length - limit;
+        retained = List<BooruPost>.unmodifiable(mergedRaw.skip(removed));
+        _trimmedFrontCount += removed;
+        _trimRevision++;
+        trimmed = true;
+        keepAnchor = !replacingFirstPage &&
+            retained.any((post) => post.postId == state.anchorPostId);
+      } else {
+        retained = mergedRaw;
+      }
+      final filtered = _computeFilter(retained);
+      state = state.copyWith(
+        rawPosts: retained,
         visiblePosts: filtered.visiblePosts,
         hiddenPosts: filtered.hiddenPosts,
         uniqueHiddenCount: filtered.uniqueHiddenCount,
@@ -557,16 +574,19 @@ class FeedController extends StateNotifier<FeedState> {
         clearNextCursor: nextCursor == null,
         nextPage: nextPage ??
             (page.rawPostCount > 0 ? request.page + 1 : request.page),
-        clearAnchorPostId: replacingFirstPage,
-        scrollOffset: replacingFirstPage ? 0 : state.scrollOffset,
+        anchorPostId: trimmed
+            ? (keepAnchor ? state.anchorPostId : retained.firstOrNull?.postId)
+            : state.anchorPostId,
+        clearAnchorPostId:
+            trimmed ? retained.isEmpty : replacingFirstPage,
+        scrollOffset: replacingFirstPage
+            ? 0
+            : (trimmed ? (keepAnchor ? state.scrollOffset : 0) : state.scrollOffset),
         stoppedByLoopGuard: loopGuard,
         autoSkipStoppedByLimit: false,
         clearError: true,
       );
-      final limit = retainedPostLimit;
-      state = limit == null ? next : _retainPosts(next, limit);
       fetchedPages++;
-      await saveSession();
 
       final rawCount = page.rawPostCount;
       final visibleCount = _visibleCountForPage(page.posts);
@@ -575,6 +595,10 @@ class FeedController extends StateNotifier<FeedState> {
       shouldContinue =
           state.hasMore && heavilyFiltered && autoSkipped < maxAutoSkipPages;
       if (shouldContinue) autoSkipped++;
+    }
+
+    if (_isCurrent(token) && fetchedPages > 0) {
+      await saveSession();
     }
 
     if (stoppedOnFilteredPage &&

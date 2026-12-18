@@ -37,6 +37,15 @@ Map<String, String> buildMediaRequestHeaders({
   };
   final refererHost = Uri.tryParse(referer ?? '')?.host.toLowerCase();
   final mediaHost = Uri.tryParse(mediaUrl ?? '')?.host.toLowerCase();
+  if ((apiType == BooruApiType.gelbooru ||
+          apiType == BooruApiType.gelbooruV2) &&
+      refererHost != null &&
+      refererHost.startsWith('api.') &&
+      refererHost.length > 4 &&
+      mediaHost != refererHost) {
+    final parsed = Uri.parse(referer!);
+    referer = parsed.replace(host: refererHost.substring(4)).toString();
+  }
   if (apiType == BooruApiType.zerochan && refererHost == 'zerochan.net') {
     referer = defaults[BooruApiType.zerochan];
   }

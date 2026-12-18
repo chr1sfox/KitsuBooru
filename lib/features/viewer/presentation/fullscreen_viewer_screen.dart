@@ -1137,6 +1137,7 @@ class _FullscreenViewerScreenState
                             _quality[item.postId] ?? settings.defaultQuality,
                         active: index == _index,
                         routeCovered: routeCovered,
+                        overlayVisible: _overlay,
                         settings: settings,
                         labels: widget.labels,
                         videoLifecycle: _videos,
@@ -1208,107 +1209,123 @@ class _FullscreenViewerScreenState
                           ])))),
               Align(
                 alignment: Alignment.bottomCenter,
-                child: SafeArea(
-                  top: false,
-                  minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 360),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(28),
-                      child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                          child: Material(
-                              key: const Key('viewer-bottom-overlay'),
-                              color: colors.scrim.withOpacity(.64),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(28),
-                                side: BorderSide(
-                                    color: dockForeground.withOpacity(.18)),
-                              ),
-                              child: IconButtonTheme(
-                                  data: IconButtonThemeData(
-                                      style: IconButton.styleFrom(
-                                    foregroundColor: dockForeground,
-                                    disabledForegroundColor:
-                                        dockForeground.withOpacity(.38),
-                                  )),
-                                  child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 8, vertical: 4),
-                                      child: Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceEvenly,
-                                          children: [
-                                            IconButton(
-                                                key: const Key(
-                                                    'viewer-bookmark'),
-                                                tooltip: l.bookmarkToggle,
-                                                onPressed:
-                                                    widget.args.onToggleBookmark ==
-                                                                null ||
-                                                            _bookmarkPending
-                                                                .contains(
-                                                                    post.postId)
-                                                        ? null
-                                                        : () => _bookmark(post),
-                                                icon: Icon(_isBookmarked(post)
-                                                    ? Icons.bookmark_rounded
-                                                    : Icons
-                                                        .bookmark_border_rounded)),
-                                            IconButton(
-                                                key: const Key(
-                                                    'viewer-download'),
-                                                tooltip: widget
-                                                    .labels.downloadOriginal,
-                                                onPressed: _canDownload
-                                                    ? () => _download(post)
-                                                    : null,
-                                                icon: const Icon(
-                                                    Icons.download_rounded)),
-                                            IconButton(
-                                                key: const Key(
-                                                    'viewer-open-source'),
-                                                tooltip:
-                                                    widget.labels.openSource,
-                                                onPressed: (source == null ||
-                                                            source.isEmpty) &&
-                                                        !_needsPostPageResolution(
-                                                            post)
-                                                    ? null
-                                                    : () => _run(() async {
-                                                          final url =
+                child: Builder(builder: (context) {
+                  final isLandscape = MediaQuery.sizeOf(context).width >
+                      MediaQuery.sizeOf(context).height;
+                  return SafeArea(
+                    top: false,
+                    minimum: EdgeInsets.fromLTRB(
+                        16, 0, 16, isLandscape ? 6 : 12),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 360),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(28),
+                        child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                            child: Material(
+                                key: const Key('viewer-bottom-overlay'),
+                                color: colors.scrim.withOpacity(.64),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(28),
+                                  side: BorderSide(
+                                      color: dockForeground.withOpacity(.18)),
+                                ),
+                                child: IconButtonTheme(
+                                    data: IconButtonThemeData(
+                                        style: IconButton.styleFrom(
+                                      foregroundColor: dockForeground,
+                                      disabledForegroundColor:
+                                          dockForeground.withOpacity(.38),
+                                      fixedSize: isLandscape
+                                          ? const Size(40, 40)
+                                          : null,
+                                      padding:
+                                          isLandscape ? EdgeInsets.zero : null,
+                                      tapTargetSize: isLandscape
+                                          ? MaterialTapTargetSize.shrinkWrap
+                                          : null,
+                                    )),
+                                    child: Padding(
+                                        padding: EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: isLandscape ? 0 : 4),
+                                        child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceEvenly,
+                                            children: [
+                                              IconButton(
+                                                  key: const Key(
+                                                      'viewer-bookmark'),
+                                                  tooltip: l.bookmarkToggle,
+                                                  onPressed: widget.args
+                                                                  .onToggleBookmark ==
+                                                              null ||
+                                                          _bookmarkPending
+                                                              .contains(
+                                                                  post.postId)
+                                                      ? null
+                                                      : () => _bookmark(post),
+                                                  icon: Icon(_isBookmarked(post)
+                                                      ? Icons.bookmark_rounded
+                                                      : Icons
+                                                          .bookmark_border_rounded)),
+                                              IconButton(
+                                                  key: const Key(
+                                                      'viewer-download'),
+                                                  tooltip: widget
+                                                      .labels.downloadOriginal,
+                                                  onPressed: _canDownload
+                                                      ? () => _download(post)
+                                                      : null,
+                                                  icon: const Icon(
+                                                      Icons.download_rounded)),
+                                              IconButton(
+                                                  key: const Key(
+                                                      'viewer-open-source'),
+                                                  tooltip:
+                                                      widget.labels.openSource,
+                                                  onPressed: (source == null ||
+                                                              source.isEmpty) &&
+                                                          !_needsPostPageResolution(
+                                                              post)
+                                                      ? null
+                                                      : () => _run(() async {
+                                                            final url =
+                                                                await _resolvePostPageUrl(
+                                                                    post);
+                                                            if (url != null &&
+                                                                url.isNotEmpty) {
+                                                              await external
+                                                                  .openExternalUrl(
+                                                                      url);
+                                                            }
+                                                          }),
+                                                  icon: const Icon(Icons
+                                                      .open_in_new_rounded)),
+                                              IconButton(
+                                                  key:
+                                                      const Key('viewer-share'),
+                                                  tooltip: widget.labels.share,
+                                                  onPressed: () => _run(() async =>
+                                                      external.sharePost(
+                                                          text: post.postId,
+                                                          url:
                                                               await _resolvePostPageUrl(
-                                                                  post);
-                                                          if (url != null &&
-                                                              url.isNotEmpty) {
-                                                            await external
-                                                                .openExternalUrl(
-                                                                    url);
-                                                          }
-                                                        }),
-                                                icon: const Icon(
-                                                    Icons.open_in_new_rounded)),
-                                            IconButton(
-                                                key: const Key('viewer-share'),
-                                                tooltip: widget.labels.share,
-                                                onPressed: () => _run(() async =>
-                                                    external.sharePost(
-                                                        text: post.postId,
-                                                        url:
-                                                            await _resolvePostPageUrl(
-                                                                post))),
-                                                icon: const Icon(
-                                                    Icons.share_rounded)),
-                                            IconButton(
-                                                key: const Key('viewer-info'),
-                                                tooltip: l.postInfo,
-                                                onPressed: () => _info(post),
-                                                icon: const Icon(Icons
-                                                    .info_outline_rounded)),
-                                          ]))))),
+                                                                  post))),
+                                                  icon: const Icon(
+                                                      Icons.share_rounded)),
+                                              IconButton(
+                                                  key:
+                                                      const Key('viewer-info'),
+                                                  tooltip: l.postInfo,
+                                                  onPressed: () => _info(post),
+                                                  icon: const Icon(Icons
+                                                      .info_outline_rounded)),
+                                            ]))))),
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                }),
               ),
             ],
           ]),

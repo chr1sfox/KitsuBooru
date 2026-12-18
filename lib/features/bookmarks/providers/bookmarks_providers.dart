@@ -9,6 +9,7 @@ import '../../../core/booru/booru.dart';
 import '../../../core/database/kitsu_database.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/models/booru_api_type.dart';
+import '../../../core/network/network.dart';
 import '../../blacklist/blacklist.dart';
 import '../../booru_adapters/providers/booru_adapter_providers.dart';
 import '../../booru_adapters/sankaku/sankaku_media_refresh_service.dart';
@@ -656,9 +657,13 @@ class BookmarksController extends AsyncNotifier<BookmarksState> {
 
   Future<void> refreshExpiredMediaForBookmark(BookmarkEntry entry,
       {bool afterLoadError = false, bool forceRefresh = false}) async {
-    if (entry.apiType != BooruApiType.sankaku) return;
     final bookmark = entry.bookmark;
     final key = (bookmark.profileId, bookmark.postId);
+    if (entry.apiType != BooruApiType.sankaku) {
+      if (!afterLoadError && !forceRefresh) return;
+      await _refreshNonSankakuBookmarkMedia(entry, forceRefresh: forceRefresh);
+      return;
+    }
     void updateMedia(BookmarkMediaState media) {
       final current = state.valueOrNull;
       if (current != null) {
@@ -722,6 +727,131 @@ class BookmarksController extends AsyncNotifier<BookmarksState> {
       } else {
         updateMedia(BookmarkMediaState(resolution: result));
       }
+    } catch (_) {
+      updateMedia(BookmarkMediaState(
+          resolution: SankakuMediaResolution(
+              profileId: bookmark.profileId,
+              postId: bookmark.postId,
+              status: SankakuMediaResolutionStatus.networkError)));
+    } finally {
+      await Future<void>.microtask(() {});
+      _activeMediaRefreshes--;
+    }
+  }
+
+  Future<void> _refreshNonSankakuBookmarkMedia(
+    BookmarkEntry entry, {
+    required bool forceRefresh,
+  }) async {
+    final bookmark = entry.bookmark;
+    final key = (bookmark.profileId, bookmark.postId);
+    void updateMedia(BookmarkMediaState media) {
+      final current = state.valueOrNull;
+      if (current != null) {
+        state =
+            AsyncData(current.copyWith(media: {...current.media, key: media}));
+      }
+    }
+
+    if (state.valueOrNull?.media[key]?.loading == true) return;
+    updateMedia(const BookmarkMediaState(loading: true));
+    _activeMediaRefreshes++;
+    try {
+      if (forceRefresh) {
+        final evict = ref.read(bookmarkMediaCacheEvictorProvider);
+        for (final rawUrl in [
+          bookmark.cachedThumbnailUrl,
+          bookmark.cachedSampleUrl,
+          bookmark.cachedOriginalUrl,
+        ]) {
+          final url = BookmarkEntry.secureUrl(rawUrl);
+          if (url != null) await evict(url);
+        }
+      }
+      final adapter = await ref
+          .read(booruAdapterForProfileProvider(bookmark.profileId).future);
+      final refreshed = await adapter.refreshPostMedia(bookmark.postId);
+      final hasAnyUrl = [
+        refreshed.thumbnailUrl,
+        refreshed.sampleUrl,
+        refreshed.originalUrl,
+      ].any((u) => BookmarkEntry.secureUrl(u) != null);
+
+      if (refreshed.requiresAuth && !hasAnyUrl) {
+        updateMedia(BookmarkMediaState(
+            resolution: SankakuMediaResolution(
+                profileId: bookmark.profileId,
+                postId: bookmark.postId,
+                status: SankakuMediaResolutionStatus.authRequired)));
+        return;
+      }
+      if (refreshed.isDeleted || !hasAnyUrl) {
+        updateMedia(BookmarkMediaState(
+            resolution: SankakuMediaResolution(
+                profileId: bookmark.profileId,
+                postId: bookmark.postId,
+                status: SankakuMediaResolutionStatus.deletedOrUnavailable)));
+        return;
+      }
+
+      await ref.read(bookmarksDaoProvider).updateCachedUrls(
+            profileId: bookmark.profileId,
+            postId: bookmark.postId,
+            sourceUrl: refreshed.sourceUrl,
+            thumbnailUrl: refreshed.thumbnailUrl,
+            sampleUrl: refreshed.sampleUrl,
+            originalUrl: refreshed.originalUrl,
+          );
+      final updated =
+          await ref.read(bookmarksDaoProvider).getBookmarkById(bookmark.id);
+      final resolution = SankakuMediaResolution(
+        profileId: bookmark.profileId,
+        postId: bookmark.postId,
+        status: SankakuMediaResolutionStatus.refreshed,
+        sourceUrl: refreshed.sourceUrl,
+        thumbnailUrl: refreshed.thumbnailUrl,
+        sampleUrl: refreshed.sampleUrl,
+        originalUrl: refreshed.originalUrl,
+        expiresAt: refreshed.expiresAt,
+      );
+      final current = state.valueOrNull;
+      if (current != null) {
+        state = AsyncData(current.copyWith(media: {
+          ...current.media,
+          key: BookmarkMediaState(resolution: resolution),
+        }, entries: [
+          for (final e in current.entries)
+            if (updated != null && e.bookmark.id == updated.id)
+              BookmarkEntry(
+                bookmark: updated,
+                apiType: e.apiType,
+                serverName: e.serverName,
+                serverBaseUrl: e.serverBaseUrl,
+                profileName: e.profileName,
+                folderIds: e.folderIds,
+              )
+            else
+              e,
+        ]));
+      }
+    } on KitsuNetworkException catch (error) {
+      final status = switch (error.code) {
+        NetworkErrorCode.unauthorized ||
+        NetworkErrorCode.expiredToken ||
+        NetworkErrorCode.forbidden =>
+          SankakuMediaResolutionStatus.authRequired,
+        NetworkErrorCode.rateLimited =>
+          SankakuMediaResolutionStatus.rateLimited,
+        NetworkErrorCode.postDeleted ||
+        NetworkErrorCode.notFound =>
+          SankakuMediaResolutionStatus.deletedOrUnavailable,
+        _ => SankakuMediaResolutionStatus.networkError,
+      };
+      updateMedia(BookmarkMediaState(
+          resolution: SankakuMediaResolution(
+              profileId: bookmark.profileId,
+              postId: bookmark.postId,
+              status: status)));
     } catch (_) {
       updateMedia(BookmarkMediaState(
           resolution: SankakuMediaResolution(

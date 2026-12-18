@@ -101,4 +101,29 @@ void main() {
       });
     }
   });
+
+  test('Gelbooru and Gelbooru V2 strip api. prefix from CDN Referer origin',
+      () {
+    for (final caseData in [
+      (
+        type: BooruApiType.gelbooru,
+        base: 'https://api.gelbooru.com',
+        media: 'https://img3.gelbooru.com/images/synthetic.jpg',
+        expected: 'https://gelbooru.com/',
+      ),
+      (
+        type: BooruApiType.gelbooruV2,
+        base: 'https://api.rule34.xxx',
+        media: 'https://wimg.rule34.xxx/images/synthetic.jpg',
+        expected: 'https://rule34.xxx/',
+      ),
+    ]) {
+      final headers = buildMediaRequestHeaders(
+        apiType: caseData.type,
+        baseUrl: caseData.base,
+        mediaUrl: caseData.media,
+      );
+      expect(headers['Referer'], caseData.expected);
+    }
+  });
 }

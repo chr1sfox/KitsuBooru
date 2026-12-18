@@ -5,6 +5,14 @@ All notable changes to **Kitsu** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-18
+
+### Fixed
+- Replaced feed `SliverMasonryGrid` rebuilds with deterministic O(log N) `MasonrySliverGridDelegate` + `findChildIndexCallback` and column-offset preservation across front-window trims, eliminating deep-feed 2s UI freezes, column shifts, and post-pagination image starvation; reduced duplicate blacklist passes and debounced scroll anchor persistence.
+- Made viewer video controls overlay-aware (sliding near the bottom inset when chrome is hidden) and compact in landscape alongside a tighter action pill and horizontal safe-area insets.
+- Enabled automatic `adapter.refreshPostMedia` recovery (plus SQLite persistence and cache eviction) for failing/empty bookmarks and viewer items across all 8 Booru engines, prevented Sankaku proactive expiry checks from consuming error-retry windows, passed refreshed bookmark URLs into the viewer, and normalized `api.` Referer headers for Gelbooru/Rule34 CDN media.
+- Bumped application version to `1.0.1+6` and backup manifest version to `1.0.1`.
+
 ## [1.0.0] - 2026-12-15
 
 ### Added & Improved

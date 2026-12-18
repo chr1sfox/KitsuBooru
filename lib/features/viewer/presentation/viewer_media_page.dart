@@ -3,12 +3,18 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+// Transitive dependency of cached_network_image (also in dev_dependencies).
+// ignore: depend_on_referenced_packages
+import 'package:flutter_cache_manager/flutter_cache_manager.dart'
+    show HttpExceptionWithStatus;
 import '../../../core/network/booru_media_headers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/booru/booru.dart';
 import '../../../core/models/booru_api_type.dart';
+import '../../../core/providers/core_providers.dart';
 import '../../../l10n/generated/app_localizations.dart';
+import '../../bookmarks/providers/bookmarks_providers.dart';
 import '../../booru_adapters/providers/booru_adapter_providers.dart';
 import '../../booru_adapters/sankaku/sankaku_media_refresh_service.dart';
 import '../../booru_adapters/sankaku/sankaku_url_utils.dart';
@@ -52,6 +58,7 @@ class ViewerMediaPage extends ConsumerStatefulWidget {
     required this.quality,
     required this.active,
     this.routeCovered = false,
+    this.overlayVisible = true,
     required this.settings,
     required this.videoLifecycle,
     required this.onToggleOverlay,
@@ -67,6 +74,7 @@ class ViewerMediaPage extends ConsumerStatefulWidget {
   final ViewerQuality quality;
   final bool active;
   final bool routeCovered;
+  final bool overlayVisible;
   final ViewerSettings settings;
   final ViewerVideoControllerLifecycle videoLifecycle;
   final VoidCallback onToggleOverlay;
@@ -87,6 +95,8 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
   Offset _tapPosition = Offset.zero;
   bool _zoomed = false;
   bool _refreshing = false;
+  bool _adapterRefreshing = false;
+  bool _adapterRefreshAttempted = false;
   int _retry = 0;
   Duration? _lastVideoPosition;
   bool _videoPlaybackStarted = false;
@@ -107,6 +117,7 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
     if (oldWidget.post.postId != widget.post.postId) {
       _lastVideoPosition = null;
       _videoPlaybackStarted = false;
+      _adapterRefreshAttempted = false;
     }
     if (oldWidget.active && !widget.active) {
       _cancel?.cancel();
@@ -133,15 +144,35 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
     }
   }
 
-  void _mediaError(MediaVariant variant, String url, Object? error) {
+  void _mediaError(MediaVariant variant, String url, Object? error,
+      {bool isVideo = false}) {
     if (!widget.active || !_failedUrls.add(url)) return;
     final status = _httpStatus(error);
     final diagnostic = _safeDiagnostic(error, status);
     if (diagnostic != null) _diagnostic = diagnostic;
-    if (widget.apiType != BooruApiType.sankaku ||
-        _refreshing ||
-        _status != null ||
-        !_attempted.add(variant)) {
+    if (widget.apiType != BooruApiType.sankaku) {
+      final remaining = ViewerMediaSource.chainForPost(_post, widget.quality)
+          .any((source) =>
+              source.url != null && !_failedUrls.contains(source.url));
+      if (remaining) {
+        _scheduleFallback();
+        return;
+      }
+      if ((isVideo || status != null) &&
+          !_adapterRefreshAttempted &&
+          !_refreshing &&
+          !_adapterRefreshing) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.active && !_refreshing && !_adapterRefreshing) {
+            unawaited(_refreshFromAdapter(isVideo: isVideo));
+          }
+        });
+      } else {
+        _scheduleFallback();
+      }
+      return;
+    }
+    if (_refreshing || _status != null || !_attempted.add(variant)) {
       _scheduleFallback();
       return;
     }
@@ -154,11 +185,168 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
     });
   }
 
+  BooruPost _applyRefreshedUrls({
+    String? sourceUrl,
+    String? thumbnailUrl,
+    String? sampleUrl,
+    String? originalUrl,
+    DateTime? expiresAt,
+  }) {
+    String? pickUrl(String? fresh, String? existing) {
+      final trimmedFresh = fresh?.trim();
+      if (trimmedFresh != null && trimmedFresh.isNotEmpty) return trimmedFresh;
+      final trimmedOld = existing?.trim();
+      if (trimmedOld == null || trimmedOld.isEmpty) return null;
+      if (_failedUrls.contains(trimmedOld)) return null;
+      if (widget.apiType == BooruApiType.sankaku &&
+          isUrlExpiredOrExpiring(trimmedOld)) {
+        return null;
+      }
+      return trimmedOld;
+    }
+
+    final current = _post;
+    return BooruPost(
+      postId: current.postId,
+      numericId: current.numericId,
+      md5: current.md5,
+      sourceUrl: (sourceUrl != null && sourceUrl.trim().isNotEmpty)
+          ? sourceUrl.trim()
+          : current.sourceUrl,
+      realSourceUrl: current.realSourceUrl,
+      thumbnailUrl: pickUrl(thumbnailUrl, current.thumbnailUrl),
+      sampleUrl: pickUrl(sampleUrl, current.sampleUrl),
+      originalUrl: pickUrl(originalUrl, current.originalUrl),
+      mediaFormat: current.mediaFormat,
+      width: current.width,
+      height: current.height,
+      rating: current.rating,
+      score: current.score,
+      tags: current.tags,
+      tagCategories: current.tagCategories,
+      createdAt: current.createdAt,
+      isAnimated: current.isAnimated,
+      isVideo: current.isVideo,
+      parentId: current.parentId,
+      hasChildren: current.hasChildren,
+      urlExpiresAt: expiresAt ?? current.urlExpiresAt,
+      rawMetadata: current.rawMetadata,
+    );
+  }
+
+  Future<void> _evictCacheKeyBestEffort(String cacheKey) async {
+    try {
+      await ref.read(bookmarkMediaCacheEvictorProvider)(cacheKey);
+    } catch (_) {
+      // Cache eviction failures must not block media recovery.
+    }
+  }
+
+  Future<void> _persistBookmarkUrlsBestEffort({
+    String? sourceUrl,
+    String? thumbnailUrl,
+    String? sampleUrl,
+    String? originalUrl,
+  }) async {
+    try {
+      await ref.read(bookmarksDaoProvider).updateCachedUrls(
+            profileId: widget.profileId,
+            postId: _post.postId,
+            sourceUrl: sourceUrl,
+            thumbnailUrl: thumbnailUrl,
+            sampleUrl: sampleUrl,
+            originalUrl: originalUrl,
+          );
+    } catch (_) {
+      // Persistence is best-effort when running without a bookmark DB.
+    }
+  }
+
+  Future<void> _refreshFromAdapter({bool isVideo = false}) async {
+    if (_adapterRefreshAttempted || _refreshing || _adapterRefreshing) return;
+    _adapterRefreshAttempted = true;
+    _adapterRefreshing = true;
+    final cancel = CancelToken();
+    _cancel?.cancel();
+    _cancel = cancel;
+    if (!isVideo) {
+      setState(() => _refreshing = true);
+    }
+    try {
+      final failedCopy = List<String>.of(_failedUrls);
+      for (final failedUrl in failedCopy) {
+        await _evictCacheKeyBestEffort(failedUrl);
+      }
+      if (!mounted || cancel.isCancelled) return;
+      final adapter = await ref
+          .read(booruAdapterForProfileProvider(widget.profileId).future);
+      if (!mounted || cancel.isCancelled) return;
+      final refreshed =
+          await adapter.refreshPostMedia(_post.postId, cancelToken: cancel);
+      if (!mounted || cancel.isCancelled) return;
+
+      final candidates = [
+        refreshed.thumbnailUrl,
+        refreshed.sampleUrl,
+        refreshed.originalUrl,
+      ].whereType<String>().map((u) => u.trim()).where((u) => u.isNotEmpty);
+      final hasUsable = !refreshed.isDeleted &&
+          candidates.any((u) => !_failedUrls.contains(u));
+
+      if (hasUsable) {
+        await _persistBookmarkUrlsBestEffort(
+          sourceUrl: refreshed.sourceUrl,
+          thumbnailUrl: refreshed.thumbnailUrl,
+          sampleUrl: refreshed.sampleUrl,
+          originalUrl: refreshed.originalUrl,
+        );
+        if (!mounted || cancel.isCancelled) return;
+        for (final fresh in [
+          refreshed.thumbnailUrl,
+          refreshed.sampleUrl,
+          refreshed.originalUrl,
+        ]) {
+          final trimmed = fresh?.trim();
+          if (trimmed != null && trimmed.isNotEmpty) {
+            _failedUrls.remove(trimmed);
+          }
+        }
+        setState(() {
+          _refreshed = _applyRefreshedUrls(
+            sourceUrl: refreshed.sourceUrl,
+            thumbnailUrl: refreshed.thumbnailUrl,
+            sampleUrl: refreshed.sampleUrl,
+            originalUrl: refreshed.originalUrl,
+            expiresAt: refreshed.expiresAt,
+          );
+          _diagnostic = null;
+          ++_retry;
+        });
+        widget.onPostRefreshed?.call(_post);
+      } else if (!isVideo) {
+        setState(() => ++_retry);
+      }
+    } catch (_) {
+      if (!isVideo && mounted && !cancel.isCancelled) {
+        setState(() => ++_retry);
+      }
+    } finally {
+      if (identical(_cancel, cancel)) {
+        _adapterRefreshing = false;
+        if (mounted && _refreshing) {
+          setState(() => _refreshing = false);
+        }
+      }
+    }
+  }
+
   int? _httpStatus(Object? error) => error is DioException
       ? error.response?.statusCode
       : error is NetworkImageLoadException
           ? error.statusCode
-          : null;
+          : error is HttpExceptionWithStatus
+              ? error.statusCode
+              : null;
 
   String? _safeDiagnostic(Object? error, int? status) {
     if (status != null) return 'HTTP $status';
@@ -184,15 +372,37 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
     });
   }
 
-  Future<void> _refresh(MediaVariant variant, int? status) async {
+  Future<void> _refresh(
+    MediaVariant variant,
+    int? status, {
+    bool proactive = false,
+  }) async {
     final cancel = CancelToken();
     _cancel?.cancel();
     _cancel = cancel;
-    setState(() => _refreshing = true);
+    setState(() {
+      _refreshing = true;
+      if (!proactive) _status = null;
+    });
     try {
-      final result = await ref
-          .read(sankakuMediaRefreshServiceProvider)
-          .resolveAfterMediaLoadError(
+      final service = ref.read(sankakuMediaRefreshServiceProvider);
+      if (!proactive) {
+        await _evictCacheKeyBestEffort(
+          buildStableMediaCacheKey(
+            profileId: widget.profileId,
+            postId: _post.postId,
+            variant: variant,
+          ),
+        );
+        if (!mounted || cancel.isCancelled) return;
+      }
+      final result = proactive
+          ? await service.resolveBookmarkMedia(
+              profileId: widget.profileId,
+              postId: _post.postId,
+              preferredVariant: variant,
+              cancelToken: cancel)
+          : await service.resolveAfterMediaLoadError(
               profileId: widget.profileId,
               postId: _post.postId,
               preferredVariant: variant,
@@ -200,14 +410,24 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
               cancelToken: cancel);
       if (!mounted || cancel.isCancelled) return;
       setState(() {
-        _status = result.status;
+        _status = result.isSuccess ? null : result.status;
         if (result.isSuccess) {
-          _refreshed = _post.copyWith(
-              sourceUrl: result.sourceUrl ?? _post.sourceUrl,
-              thumbnailUrl: result.thumbnailUrl,
-              sampleUrl: result.sampleUrl,
-              originalUrl: result.originalUrl,
-              urlExpiresAt: result.expiresAt);
+          if (result.status == SankakuMediaResolutionStatus.refreshed) {
+            for (final fresh in [
+              result.thumbnailUrl,
+              result.sampleUrl,
+              result.originalUrl,
+            ]) {
+              if (fresh != null) _failedUrls.remove(fresh);
+            }
+          }
+          _refreshed = _applyRefreshedUrls(
+            sourceUrl: result.sourceUrl,
+            thumbnailUrl: result.thumbnailUrl,
+            sampleUrl: result.sampleUrl,
+            originalUrl: result.originalUrl,
+            expiresAt: result.expiresAt,
+          );
           ++_retry;
         }
       });
@@ -233,6 +453,30 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
     super.dispose();
   }
 
+  void _handleManualRetry(MediaVariant variant) {
+    if (widget.apiType == BooruApiType.sankaku) {
+      ref.read(sankakuMediaRefreshServiceProvider).resetErrorRetryWindow(
+          profileId: widget.profileId, postId: _post.postId);
+      _attempted
+        ..clear()
+        ..add(variant);
+      _failedUrls.clear();
+      _diagnostic = null;
+      unawaited(_refresh(variant, null));
+    } else {
+      final hadNoUrls = ViewerMediaSource.chainForPost(_post, widget.quality)
+          .every((candidate) => candidate.url == null);
+      _failedUrls.clear();
+      _diagnostic = null;
+      _adapterRefreshAttempted = false;
+      if (hadNoUrls) {
+        unawaited(_refreshFromAdapter());
+      } else {
+        setState(() => ++_retry);
+      }
+    }
+  }
+
   Widget _error(BuildContext context, MediaVariant variant) {
     final l = AppLocalizations.of(context);
     final label = switch (_status) {
@@ -252,26 +496,7 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
         ),
       TextButton(
           key: const Key('viewer-media-retry'),
-          onPressed: () {
-            if (widget.apiType == BooruApiType.sankaku) {
-              ref
-                  .read(sankakuMediaRefreshServiceProvider)
-                  .resetErrorRetryWindow(
-                      profileId: widget.profileId, postId: _post.postId);
-              _attempted
-                ..clear()
-                ..add(variant);
-              _failedUrls.clear();
-              _diagnostic = null;
-              unawaited(_refresh(variant, null));
-            } else {
-              setState(() {
-                _failedUrls.clear();
-                _diagnostic = null;
-                ++_retry;
-              });
-            }
-          },
+          onPressed: () => _handleManualRetry(variant),
           child: Text(l.actionRetry)),
     ]));
   }
@@ -305,10 +530,18 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
 
   @override
   Widget build(BuildContext context) {
-    final candidates = ViewerMediaSource.chainForPost(_post, widget.quality)
+    final allCandidates = ViewerMediaSource.chainForPost(_post, widget.quality)
         .where((candidate) =>
             candidate.url != null && !_failedUrls.contains(candidate.url))
         .toList(growable: false);
+    final candidates =
+        (widget.apiType == BooruApiType.sankaku && _status != null)
+            ? allCandidates
+                .where((candidate) =>
+                    candidate.isVideo && _videoPlaybackStarted ||
+                    !isUrlExpiredOrExpiring(candidate.url))
+                .toList(growable: false)
+            : allCandidates;
     final source = candidates.isEmpty
         ? const ViewerMediaSource(null, MediaVariant.sample, false)
         : candidates.first;
@@ -346,7 +579,7 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
       _refreshing = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && widget.active) {
-          unawaited(_refresh(source.variant, null));
+          unawaited(_refresh(source.variant, null, proactive: true));
         } else if (mounted) {
           setState(() => _refreshing = false);
           _attempted.remove(source.variant);
@@ -354,8 +587,8 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
       });
     }
     Widget media;
-    if (widget.apiType == BooruApiType.sankaku && _refreshing) {
-      media = source.isVideo
+    if (_refreshing) {
+      media = source.isVideo || _post.isVideo
           ? ViewerVideoLoading(
               posterUrl: posterUrl,
               posterCacheKey: posterCacheKey,
@@ -375,6 +608,7 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
               posterCacheKey: posterCacheKey,
               lifecycle: widget.videoLifecycle,
               routeCovered: widget.routeCovered,
+              overlayVisible: widget.overlayVisible,
               initialPosition: _lastVideoPosition,
               onPositionChanged: (position) {
                 _lastVideoPosition = position;
@@ -382,7 +616,9 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
               },
               settings: widget.settings,
               labels: widget.labels,
-              onMediaError: () => _mediaError(source.variant, url, null))
+              onMediaError: () =>
+                  _mediaError(source.variant, url, null, isVideo: true),
+              onRetry: () => _handleManualRetry(source.variant))
           : const SizedBox.expand();
     } else {
       media = LayoutBuilder(builder: (context, constraints) {
@@ -404,7 +640,7 @@ class _ViewerMediaPageState extends ConsumerState<ViewerMediaPage> {
           progressIndicatorBuilder: (_, __, progress) =>
               _imageLoading(previewUrl, progress: progress.progress),
           errorWidget: (context, _, error) {
-            _mediaError(source.variant, url, error);
+            _mediaError(source.variant, url, error, isVideo: false);
             return _error(context, source.variant);
           },
         );

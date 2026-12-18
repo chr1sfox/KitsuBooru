@@ -22,11 +22,13 @@ class ViewerVideoPlayer extends StatefulWidget {
     this.posterCacheKey,
     required this.lifecycle,
     this.routeCovered = false,
+    this.overlayVisible = true,
     this.initialPosition,
     this.onPositionChanged,
     required this.settings,
     required this.labels,
     this.onMediaError,
+    this.onRetry,
   });
 
   final String url;
@@ -36,11 +38,13 @@ class ViewerVideoPlayer extends StatefulWidget {
   final String? posterCacheKey;
   final ViewerVideoControllerLifecycle lifecycle;
   final bool routeCovered;
+  final bool overlayVisible;
   final Duration? initialPosition;
   final ValueChanged<Duration>? onPositionChanged;
   final ViewerSettings settings;
   final ViewerLabels labels;
   final VoidCallback? onMediaError;
+  final VoidCallback? onRetry;
 
   @override
   State<ViewerVideoPlayer> createState() => _ViewerVideoPlayerState();
@@ -219,11 +223,12 @@ class _ViewerVideoPlayerState extends State<ViewerVideoPlayer>
             child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text(widget.labels.mediaError),
           TextButton(
-              onPressed: () {
-                _release(widget.lifecycle);
-                setState(() {});
-                unawaited(_start());
-              },
+              onPressed: widget.onRetry ??
+                  () {
+                    _release(widget.lifecycle);
+                    setState(() {});
+                    unawaited(_start());
+                  },
               child: Text(AppLocalizations.of(context).actionRetry)),
         ])),
       ]);
@@ -236,7 +241,16 @@ class _ViewerVideoPlayerState extends State<ViewerVideoPlayer>
           apiType: widget.apiType,
           baseUrl: widget.baseUrl);
     }
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final mediaQuery = MediaQuery.of(context);
+    final padding = mediaQuery.padding;
+    final isLandscape = mediaQuery.size.width > mediaQuery.size.height;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final controlsBottom = isLandscape
+        ? padding.bottom + (widget.overlayVisible ? 56 : 8)
+        : padding.bottom + (widget.overlayVisible ? 84 : 12);
+    final iconConstraints = isLandscape
+        ? const BoxConstraints.tightFor(width: 34, height: 34)
+        : null;
     final colors = Theme.of(context).colorScheme;
     return ValueListenableBuilder<VideoPlayerValue>(
         valueListenable: controller,
@@ -248,127 +262,157 @@ class _ViewerVideoPlayerState extends State<ViewerVideoPlayer>
                         aspectRatio: value.aspectRatio,
                         child: controller.buildView())),
                 if (value.isBuffering) const Center(child: _VideoLoadingPill()),
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  bottom: bottomInset + 84,
-                  child: Material(
-                    color: colors.surfaceContainerHigh.withOpacity(0.92),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                      side: BorderSide(
-                          color: colors.outlineVariant.withOpacity(0.45)),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 4),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          IconButton(
-                            key: const Key('viewer-video-play'),
-                            visualDensity: VisualDensity.compact,
-                            tooltip: value.isPlaying
-                                ? widget.labels.pause
-                                : widget.labels.play,
-                            onPressed: () => _run(value.isPlaying
-                                ? controller.pause
-                                : controller.play),
-                            icon: Icon(value.isPlaying
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded),
-                          ),
-                          IconButton(
-                            key: const Key('viewer-video-mute'),
-                            visualDensity: VisualDensity.compact,
-                            tooltip: value.volume == 0
-                                ? widget.labels.unmute
-                                : widget.labels.mute,
-                            onPressed: () => _run(() => controller
-                                .setVolume(value.volume == 0 ? 1 : 0)),
-                            icon: Icon(value.volume == 0
-                                ? Icons.volume_off_rounded
-                                : Icons.volume_up_rounded),
-                          ),
-                          Text(
-                            _formatTime(_scrubPosition ?? value.position),
-                            key: const Key('viewer-video-position'),
-                            maxLines: 1,
-                            softWrap: false,
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                              fontFeatures: const [
-                                FontFeature.tabularFigures()
-                              ],
-                            ),
-                          ),
-                          Expanded(
-                            child: SliderTheme(
-                              data: SliderTheme.of(context).copyWith(
-                                trackHeight: 3,
-                                thumbShape: const RoundSliderThumbShape(
-                                    enabledThumbRadius: 6),
-                                overlayShape: const RoundSliderOverlayShape(
-                                    overlayRadius: 14),
+                AnimatedPositioned(
+                  key: const Key('viewer-video-controls'),
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  left: padding.left + 12,
+                  right: padding.right + 12,
+                  bottom: controlsBottom,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: isLandscape ? 560 : double.infinity,
+                      ),
+                      child: Material(
+                        color: colors.surfaceContainerHigh
+                            .withOpacity(isLandscape ? 0.82 : 0.92),
+                        shape: RoundedRectangleBorder(
+                          borderRadius:
+                              BorderRadius.circular(isLandscape ? 16 : 20),
+                          side: BorderSide(
+                              color: colors.outlineVariant.withOpacity(0.45)),
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                              horizontal: 6, vertical: isLandscape ? 0 : 4),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              IconButton(
+                                key: const Key('viewer-video-play'),
+                                visualDensity: VisualDensity.compact,
+                                iconSize: isLandscape ? 20 : 24,
+                                padding: isLandscape ? EdgeInsets.zero : null,
+                                constraints: iconConstraints,
+                                tooltip: value.isPlaying
+                                    ? widget.labels.pause
+                                    : widget.labels.play,
+                                onPressed: () => _run(value.isPlaying
+                                    ? controller.pause
+                                    : controller.play),
+                                icon: Icon(value.isPlaying
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded),
                               ),
-                              child: Semantics(
-                                label: widget.labels.seek,
-                                child: Slider(
-                                  key: const Key('viewer-video-seek'),
-                                  value: (_scrubPosition ?? value.position)
-                                      .inMilliseconds
-                                      .toDouble()
-                                      .clamp(
-                                          0,
-                                          value.duration.inMilliseconds
-                                              .toDouble()),
-                                  max: value.duration.inMilliseconds > 0
-                                      ? value.duration.inMilliseconds.toDouble()
-                                      : 1,
-                                  onChanged: value.duration.inMilliseconds <= 0
-                                      ? null
-                                      : (position) => setState(() {
-                                            _scrubPosition = Duration(
-                                                milliseconds: position.round());
-                                          }),
-                                  onChangeEnd: value.duration.inMilliseconds <=
-                                          0
-                                      ? null
-                                      : (position) {
-                                          final target = Duration(
-                                              milliseconds: position.round());
-                                          unawaited(_run(() async {
-                                            await controller.seekTo(target);
-                                            if (mounted) {
-                                              setState(
-                                                  () => _scrubPosition = null);
-                                            }
-                                          }));
-                                        },
+                              IconButton(
+                                key: const Key('viewer-video-mute'),
+                                visualDensity: VisualDensity.compact,
+                                iconSize: isLandscape ? 20 : 24,
+                                padding: isLandscape ? EdgeInsets.zero : null,
+                                constraints: iconConstraints,
+                                tooltip: value.volume == 0
+                                    ? widget.labels.unmute
+                                    : widget.labels.mute,
+                                onPressed: () => _run(() => controller
+                                    .setVolume(value.volume == 0 ? 1 : 0)),
+                                icon: Icon(value.volume == 0
+                                    ? Icons.volume_off_rounded
+                                    : Icons.volume_up_rounded),
+                              ),
+                              Text(
+                                _formatTime(_scrubPosition ?? value.position),
+                                key: const Key('viewer-video-position'),
+                                maxLines: 1,
+                                softWrap: false,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures()
+                                  ],
                                 ),
                               ),
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: Text(
-                              _formatTime(value.duration),
-                              key: const Key('viewer-video-duration'),
-                              maxLines: 1,
-                              softWrap: false,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures()
-                                ],
+                              Expanded(
+                                child: SizedBox(
+                                  height: isLandscape ? 32 : 40,
+                                  child: SliderTheme(
+                                    data: SliderTheme.of(context).copyWith(
+                                      trackHeight: isLandscape ? 2.5 : 3,
+                                      thumbShape: RoundSliderThumbShape(
+                                          enabledThumbRadius:
+                                              isLandscape ? 5 : 6),
+                                      overlayShape: RoundSliderOverlayShape(
+                                          overlayRadius: isLandscape ? 10 : 14),
+                                    ),
+                                    child: Semantics(
+                                      label: widget.labels.seek,
+                                      child: Slider(
+                                        key: const Key('viewer-video-seek'),
+                                        value: (_scrubPosition ?? value.position)
+                                            .inMilliseconds
+                                            .toDouble()
+                                            .clamp(
+                                                0,
+                                                value.duration.inMilliseconds
+                                                    .toDouble()),
+                                        max: value.duration.inMilliseconds > 0
+                                            ? value.duration.inMilliseconds
+                                                .toDouble()
+                                            : 1,
+                                        onChanged:
+                                            value.duration.inMilliseconds <= 0
+                                                ? null
+                                                : (position) => setState(() {
+                                                      _scrubPosition = Duration(
+                                                          milliseconds:
+                                                              position.round());
+                                                    }),
+                                        onChangeEnd:
+                                            value.duration.inMilliseconds <= 0
+                                                ? null
+                                                : (position) {
+                                                    final target = Duration(
+                                                        milliseconds:
+                                                            position.round());
+                                                    unawaited(_run(() async {
+                                                      await controller
+                                                          .seekTo(target);
+                                                      if (mounted) {
+                                                        setState(() =>
+                                                            _scrubPosition =
+                                                                null);
+                                                      }
+                                                    }));
+                                                  },
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: Text(
+                                  _formatTime(value.duration),
+                                  key: const Key('viewer-video-duration'),
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelSmall
+                                      ?.copyWith(
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures()
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),

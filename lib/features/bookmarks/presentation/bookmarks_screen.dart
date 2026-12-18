@@ -360,10 +360,34 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                                               e.bookmark.profileId ==
                                               entry.bookmark.profileId)
                                           .toList();
+                                      BooruPost resolvedPostFor(
+                                          BookmarkEntry item) {
+                                        final base = item.toBooruPost();
+                                        final res = data.media[(
+                                          item.bookmark.profileId,
+                                          item.bookmark.postId,
+                                        )]?.resolution;
+                                        if (res == null || !res.isSuccess) {
+                                          return base;
+                                        }
+                                        return base.copyWith(
+                                          sourceUrl:
+                                              res.sourceUrl ?? base.sourceUrl,
+                                          thumbnailUrl: res.thumbnailUrl ??
+                                              base.thumbnailUrl,
+                                          sampleUrl:
+                                              res.sampleUrl ?? base.sampleUrl,
+                                          originalUrl: res.originalUrl ??
+                                              base.originalUrl,
+                                          urlExpiresAt: res.expiresAt ??
+                                              base.urlExpiresAt,
+                                        );
+                                      }
+
                                       final viewedId =
                                           await widget.onOpenBookmark(
                                               sameProfile
-                                                  .map((e) => e.toBooruPost())
+                                                  .map(resolvedPostFor)
                                                   .toList(),
                                               sameProfile.indexOf(entry),
                                               entry.bookmark.profileId,
@@ -438,6 +462,9 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                                     onLoadError: () => controller
                                         .refreshExpiredMediaForBookmark(entry,
                                             afterLoadError: true),
+                                    onExpiredRefresh: () => controller
+                                        .refreshExpiredMediaForBookmark(entry,
+                                            afterLoadError: false),
                                     onRetry: () => controller
                                         .refreshExpiredMediaForBookmark(entry,
                                             forceRefresh: true)));
@@ -630,6 +657,7 @@ class BookmarkScreenTile extends StatefulWidget {
       required this.onLongPress,
       required this.onRetry,
       required this.onLoadError,
+      this.onExpiredRefresh,
       this.media});
   final BookmarkEntry entry;
   final BookmarksLabels labels;
@@ -639,6 +667,7 @@ class BookmarkScreenTile extends StatefulWidget {
   final double borderRadius;
   final BookmarkMediaState? media;
   final VoidCallback onTap, onLongPress, onRetry, onLoadError;
+  final VoidCallback? onExpiredRefresh;
 
   @override
   State<BookmarkScreenTile> createState() => _BookmarkScreenTileState();
@@ -656,11 +685,16 @@ class _BookmarkScreenTileState extends State<BookmarkScreenTile> {
     }
   }
 
-  void _scheduleRefresh() {
+  void _scheduleRefresh({bool isError = false}) {
     if (_refreshScheduled) return;
     _refreshScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.media == null) widget.onLoadError();
+      if (!mounted || widget.media != null) return;
+      if (!isError && widget.onExpiredRefresh != null) {
+        widget.onExpiredRefresh!();
+      } else {
+        widget.onLoadError();
+      }
     });
   }
 
@@ -696,7 +730,7 @@ class _BookmarkScreenTileState extends State<BookmarkScreenTile> {
     if (entry.apiType == BooruApiType.sankaku &&
         urls.isEmpty &&
         media == null) {
-      _scheduleRefresh();
+      _scheduleRefresh(isError: false);
     }
     final status = media?.authRequired == true
         ? labels.authRequired
@@ -758,10 +792,11 @@ class _BookmarkScreenTileState extends State<BookmarkScreenTile> {
                     placeholder: (_, __) =>
                         ColoredBox(color: colors.surfaceContainerHighest),
                     errorWidget: (_, __, ___) {
-                      if (index == 0 &&
-                          entry.apiType == BooruApiType.sankaku &&
-                          media == null) {
-                        _scheduleRefresh();
+                      if (media == null &&
+                          (entry.apiType == BooruApiType.sankaku
+                              ? index == 0
+                              : index == urls.length - 1)) {
+                        _scheduleRefresh(isError: true);
                       }
                       return imageAt(index + 1);
                     },

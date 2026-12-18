@@ -152,10 +152,8 @@ class PostGridCard extends StatelessWidget {
                   imageUrl: url,
                   fadeInDuration: MediaQuery.disableAnimationsOf(context)
                       ? Duration.zero
-                      : const Duration(milliseconds: 500),
-                  fadeOutDuration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 1000),
+                      : const Duration(milliseconds: 120),
+                  fadeOutDuration: Duration.zero,
                   httpHeaders: buildMediaRequestHeaders(
                       apiType: apiType, baseUrl: baseUrl, mediaUrl: url),
                   cacheKey: apiType == BooruApiType.sankaku

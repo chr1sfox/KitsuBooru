@@ -6,7 +6,6 @@ import 'post_quick_actions_sheet.dart';
 import 'selection_action_bar.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 
 import '../../../app/router/stage4_actions.dart';
 import '../../../core/booru/booru.dart';
@@ -244,110 +243,110 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
     });
     final l = AppLocalizations.of(context);
     final posts = state.visiblePosts;
+    final indexById = <String, int>{
+      for (var i = 0; i < posts.length; i++) posts[i].postId: i,
+    };
     final selecting = state.selectedPosts.isNotEmpty;
     void download(Iterable<BooruPost> items) => enqueueDownloads(context, ref,
         profile: args.profile, apiType: state.apiType, posts: items);
 
     Widget card(BuildContext context, int index) {
       final post = posts[index];
-      return AspectRatio(
-        aspectRatio: feedCardAspectRatio(post, config),
-        child: PostGridCard(
-            key: ValueKey('tag-post-${post.postId}'),
-            post: post,
-            profileId: id,
-            apiType: args.profile.server.apiType,
-            baseUrl: args.profile.server.baseUrl,
-            showMediaBadges: config.showMediaBadges,
-            borderRadius: config.borderRadius,
-            columnCount: config.columnCount,
-            thumbnailQuality:
-                viewerSettings?.defaultQuality == ViewerQuality.original
-                    ? GridThumbnailQuality.high
-                    : GridThumbnailQuality.medium,
-            maxThumbnailDecodePx:
-                prefs?.ramBudgetConfig.maxThumbnailDecodePx ?? 720,
-            bookmarkButtonMode:
-                prefs?.feedBookmarkButtonMode ?? FeedBookmarkButtonMode.always,
-            blurred: shouldBlurPostRating(
-                post.rating, prefs?.nsfwBlurMode ?? NsfwBlurMode.off),
-            bookmarked: bookmarks.contains(post.postId),
-            selected: state.selectedPosts.containsKey(post.postId),
-            onBookmark: () => unawaited(_run(
-                () => ref.read(feedActionsProvider).toggleBookmark(id, post))),
-            onLongPress: () {
-              final action = selecting
-                  ? FeedLongPressAction.select
-                  : prefs?.feedLongPressAction ?? FeedLongPressAction.menu;
-              if (action != FeedLongPressAction.select) {
-                unawaited(HapticFeedback.lightImpact());
-              }
-              unawaited(handlePostLongPress(this.context, ref,
-                  action: action,
-                  post: post,
-                  apiType: state.apiType,
-                  baseUrl: args.profile.server.baseUrl,
-                  bookmarked: bookmarks.contains(post.postId),
-                  blurred: shouldBlurPostRating(
-                      post.rating, prefs?.nsfwBlurMode ?? NsfwBlurMode.off),
-                  select: () => controller.toggleSelection(post.postId),
-                  download: () => download([post]),
-                  bookmark: () => unawaited(_run(() async {
-                        await ref
-                            .read(feedActionsProvider)
-                            .toggleBookmark(id, post);
-                        if (!mounted) return;
-                        ScaffoldMessenger.of(this.context)
-                          ..hideCurrentSnackBar()
-                          ..showSnackBar(SnackBar(
-                            content: Text(bookmarks.contains(post.postId)
-                                ? l.bookmarkRemovedToast
-                                : l.bookmarkAddedToast),
-                            behavior: SnackBarBehavior.floating,
-                            duration: const Duration(milliseconds: 1400),
-                          ));
-                      })),
-                  directInfo: () => _info(post),
-                  viewerArgs: () => collectionViewerArgs(
-                      context: this.context,
-                      ref: ref,
-                      profile: args.profile,
-                      posts: [post],
-                      index: 0,
-                      bookmarkedIds: bookmarks,
-                      sortOrder: state.sortOrder,
-                      ratingFilter: state.ratingFilter)));
-            },
-            onTap: () async {
-              if (selecting) {
-                controller.toggleSelection(post.postId);
-                return;
-              }
-              final viewedId = await openFeedViewer(
-                  context: this.context,
-                  ref: ref,
-                  profile: args.profile,
-                  feed: feed,
-                  controller: controller,
-                  posts: posts,
-                  index: index,
-                  bookmarkedIds: bookmarks);
-              if (!mounted || viewedId == null) return;
-              await WidgetsBinding.instance.endOfFrame;
-              if (!mounted) return;
-              final latest = ref.read(feed);
-              final currentPosts = displayFeedPosts(latest);
-              final currentConfig =
-                  ref.read(effectiveFeedConfigProvider(id)).valueOrNull ??
-                      config;
-              await _grid.reveal(
-                  currentPosts.indexWhere((post) => post.postId == viewedId),
-                  currentConfig,
-                  (i) => feedCardAspectRatio(currentPosts[i], currentConfig),
-                  topPadding: currentConfig.cardPadding,
-                  horizontalPadding: currentConfig.cardPadding);
-            }),
-      );
+      return PostGridCard(
+          key: ValueKey('tag-post-${post.postId}'),
+          post: post,
+          profileId: id,
+          apiType: args.profile.server.apiType,
+          baseUrl: args.profile.server.baseUrl,
+          showMediaBadges: config.showMediaBadges,
+          borderRadius: config.borderRadius,
+          columnCount: config.columnCount,
+          thumbnailQuality:
+              viewerSettings?.defaultQuality == ViewerQuality.original
+                  ? GridThumbnailQuality.high
+                  : GridThumbnailQuality.medium,
+          maxThumbnailDecodePx:
+              prefs?.ramBudgetConfig.maxThumbnailDecodePx ?? 720,
+          bookmarkButtonMode:
+              prefs?.feedBookmarkButtonMode ?? FeedBookmarkButtonMode.always,
+          blurred: shouldBlurPostRating(
+              post.rating, prefs?.nsfwBlurMode ?? NsfwBlurMode.off),
+          bookmarked: bookmarks.contains(post.postId),
+          selected: state.selectedPosts.containsKey(post.postId),
+          onBookmark: () => unawaited(_run(
+              () => ref.read(feedActionsProvider).toggleBookmark(id, post))),
+          onLongPress: () {
+            final action = selecting
+                ? FeedLongPressAction.select
+                : prefs?.feedLongPressAction ?? FeedLongPressAction.menu;
+            if (action != FeedLongPressAction.select) {
+              unawaited(HapticFeedback.lightImpact());
+            }
+            unawaited(handlePostLongPress(this.context, ref,
+                action: action,
+                post: post,
+                apiType: state.apiType,
+                baseUrl: args.profile.server.baseUrl,
+                bookmarked: bookmarks.contains(post.postId),
+                blurred: shouldBlurPostRating(
+                    post.rating, prefs?.nsfwBlurMode ?? NsfwBlurMode.off),
+                select: () => controller.toggleSelection(post.postId),
+                download: () => download([post]),
+                bookmark: () => unawaited(_run(() async {
+                      await ref
+                          .read(feedActionsProvider)
+                          .toggleBookmark(id, post);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(this.context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(SnackBar(
+                          content: Text(bookmarks.contains(post.postId)
+                              ? l.bookmarkRemovedToast
+                              : l.bookmarkAddedToast),
+                          behavior: SnackBarBehavior.floating,
+                          duration: const Duration(milliseconds: 1400),
+                        ));
+                    })),
+                directInfo: () => _info(post),
+                viewerArgs: () => collectionViewerArgs(
+                    context: this.context,
+                    ref: ref,
+                    profile: args.profile,
+                    posts: [post],
+                    index: 0,
+                    bookmarkedIds: bookmarks,
+                    sortOrder: state.sortOrder,
+                    ratingFilter: state.ratingFilter)));
+          },
+          onTap: () async {
+            if (selecting) {
+              controller.toggleSelection(post.postId);
+              return;
+            }
+            final viewedId = await openFeedViewer(
+                context: this.context,
+                ref: ref,
+                profile: args.profile,
+                feed: feed,
+                controller: controller,
+                posts: posts,
+                index: index,
+                bookmarkedIds: bookmarks);
+            if (!mounted || viewedId == null) return;
+            await WidgetsBinding.instance.endOfFrame;
+            if (!mounted) return;
+            final latest = ref.read(feed);
+            final currentPosts = displayFeedPosts(latest);
+            final currentConfig =
+                ref.read(effectiveFeedConfigProvider(id)).valueOrNull ??
+                    config;
+            await _grid.reveal(
+                currentPosts.indexWhere((post) => post.postId == viewedId),
+                currentConfig,
+                (i) => feedCardAspectRatio(currentPosts[i], currentConfig),
+                topPadding: currentConfig.cardPadding,
+                horizontalPadding: currentConfig.cardPadding);
+          });
     }
 
     return Scaffold(
@@ -378,7 +377,10 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
                           onPressed: _compose))))),
       body: Stack(alignment: Alignment.bottomCenter, children: [
         RefreshIndicator(
-            onRefresh: controller.refresh,
+            onRefresh: () async {
+              _grid.clearCorrection();
+              await controller.refresh();
+            },
             child: CustomScrollView(
                 key: const Key('tag-feed-scroll'),
                 controller: _scroll,
@@ -388,23 +390,39 @@ class _TagSearchFeedScreenState extends ConsumerState<TagSearchFeedScreen> {
                     RetainedGridPadding(
                         position: _grid,
                         cardPadding: config.cardPadding,
-                        sliver: config.layoutType == FeedLayoutType.masonry
-                            ? KeyedSubtree(
-                                key: ValueKey(_grid.masonryRevision),
-                                child: SliverMasonryGrid.count(
+                        sliver: SliverGrid(
+                            key: ValueKey(
+                                config.layoutType == FeedLayoutType.masonry
+                                    ? 'masonry-feed'
+                                    : 'regular-feed'),
+                            delegate: SliverChildBuilderDelegate(
+                              card,
+                              childCount: posts.length,
+                              findChildIndexCallback: (key) {
+                                if (key is ValueKey<String> &&
+                                    key.value.startsWith('tag-post-')) {
+                                  return indexById[key.value.substring(9)];
+                                }
+                                return null;
+                              },
+                            ),
+                            gridDelegate: config.layoutType ==
+                                    FeedLayoutType.masonry
+                                ? MasonrySliverGridDelegate(
                                     crossAxisCount: config.columnCount,
                                     mainAxisSpacing: config.cardSpacing,
                                     crossAxisSpacing: config.cardSpacing,
-                                    childCount: posts.length,
-                                    itemBuilder: card))
-                            : SliverGrid(
-                                delegate: SliverChildBuilderDelegate(card,
-                                    childCount: posts.length),
-                                gridDelegate:
-                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                        crossAxisCount: config.columnCount,
-                                        mainAxisSpacing: config.cardSpacing,
-                                        crossAxisSpacing: config.cardSpacing))),
+                                    aspectRatios: [
+                                      for (final post in posts)
+                                        feedCardAspectRatio(post, config),
+                                    ],
+                                    initialColumnOffsets:
+                                        _grid.columnOffsetsFor(config),
+                                  )
+                                : SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: config.columnCount,
+                                    mainAxisSpacing: config.cardSpacing,
+                                    crossAxisSpacing: config.cardSpacing))),
                   if (!_started ||
                       state.isLoadingInitial ||
                       state.isLoadingMore)

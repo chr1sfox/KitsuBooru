@@ -2,13 +2,20 @@
 
 > **Purpose:** Single source of truth for the current implementation status so any AI agent can resume work accurately without chat history. Reconcile against actual source code and `git status` / `git log` at the start of every session.
 
-- **Last Updated:** 2026-12-15
-- **Current Release:** **`1.0.0+5`** (First stable release — infinite sliding-window tag search, live viewer pagination + exit scroll-sync, cross-engine tag normalization, cached viewer previews + bounded precache, dock-aware SnackBars, localized viewer file sizes, and pre-1.0 security/UX polish).
+- **Last Updated:** 2026-12-18
+- **Current Release:** **`1.0.1+6`** (Deterministic O(log N) Masonry feed layout, overlay-aware & compact landscape video controls, and universal bookmark/viewer media URL refresh across all 8 Booru engines).
 - **Application ID / Package:** `com.kitsubooru.kitsu` (`kitsu`, Android-only)
 - **Toolchain:** Flutter `3.24.3` (stable), Dart `3.5.3`
 - **Git Remote Status:** `https://github.com/chr1sfox/KitsuBooru` (`main` branch; never `git push` without explicit user confirmation)
 
 ---
+
+### v1.0.1 — Deep-Feed Performance, Landscape Video & Bookmark Refresh (2026-12-18)
+
+- Replaced `SliverMasonryGrid` on `FeedScreen` and `TagSearchFeedScreen` with a deterministic O(log N) `MasonrySliverGridDelegate` + `findChildIndexCallback` in `grid_scroll_position.dart` preserving normalized column heights on front-window trims; eliminated redundant O(N) blacklist passes and `scrollOffset: 0` rebuild storms during deep feed pagination, increased scroll-save debounce to 1s, and tightened `PostGridCard` fade durations (`120ms` / `0ms`).
+- Made `ViewerVideoPlayer` controls `overlayVisible`-aware (`AnimatedPositioned`) and compact in landscape (`bottomInset + 56` / `8` hidden, horizontal safe-area insets, 34dp controls & 32dp slider, matching compact landscape `viewer-bottom-overlay`), wired `ViewerVideoPlayer` Retry through `ViewerMediaPage._handleManualRetry`.
+- Added universal `adapter.refreshPostMedia` + `BookmarksDao.updateCachedUrls` recovery for non-Sankaku bookmark/viewer media failures (across both `BookmarkScreenTile` and `ViewerMediaPage`), switched Sankaku proactive expiry checks to `resolveBookmarkMedia` (preserving error-retry budget and 0-call SQLite hits), stopped `_applyRefreshedUrls` from resurrecting expired/failed URLs, forwarded resolved `data.media` URLs on bookmark tap, and stripped `api.` from Gelbooru/Rule34 CDN `Referer` headers.
+- Verification on the working tree passed with 0 analyzer issues (`flutter analyze`), 1,110/1,110 full-suite tests passing (`flutter test`), and a clean `git diff --check`.
 
 ### v1.0.0 — First Stable Release (2026-12-15)
 

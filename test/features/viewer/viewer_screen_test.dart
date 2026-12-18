@@ -177,6 +177,28 @@ class RecordingRefresh extends Mock implements SankakuMediaRefreshService {
   String? sourceUrl;
 
   @override
+  Future<SankakuMediaResolution> resolveBookmarkMedia({
+    required int profileId,
+    required String postId,
+    MediaVariant preferredVariant = MediaVariant.thumbnail,
+    Bookmark? bookmark,
+    bool forceRefresh = false,
+    CancelToken? cancelToken,
+  }) async {
+    calls.add((profileId, postId, preferredVariant, null));
+    lastCancel = cancelToken;
+    return gate != null
+        ? gate!.future
+        : SankakuMediaResolution(
+            profileId: profileId,
+            postId: postId,
+            status: status,
+            sourceUrl: sourceUrl,
+            sampleUrl: 'https://cdn.example.test/fresh-$postId.jpg',
+            originalUrl: 'https://cdn.example.test/fresh-$postId.png');
+  }
+
+  @override
   Future<SankakuMediaResolution> resolveAfterMediaLoadError({
     required int profileId,
     required String postId,
@@ -3360,5 +3382,285 @@ void main() {
 
     expect(find.text('Размер файла: 4.61 МБ'), findsOneWidget);
     expect(find.textContaining('4836485 B'), findsNothing);
+  });
+
+  testWidgets(
+      'video controls move down when overlay hides and shrink in landscape',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 28);
+    tester.view.padding = const FakeViewPadding(bottom: 28);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+
+    final h = Harness();
+    await h.boot(tester, launch(posts: [movie]));
+    final video = h.videos.videos.single;
+    video.value = video.value.copyWith(
+      position: const Duration(seconds: 12),
+      duration: const Duration(seconds: 65),
+    );
+    await tester.pump();
+
+    final seek = find.byKey(const Key('viewer-video-seek'));
+    final bar = find.ancestor(of: seek, matching: find.byType(Material)).first;
+    expect(tester.getRect(bar).bottom, closeTo(780 - 28 - 84, 0.1));
+
+    // Toggle overlay off -> video controls slide down near the bottom inset.
+    await tester.tapAt(const Offset(180, 300));
+    await frames(tester);
+    expect(find.byKey(const Key('viewer-bottom-overlay')), findsNothing);
+    expect(tester.getRect(bar).bottom, closeTo(780 - 28 - 12, 0.1));
+
+    // Switch to landscape with overlay visible -> compact bar stays above dock.
+    tester.view.physicalSize = const Size(800, 360);
+    tester.view.viewPadding = const FakeViewPadding(left: 24, right: 24, bottom: 16);
+    tester.view.padding = const FakeViewPadding(left: 24, right: 24, bottom: 16);
+    await tester.pump();
+    await tester.tapAt(const Offset(400, 150));
+    await frames(tester);
+
+    final dock = find.byKey(const Key('viewer-bottom-overlay'));
+    expect(dock, findsOneWidget);
+    final barRect = tester.getRect(bar);
+    final dockRect = tester.getRect(dock);
+    expect(barRect.height, lessThanOrEqualTo(44));
+    expect(barRect.bottom, closeTo(360 - 16 - 56, 0.1));
+    expect(barRect.bottom, lessThanOrEqualTo(dockRect.top));
+    expect(barRect.left, greaterThanOrEqualTo(24 + 12));
+    expect(barRect.right, lessThanOrEqualTo(800 - 24 - 12));
+
+    // Hide overlay in landscape -> slides down to padding.bottom + 8.
+    await tester.tapAt(const Offset(400, 150));
+    await frames(tester);
+    expect(tester.getRect(bar).bottom, closeTo(360 - 16 - 8, 0.1));
+  });
+
+  testWidgets(
+      'non-Sankaku bookmark media error refreshes URLs via adapter and updates SQLite without Sankaku service',
+      (tester) async {
+    final db = KitsuDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final serverId = await db.serversDao.insertServer(ServersCompanion.insert(
+      name: 'Danbooru',
+      baseUrl: 'https://danbooru.donmai.us',
+      apiType: BooruApiType.danbooru,
+    ));
+    final profileId = await db.profilesDao.insertProfile(ProfilesCompanion.insert(
+      serverId: serverId,
+      name: 'Default',
+    ));
+    await db.bookmarksDao.insertBookmark(BookmarksCompanion.insert(
+      profileId: profileId,
+      postId: '101',
+      tagsJson: const Value('["1girl"]'),
+      cachedThumbnailUrl:
+          const Value('https://cdn.example.test/dead-thumb-101.jpg'),
+      cachedSampleUrl:
+          const Value('https://cdn.example.test/dead-sample-101.jpg'),
+      cachedOriginalUrl:
+          const Value('https://cdn.example.test/dead-orig-101.jpg'),
+    ));
+    final adapter = _PostPageAdapter((_) async => null);
+    when(() => adapter.refreshPostMedia('101',
+            cancelToken: any(named: 'cancelToken')))
+        .thenAnswer((_) async => const RefreshedPostMedia(
+              postId: '101',
+              thumbnailUrl: 'https://cdn.example.test/fresh-thumb-101.jpg',
+              sampleUrl: 'https://cdn.example.test/fresh-sample-101.jpg',
+              originalUrl: 'https://cdn.example.test/fresh-orig-101.png',
+            ));
+    final h = Harness(adapter: adapter, database: db);
+    h.failures['https://cdn.example.test/dead-sample-101.jpg'] =
+        NetworkImageLoadException(
+            statusCode: 404,
+            uri: Uri.parse('https://cdn.example.test/dead-sample-101.jpg'));
+    h.failures['https://cdn.example.test/dead-orig-101.jpg'] =
+        NetworkImageLoadException(
+            statusCode: 404,
+            uri: Uri.parse('https://cdn.example.test/dead-orig-101.jpg'));
+    h.failures['https://cdn.example.test/dead-thumb-101.jpg'] =
+        NetworkImageLoadException(
+            statusCode: 404,
+            uri: Uri.parse('https://cdn.example.test/dead-thumb-101.jpg'));
+
+    const deadBookmarkPost = BooruPost(
+      postId: '101',
+      sourceUrl: 'https://danbooru.donmai.us/posts/101',
+      thumbnailUrl: 'https://cdn.example.test/dead-thumb-101.jpg',
+      sampleUrl: 'https://cdn.example.test/dead-sample-101.jpg',
+      originalUrl: 'https://cdn.example.test/dead-orig-101.jpg',
+    );
+    await h.boot(
+      tester,
+      ViewerLaunchArgs(
+        posts: const [deadBookmarkPost],
+        initialIndex: 0,
+        profileId: profileId,
+        apiType: BooruApiType.danbooru,
+        baseUrl: 'https://danbooru.donmai.us',
+        isBookmarked: (_) => true,
+      ),
+    );
+    await frames(tester);
+
+    expect(h.refresh.calls, isEmpty);
+    verify(() => adapter.refreshPostMedia('101',
+        cancelToken: any(named: 'cancelToken'))).called(1);
+    expect(h.images.containsKey('https://cdn.example.test/fresh-sample-101.jpg'),
+        isTrue);
+    final updated = await tester.runAsync(
+        () => db.bookmarksDao.getBookmarkByProfileAndPostId(profileId, '101'));
+    expect(updated!.cachedSampleUrl,
+        'https://cdn.example.test/fresh-sample-101.jpg');
+    expect(updated.cachedOriginalUrl,
+        'https://cdn.example.test/fresh-orig-101.png');
+  });
+
+  testWidgets(
+      'Sankaku proactive expired open uses cached SQLite URL with 0 API calls even after error retry budget is spent',
+      (tester) async {
+    final db = KitsuDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final adapter = _SequentialSankakuAdapter();
+    final futureEpoch =
+        DateTime.now().toUtc().add(const Duration(hours: 2)).millisecondsSinceEpoch ~/
+            1000;
+    final serverId = await db.serversDao.insertServer(ServersCompanion.insert(
+      name: 'Sankaku',
+      baseUrl: 'https://sankaku.app',
+      apiType: BooruApiType.sankaku,
+    ));
+    await db.profilesDao.insertProfile(ProfilesCompanion.insert(
+      id: const Value(7),
+      serverId: serverId,
+      name: 'Default',
+    ));
+    await db.bookmarksDao.insertBookmark(BookmarksCompanion.insert(
+      profileId: 7,
+      postId: '101',
+      tagsJson: const Value('["1girl"]'),
+      cachedSampleUrl:
+          Value('https://cdn.example.test/cached-101.jpg?e=$futureEpoch'),
+      cachedOriginalUrl:
+          Value('https://cdn.example.test/cached-101.png?e=$futureEpoch'),
+    ));
+    final service = SankakuMediaRefreshService(
+      bookmarksDao: db.bookmarksDao,
+      adapterResolver: (_) async => adapter,
+      maxRefreshesPerErrorWindow: 1,
+    );
+    // Exhaust the error-retry window first.
+    await tester.runAsync(() => service.resolveAfterMediaLoadError(
+          profileId: 7,
+          postId: '101',
+          httpStatusCode: 403,
+        ));
+    // Re-seed valid future URLs in SQLite (simulating prior grid refresh).
+    await db.bookmarksDao.updateCachedUrls(
+      profileId: 7,
+      postId: '101',
+      sampleUrl: 'https://cdn.example.test/cached-101.jpg?e=$futureEpoch',
+      originalUrl: 'https://cdn.example.test/cached-101.png?e=$futureEpoch',
+    );
+
+    final h = Harness(refreshService: service);
+    const expiredOpenPost = BooruPost(
+      postId: '101',
+      sampleUrl: 'https://cdn.example.test/expired-101.jpg?e=1',
+      originalUrl: 'https://cdn.example.test/expired-101.png?e=1',
+    );
+    await h.boot(
+      tester,
+      launch(posts: const [expiredOpenPost], apiType: BooruApiType.sankaku),
+    );
+    await frames(tester);
+
+    expect(adapter.refreshCalls, 1);
+    expect(
+        h.images.containsKey(
+            'https://cdn.example.test/cached-101.jpg?e=$futureEpoch'),
+        isTrue);
+    expect(find.text('Unable to load media.'), findsNothing);
+  });
+
+  testWidgets(
+      'non-Sankaku bookmark video error refreshes via adapter, updates SQLite, and swaps to fresh video URL',
+      (tester) async {
+    final db = KitsuDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final serverId = await db.serversDao.insertServer(ServersCompanion.insert(
+      name: 'Danbooru',
+      baseUrl: 'https://danbooru.donmai.us',
+      apiType: BooruApiType.danbooru,
+    ));
+    final profileId = await db.profilesDao.insertProfile(ProfilesCompanion.insert(
+      serverId: serverId,
+      name: 'Default',
+    ));
+    await db.bookmarksDao.insertBookmark(BookmarksCompanion.insert(
+      profileId: profileId,
+      postId: '202',
+      tagsJson: const Value('["1girl"]'),
+      cachedThumbnailUrl:
+          const Value('https://cdn.example.test/dead-thumb-202.jpg'),
+      cachedSampleUrl:
+          const Value('https://cdn.example.test/dead-sample-202.mp4'),
+      cachedOriginalUrl:
+          const Value('https://cdn.example.test/dead-orig-202.webm'),
+    ));
+    final adapter = _PostPageAdapter((_) async => null);
+    when(() => adapter.refreshPostMedia('202',
+            cancelToken: any(named: 'cancelToken')))
+        .thenAnswer((_) async => const RefreshedPostMedia(
+              postId: '202',
+              thumbnailUrl: 'https://cdn.example.test/fresh-thumb-202.jpg',
+              sampleUrl: 'https://cdn.example.test/fresh-sample-202.mp4',
+              originalUrl: 'https://cdn.example.test/fresh-orig-202.mp4',
+            ));
+    final h = Harness(adapter: adapter, database: db);
+    const deadBookmarkVideo = BooruPost(
+      postId: '202',
+      sourceUrl: 'https://danbooru.donmai.us/posts/202',
+      thumbnailUrl: 'https://cdn.example.test/dead-thumb-202.jpg',
+      sampleUrl: 'https://cdn.example.test/dead-sample-202.mp4',
+      originalUrl: 'https://cdn.example.test/dead-orig-202.webm',
+      mediaFormat: 'mp4',
+      isVideo: true,
+    );
+    await h.boot(
+      tester,
+      ViewerLaunchArgs(
+        posts: const [deadBookmarkVideo],
+        initialIndex: 0,
+        profileId: profileId,
+        apiType: BooruApiType.danbooru,
+        baseUrl: 'https://danbooru.donmai.us',
+        isBookmarked: (_) => true,
+      ),
+    );
+    // Fallback chain has dead-sample-202.mp4 and dead-orig-202.webm -> fail both
+    // so ViewerMediaPage reaches _refreshFromAdapter(isVideo: true).
+    h.videos.videos.last.value =
+        const VideoPlayerValue.erroneous('synthetic video 403');
+    await frames(tester);
+    h.videos.videos.last.value =
+        const VideoPlayerValue.erroneous('synthetic video 403');
+    await frames(tester);
+
+    expect(h.refresh.calls, isEmpty);
+    verify(() => adapter.refreshPostMedia('202',
+        cancelToken: any(named: 'cancelToken'))).called(1);
+    expect(h.videos.videos.last.url.toString(),
+        'https://cdn.example.test/fresh-sample-202.mp4');
+    final updated = await tester.runAsync(
+        () => db.bookmarksDao.getBookmarkByProfileAndPostId(profileId, '202'));
+    expect(updated!.cachedSampleUrl,
+        'https://cdn.example.test/fresh-sample-202.mp4');
+    expect(updated.cachedOriginalUrl,
+        'https://cdn.example.test/fresh-orig-202.mp4');
   });
 }
